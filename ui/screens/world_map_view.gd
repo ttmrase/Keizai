@@ -206,7 +206,8 @@ func _on_tick(tick: int) -> void:
 	if tick % SimConfig.TICKS_PER_YEAR == 0 or _abroad != _abroad_now():
 		_refresh()
 	elif _selected_id != &"":
-		_detail.sync_years()
+		# A lord can die in any season too; the sheet rebuilds only what changed.
+		_detail.refresh()
 
 
 func _abroad_now() -> Array:

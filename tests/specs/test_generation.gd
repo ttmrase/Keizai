@@ -9,6 +9,7 @@ func run() -> void:
 	_check_axes_compose_into_a_name()
 	_check_branch_ideology_is_independent()
 	_check_names_stay_distinct()
+	_check_names_avoid_unfortunate_words()
 	_check_ideology_drifts_with_the_world()
 	finish()
 
@@ -23,6 +24,20 @@ func _check_names_are_never_blank() -> void:
 				"%s has an unresolved naming slot" % org.display_name)
 			check(not org.description.contains("{"),
 				"%s has an unresolved slot in its description" % org.display_name)
+
+
+func _check_names_avoid_unfortunate_words() -> void:
+	SimTestHarness.fresh_world(42)
+	var drawn := 0
+	for i in 4000:
+		for name: String in [NameGenerator.given_name("f"), NameGenerator.given_name("m"),
+				NameGenerator.family_stem(), NameGenerator.place_name()]:
+			drawn += 1
+			for pair: String in NameGenerator.UNFORTUNATE:
+				check(not name.contains(pair), "%s should not have been given as a name" % name)
+	check_eq(drawn, 16000, "every kind of name should have been drawn")
+	check_eq(NameGenerator.respelt("エロ"), "エレ", "an unfortunate pair should be respelt")
+	check_eq(NameGenerator.respelt("エラ"), "エラ", "and nothing else touched")
 
 
 func _check_axes_compose_into_a_name() -> void:

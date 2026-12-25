@@ -149,7 +149,10 @@ func _sync() -> void:
 		_icon.colour = colour
 		_label.text = _current["label"]
 		_label.add_theme_color_override("font_color", colour.lightened(0.1))
-		_text.text = String(_current["text"]).replace("\n", "　")
+		# What the world came to call it leads the line, where it has a name.
+		var told := String(_current["text"]).replace("\n", "　")
+		var name := String(_current.get("name", ""))
+		_text.text = "%s——%s" % [name, told] if not name.is_empty() and not told.contains(name) else told
 		_text.add_theme_color_override("font_color", Palette.TEXT)
 	_more.text = "＋%d" % _waiting.size() if not _waiting.is_empty() else "▸"
 	queue_redraw()

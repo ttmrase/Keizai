@@ -232,10 +232,6 @@ func _sync_record() -> void:
 		ways.append(["系譜で見る", subject])
 	if HistoryLog.find_event(band["event"]) != null:
 		ways.append(["この頃の記事", {"tab": "chronicle", "event": band["event"]}])
-	# A war being fought is what 事件 opens on. One that is over stands far down
-	# there, and is better read about in its own years.
-	if band.has("war") and not fought:
-		ways.reverse()
 	for i in ways.size():
 		_lead(leads, ways[i][0], ways[i][1], i == 0)
 	rows.add_child(leads)

@@ -120,7 +120,7 @@ const BODY_KEYS := {"house": true, "from_house_id": true, "to_house_id": true, "
 	"army_org_id": true, "patron_house": true, "successor_house": true, "succeeded_by": true,
 	"winner": true, "loser": true, "side_a": true, "side_b": true, "from_org_id": true,
 	"polity": true, "attainted": true, "reduced": true, "rewarded": true, "pardoned": true,
-	"houses": true, "lowered": true}
+	"houses": true, "lowered": true, "loser_house": true}
 
 
 ## Everybody an event is about, each once.

@@ -17,6 +17,11 @@ const _TAIL_M := ["ス", "ド", "ン", "ク", "ル", "オ", "ム", "ウス", "�
 
 const _PLACE_SUFFIX := ["丘", "谷", "川", "港", "塞", "野", "森", "峠", "湖", "岬", "泉", "門"]
 
+## Pairs of sounds that read as a word nobody would name a child or a valley
+## after. They are respelt after the draw, so the stream is read exactly as
+## before and only the name differs.
+const UNFORTUNATE := {"エロ": "エレ", "クズ": "クゾ", "カス": "カシ", "グズ": "グゾ", "ウザ": "ウゾ"}
+
 
 static func given_name(sex: String) -> String:
 	var rng := RngService.stream(&"naming")
@@ -25,7 +30,7 @@ static func given_name(sex: String) -> String:
 		name += _MID[rng.randi_range(0, _MID.size() - 1)]
 	var tail := _TAIL_F if sex == "f" else _TAIL_M
 	name += tail[rng.randi_range(0, tail.size() - 1)]
-	return name
+	return respelt(name)
 
 
 static func family_stem() -> String:
@@ -34,7 +39,7 @@ static func family_stem() -> String:
 	stem += _MID[rng.randi_range(0, _MID.size() - 1)]
 	if rng.randf() < 0.5:
 		stem += _MID[rng.randi_range(0, _MID.size() - 1)]
-	return stem
+	return respelt(stem)
 
 
 static func house_name() -> String:
@@ -44,4 +49,10 @@ static func house_name() -> String:
 static func place_name() -> String:
 	var rng := RngService.stream(&"naming")
 	var stem: String = _HEAD[rng.randi_range(0, _HEAD.size() - 1)] + _MID[rng.randi_range(0, _MID.size() - 1)]
-	return stem + _PLACE_SUFFIX[rng.randi_range(0, _PLACE_SUFFIX.size() - 1)]
+	return respelt(stem) + _PLACE_SUFFIX[rng.randi_range(0, _PLACE_SUFFIX.size() - 1)]
+
+
+static func respelt(name: String) -> String:
+	for pair: String in UNFORTUNATE:
+		name = name.replace(pair, UNFORTUNATE[pair])
+	return name

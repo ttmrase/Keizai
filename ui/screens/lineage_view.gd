@@ -1082,6 +1082,15 @@ func _open_kin_chart() -> void:
 	_detail.set_stage(DetailSheet.Stage.PEEK)
 
 
+## Their entries in the chronicle, one step away — where there is a shell to
+## take the reader there and bring them back.
+func _offer_chronicle(actions: Array[Dictionary], whom: Dictionary) -> void:
+	if reveal_requested.get_connections().is_empty():
+		return
+	whom["tab"] = "chronicle"
+	actions.append({"text": "年代記で読む", "call": func() -> void: reveal_requested.emit(whom)})
+
+
 func _show_detail(id: StringName) -> void:
 	var source := _current_source()
 	if not source.exists(id):
@@ -1097,6 +1106,7 @@ func _show_detail(id: StringName) -> void:
 			actions.append({"text": "この人の系図", "primary": true, "call": _open_kin_chart})
 		if GameState.get_organization(person.house_org_id) != null:
 			actions.append({"text": "家を見る", "call": _follow.bind(person.house_org_id)})
+		_offer_chronicle(actions, {"person": id})
 	elif org != null:
 		if org.kind == Organization.OrgKind.HOUSE:
 			picture = CrestIcon.make(id, 74)
@@ -1105,6 +1115,8 @@ func _show_detail(id: StringName) -> void:
 			picture = GlyphIcon.make(DetailSheet.KIND_GLYPHS.get(org.kind, &"people"), Heraldry.of_org(org), 60)
 		if org.is_active():
 			actions.append({"text": "名を改める", "call": _on_rename_pressed})
+		if org.kind == Organization.OrgKind.HOUSE:
+			_offer_chronicle(actions, {"org": id})
 	else:
 		picture = GlyphIcon.make(&"scroll", source.colour(id), 60)
 	_detail.present({"id": id, "title": source.title(id), "epithet": Biography.epithet_of(id) if person != null else "",
