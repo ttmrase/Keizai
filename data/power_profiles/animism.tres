@@ -15,7 +15,7 @@ label = "信徒の数"
 script = ExtResource("2_driver")
 world_var_path = &"world.settlements.avg_wealth"
 weight = 18.0
-expected_max = 700.0
+expected_max = 3000.0
 invert = true
 label = "組織されざる素朴さ"
 

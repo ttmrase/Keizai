@@ -181,11 +181,21 @@ func _ended_quietly(e: HistoryEvent, p: NotableIndividual, text: String) -> bool
 	return false
 
 
-## A ruler who lost a war and was put to death for it: seed 42 left alone has
-## one in 227, whom this once told as dying in office of nothing in particular.
+## A ruler who lost a war and was put to death for it, whom this once told as dying
+## in office of nothing in particular. One world in a few has one in its first
+## centuries; the first that does is read.
 func _check_a_lost_war_is_told() -> void:
-	SimTestHarness.fresh_world(42)
-	SimTestHarness.advance(1000)
+	var executed := 0
+	for world_seed in range(42, 62):
+		SimTestHarness.fresh_world(world_seed)
+		SimTestHarness.advance(1000)
+		executed = _executed_and_told()
+		if executed > 0:
+			break
+	check_gt(float(executed), 0.0, "there should have been a war to lose")
+
+
+func _executed_and_told() -> int:
 	var executed := 0
 	for e in HistoryLog.buffer:
 		if e.event_type != HistoryEvent.EventType.DEATH or e.payload.is_empty():
@@ -197,7 +207,7 @@ func _check_a_lost_war_is_told() -> void:
 			var text := Biography.life_of(p.person_id)
 			check(text.contains("敗れて") or text.contains("滅んだ"), "that the war was lost is told: %s" % text)
 			check_eq(Biography.annals_of(p)[-1]["text"], "戦に敗れて捕らえられ、処刑される", "and the 経歴 ends with it")
-	check_gt(float(executed), 0.0, "there should have been a war to lose")
+	return executed
 
 
 ## The house in somebody's name is one their life has explained.

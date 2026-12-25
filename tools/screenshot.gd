@@ -12,7 +12,8 @@ extends Node
 ##     --resolution 720x1600 res://tools/Screenshot.tscn -- --phone --out=/tmp/shots
 ##
 ## --only=lineage draws the 系譜 tab and nothing else, for working on it;
-## --only=chronicle draws the chronicle and the 年表 and nothing else.
+## --only=chronicle draws the chronicle and the 年表 and nothing else;
+## --only=economy the roads, the 交易 colouring and what a town lives by.
 ##
 ## --cache keeps the fast-forwarded world between runs, so looking at a change
 ## to a screen does not mean waiting for six centuries again.
@@ -96,6 +97,12 @@ func _ready() -> void:
 		return
 	if _only == "chronicle":
 		await _capture_chronicle(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
+
+	if _only == "economy":
+		await _capture_economy(shell)
 		print("captured to %s" % _out_dir)
 		get_tree().quit(0)
 		return
@@ -272,6 +279,7 @@ func _ready() -> void:
 	await _capture_sagas(shell)
 	await _capture_sheets(shell)
 	await _capture_war(shell)
+	await _capture_economy(shell)
 	await _capture_worlds(shell, frame, margins)
 
 	print("captured to %s" % _out_dir)
@@ -1208,3 +1216,83 @@ func _capture(path: String) -> void:
 	var image := get_viewport().get_texture().get_image()
 	image.save_png(path)
 	print("  %s" % path)
+
+
+## 風土と街道: the roads of an ordinary year under two colourings, a town that
+## lives by what comes in and one that sends it out, the same roads shut by
+## anger and monsters, and the portent and the graph of it. The usual world has
+## been through too much to have any trade, so this makes one left in peace.
+func _capture_economy(shell: Control) -> void:
+	WorldGenerator.generate(41)
+	SimClock.start(0)
+	SimClock.advance_n_ticks_instant(420 * SimConfig.TICKS_PER_YEAR)
+	shell._news._close_banner(0.0)
+	shell._news._clear()
+	shell._fx._effects.clear()
+	shell.show_tab("map")
+	await _settle()
+	var map: Control = shell._screens["map"]
+	map._on_world_changed()
+	map._close_detail()
+	map._on_overlay(map.Overlay.TRADE)
+	await _settle()
+	await _capture("%s/economy_trade.png" % _out_dir)
+	map._on_overlay(map.Overlay.HOUSE)
+	await _settle()
+	await _capture("%s/economy_roads.png" % _out_dir)
+	map._canvas.set_zoom_about(map._canvas.view_zoom * 1.9, map._canvas.size * 0.5)
+	await _settle()
+	await _capture("%s/economy_close.png" % _out_dir)
+	map._frame_world()
+	var fed: StringName = &""
+	var feeder: StringName = &""
+	for id: StringName in map._order:
+		for road in Trade.ledger(id):
+			if (road["in"] as Dictionary).has("food"):
+				fed = id
+			if (road["out"] as Dictionary).has("food"):
+				feeder = id
+	for shot: Array in [["fed", fed], ["feeder", feeder]]:
+		if shot[1] != &"":
+			map._open_town(shot[1], RegionSheet.Height.LOW)
+			await _settle()
+			await _settle()
+			await _capture("%s/economy_%s.png" % [_out_dir, shot[0]])
+	map._close_detail()
+
+	# A hungry town no road reaches: its people and the next town's are up in arms.
+	var hungry: StringName = map._order[0]
+	for id: StringName in map._order:
+		if not GameState.world.settlements[id].feeds_itself():
+			hungry = id
+	GameState.world.settlements[hungry].unrest = 0.92
+	GameState.world.settlements[hungry].food_stock = 0.0
+	GameState.world.global_monster_population = 1700.0
+	SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
+	GameState.world.settlements[hungry].starving = true
+	map._portents.refresh()
+	map._on_overlay(map.Overlay.TRADE)
+	await _settle()
+	await _capture("%s/economy_shut.png" % _out_dir)
+	map._open_town(hungry, RegionSheet.Height.LOW)
+	await _settle()
+	await _settle()
+	await _capture("%s/economy_hungry.png" % _out_dir)
+	map._close_detail()
+	var list: Sheet = map._portents.open_list(map)
+	for i in 14:
+		await get_tree().process_frame
+	await _capture("%s/economy_portents.png" % _out_dir)
+	list.close()
+	shell.show_tab("chronicle")
+	await _settle()
+	var page: Control = shell._screens["chronicle"]
+	page.open_mode(&"timeline")
+	await _settle()
+	page._timeline._on_series(TimelineCanvas.SERIES.size() - 1)
+	await _settle()
+	await _capture("%s/economy_timeline.png" % _out_dir)
+	page.open_mode(&"turning")
+	shell.show_tab("map")
+	map._on_overlay(map.Overlay.HOUSE)
+	await _settle()

@@ -343,6 +343,9 @@ func _search_says_what_it_found() -> void:
 	check_gt(float(_rows().size()), 3.0, "with nothing typed, the names a reader is after are offered")
 
 	# A house in service is not on the chart as it opens; chosen, it must be.
+	# (Whoever was followed on the way here may have been of such a house, which
+	# lays them all out.)
+	_screen._house_source.include_retainers = false
 	_screen._show_houses()
 	var servant: Organization = null
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):

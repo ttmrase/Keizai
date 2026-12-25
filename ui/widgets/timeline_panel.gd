@@ -130,7 +130,7 @@ func _sync_cards() -> void:
 	var world := GameState.world
 	var present := {&"population": world.global_population, &"unrest": world.global_unrest,
 		&"wealth": world.global_wealth, &"threat": world.global_monster_threat_level,
-		&"faith": world.faith_concentration}
+		&"faith": world.faith_concentration, &"trade": world.trade_volume}
 	var counts := Timeline.noble_counts()
 	present[&"noble"] = counts.back().y if not counts.is_empty() else 0
 	for i in _cards.size():

@@ -46,6 +46,7 @@ const SERIES := [
 	{"id": &"threat", "label": "魔物", "glyph": &"claw", "column": Annals.THREAT, "colour": Color("a58fd0"), "share": true},
 	{"id": &"faith", "label": "信仰の偏り", "short": "信仰", "glyph": &"altar", "column": Annals.FAITH,
 		"colour": Color("d0b48f"), "share": true},
+	{"id": &"trade", "label": "交易", "glyph": &"cart", "column": Annals.TRADE, "colour": Color("e0c27a")},
 ]
 
 var now := 0

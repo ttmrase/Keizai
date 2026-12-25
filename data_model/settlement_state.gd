@@ -33,6 +33,84 @@ extends Resource
 ## Set by the resource step each tick so rules/UI can react to famine without
 ## recomputing the food balance themselves.
 @export var starving: bool = false
+## The ground under the place (see Terrain), dealt when the world is made and
+## never changed: what it yields against the ordinary, and how many people it
+## carries. A world saved before places differed keeps the ground it had, which
+## was the same everywhere.
+@export var terrain: StringName = &""
+@export var fertility: float = 1.0
+@export var ore_vein: float = 1.0
+@export var timber: float = 1.0
+@export var capacity: float = SimConfig.CAPACITY_BEFORE_TERRAIN
+## How well the roads reached it in the last year counted: the share of a full
+## load of bread the best of them would carry. Written by Trade.
+@export var reach: float = 1.0
+## The bread its ruler's wagons brought it this season, or, below nothing, took
+## from it for others.
+@export var relief: float = 0.0
+## The share of what its people ate this season that its own fields gave, drought
+## and dial and all. Written by the resource step.
+@export var grown: float = 1.0
+
+
+## What its people eat in a season.
+func food_use() -> float:
+	return maxf(1.0, population * SimConfig.FOOD_CONSUMPTION_PER_CAPITA)
+
+
+## As much food in store as the land lets its people multiply on (see
+## SimConfig.LAND_FEEDS_PER_HEAD): what bounds how many of them there are.
+func land_feeds() -> float:
+	return capacity * SimConfig.LAND_FEEDS_PER_HEAD
+
+
+## The most food the place can keep.
+func granary() -> float:
+	return land_feeds() * SimConfig.GRANARY_OVER_LAND
+
+
+## What it can do without: what lies in store past what it keeps for its own.
+func spare_food() -> float:
+	return maxf(0.0, food_stock - minf(food_use() * SimConfig.FOOD_KEPT_SEASONS,
+		granary() * SimConfig.FOOD_KEPT_BACK))
+
+
+## What it asks of others: how far it is from having enough to live on.
+func food_wanted() -> float:
+	return maxf(0.0, minf(food_use() * SimConfig.FOOD_WANTED_SEASONS,
+		granary() * SimConfig.FOOD_ENOUGH_TO_LIVE) - food_stock)
+
+
+## How many seasons it could live on what it has in store.
+func food_seasons() -> float:
+	return food_stock / food_use()
+
+
+## How many years its store lasts if things stay as they are and nobody sells it
+## any bread; INF where what it grows and is sent is enough.
+func years_of_store() -> float:
+	var short := 1.0 - grown - maxf(0.0, relief) / food_use()
+	return INF if short <= 0.0 else food_seasons() / short / SimConfig.TICKS_PER_YEAR
+
+
+## The share of its ground that is peopled, 0 and up; about 1 is full.
+func fullness() -> float:
+	return population / maxf(1.0, capacity)
+
+
+func is_starving() -> bool:
+	return starving
+
+
+## Whether it could live on its own fields in an ordinary year, whatever the
+## roads do.
+func feeds_itself() -> bool:
+	return SimConfig.FOOD_YIELD_PER_CAPITA * Industry.yield_modifier(industry, "food") * fertility \
+		>= SimConfig.FOOD_CONSUMPTION_PER_CAPITA
+
+
+func terrain_label() -> String:
+	return Terrain.label(terrain)
 
 
 func to_dict() -> Dictionary:
@@ -54,6 +132,14 @@ func to_dict() -> Dictionary:
 		"position_x": position.x,
 		"position_y": position.y,
 		"starving": starving,
+		"terrain": String(terrain),
+		"fertility": fertility,
+		"ore_vein": ore_vein,
+		"timber": timber,
+		"capacity": capacity,
+		"reach": reach,
+		"relief": relief,
+		"grown": grown,
 	}
 
 
@@ -75,4 +161,12 @@ static func from_dict(d: Dictionary) -> SettlementState:
 	s.religion_id = StringName(d.get("religion_id", ""))
 	s.position = Vector2(float(d.get("position_x", 0.0)), float(d.get("position_y", 0.0)))
 	s.starving = bool(d.get("starving", false))
+	s.terrain = StringName(d.get("terrain", ""))
+	s.fertility = float(d.get("fertility", 1.0))
+	s.ore_vein = float(d.get("ore_vein", 1.0))
+	s.timber = float(d.get("timber", 1.0))
+	s.capacity = float(d.get("capacity", SimConfig.CAPACITY_BEFORE_TERRAIN))
+	s.reach = float(d.get("reach", 1.0))
+	s.relief = float(d.get("relief", 0.0))
+	s.grown = float(d.get("grown", 1.0))
 	return s

@@ -242,7 +242,10 @@ func _a_history() -> void:
 			check_eq(name, EventNames.of_event(quarrel), "a house that came of a quarrel has its name")
 		if name != "":
 			var ticks: Array = by_name.get(name, [])
-			if not ticks.has(e.tick):
+			# The end of a war goes by the name the war was given when it began.
+			if e.event_type == HistoryEvent.EventType.CONFLICT_RESOLVED and p.has("war_id"):
+				check_eq(name, EventNames.of_id(StringName(p["war_id"])), "a war ends under its own name")
+			elif not ticks.has(e.tick):
 				ticks.append(e.tick)
 			by_name[name] = ticks
 			for broken: String in ["{", "%", "某", "?", "null", "・・"]:

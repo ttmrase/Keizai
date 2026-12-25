@@ -102,6 +102,7 @@ func _ready() -> void:
 	_lord_box = VBoxContainer.new()
 	_body.add_child(_lord_box)
 	_build_meters()
+	_build_living()
 	_now_box = VBoxContainer.new()
 	_now_box.add_theme_constant_override("separation", 6)
 	_body.add_child(_now_box)
@@ -177,6 +178,7 @@ func refresh() -> void:
 	_crest.house_id = s.ruling_house_id
 	_note.text = _describe(s)
 	_sync_meters(s)
+	_sync_living(s)
 	_sync_hand()
 	var signature := _what_it_shows(s)
 	if signature == _signature and not _stale:
@@ -488,7 +490,8 @@ func _sync_meters(s: SettlementState) -> void:
 				colour = Palette.GUILD
 				text = "%d・%d" % [int(s.local_ore), int(s.local_wood)]
 			"food":
-				share = reading / FOOD_FULL_SEASONS
+				# A great town's granary holds fewer seasons of what it eats.
+				share = reading / minf(FOOD_FULL_SEASONS, s.granary() / s.food_use())
 				colour = Palette.severity(1.0 - share)
 				if s.starving:
 					text = "飢饉"
@@ -525,6 +528,151 @@ func _direction(id: StringName, key: String, now: float) -> int:
 	if now > then + step:
 		return 1
 	return -1 if now < then - step else 0
+
+
+# ----------------------------------------------- what it lives by, and on whom
+
+## 風土と街道: one line saying what the place lives by, how much of its ground is
+## peopled, and what came in and went out by road last year. Built once; only the
+## words change, so it can be brought up to date every season.
+var _living: Dictionary = {}
+
+
+func _build_living() -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	_body.add_child(box)
+	_living["says"] = _line("", Palette.FONT_CAPTION + 1, Palette.TEXT)
+	box.add_child(_living["says"])
+	for entry: Array in [["room", "人口／器"], ["in", "入"], ["out", "出"]]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		box.add_child(row)
+		var head := Palette.label(entry[1], Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+		head.custom_minimum_size = Vector2(68, 0)
+		row.add_child(head)
+		if entry[0] == "room":
+			var bar := Control.new()
+			bar.custom_minimum_size = Vector2(0, 8)
+			bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bar.draw.connect(func():
+				bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(1, 1, 1, 0.09))
+				bar.draw_rect(Rect2(Vector2.ZERO,
+					Vector2(bar.size.x * float(_living.get("share", 0.0)), bar.size.y)), Palette.HOUSE))
+			row.add_child(bar)
+			_living["bar"] = bar
+		# The figure beside the bar takes the room it needs; a cargo list is cut.
+		var words := Palette.label("", Palette.FONT_CAPTION, Palette.TEXT) if entry[0] == "room" \
+			else _line("", Palette.FONT_CAPTION, Palette.TEXT)
+		row.add_child(words)
+		_living[entry[0]] = words
+
+
+func _sync_living(s: SettlementState) -> void:
+	var ledger := Trade.ledger(s.id)
+	(_living["says"] as Label).text = lives_by(s, ledger)
+	_living["share"] = clampf(s.fullness(), 0.0, 1.0)
+	(_living["bar"] as Control).queue_redraw()
+	(_living["room"] as Label).text = "%d／%d人" % [int(s.population), int(s.capacity)]
+	(_living["in"] as Label).text = _cargo(s, ledger, "in")
+	(_living["out"] as Label).text = _cargo(s, ledger, "out")
+
+
+const WORK := {
+	Industry.MINING: "鉱山で生き", Industry.FORESTRY: "木を伐って生き",
+	Industry.FARMING: "畑で生き", Industry.TRADE: "市で生き", Industry.FRONTIER: "魔物に備えて生き",
+}
+
+
+## The share of what a town eats in a year that a load of wheat has to come to
+## before the sentence names where it came from or went.
+const WORTH_NAMING := 0.03
+
+
+## What a place lives by, in a sentence: its work, and where its bread comes from.
+static func lives_by(s: SettlementState, ledger: Array[Dictionary]) -> String:
+	var ground := s.terrain_label()
+	var work := "%sこの地は%s、" % [ground + "の" if ground != "" else "", WORK.get(s.industry, "働いて生き")]
+	var shut := Trade.cut_off(s.id)
+	if shut != "":
+		return work + Trade.CUT_LABELS[shut] + _behind_shut_roads(s)
+	if s.is_starving():
+		return work + "届く麦では足りず、飢えている。"
+	var eaten := s.food_use() * SimConfig.TICKS_PER_YEAR
+	var least := eaten * WORTH_NAMING
+	if s.grown < 1.0:
+		# Where little is wanting, little is a great help.
+		least = minf(least, eaten * (1.0 - s.grown) * 0.5)
+	var from := _chief_partner(ledger, "in", least)
+	var to := _chief_partner(ledger, "out", least)
+	var realm := s.relief * SimConfig.TICKS_PER_YEAR
+	if s.grown < 1.0:
+		if from != "" and realm >= least:
+			return work + "足りぬ麦は%sと国の蔵に頼る。" % from
+		if from != "":
+			return work + "足りぬ麦は%sから来る。" % from
+		if realm >= least:
+			return work + "足りぬ麦は国の蔵に頼る。"
+		return work + "足りぬ麦は蓄えで補う。"
+	if from != "" and to != "":
+		return work + "麦は%sから入り、%sへ抜ける。" % [from, to]
+	if to != "":
+		return work + "余った麦を%sへ送る。" % to
+	if realm <= -least:
+		return work + "余った麦を国の蔵へ納める。"
+	return work + "麦は己の畑で足りる。"
+
+
+static func _behind_shut_roads(s: SettlementState) -> String:
+	if s.is_starving():
+		return "で街道をすべて閉ざされ、飢えている。"
+	var years := s.years_of_store()
+	if years == INF:
+		return "で街道をすべて閉ざされたが、己の畑で足りる。"
+	if years <= Portents.STORE_RUNS_LOW:
+		return "で街道をすべて閉ざされ、蓄えはあと%d年ほど。" % maxi(1, roundi(years))
+	return "で街道をすべて閉ざされ、己の蓄えで耐えている。"
+
+
+## The town most of the bread (or another good) came from, or went to, if it was `least` or more.
+static func _chief_partner(ledger: Array[Dictionary], way: String, least: float,
+		good := "food") -> String:
+	var most := least
+	var best := ""
+	for road in ledger:
+		var amount := float((road[way] as Dictionary).get(good, 0.0))
+		var other := GameState.world.get_settlement(road["other"])
+		if amount >= most and other != null:
+			most = amount
+			best = other.display_name
+	return best
+
+
+## A year's cargo one way, summed over the roads and named for the town the most
+## of it went with, and what the ruler's wagons took or brought:
+## 「麦 54（カン港 ほか）　国の蔵から 120　鉱石 34（ヘギ丘）」.
+static func _cargo(s: SettlementState, ledger: Array[Dictionary], way: String) -> String:
+	if GameState.world.trade_flows.is_empty():
+		return "まだ年が巡っていない"
+	var parts: Array[String] = []
+	for good in Trade.GOODS:
+		var amount := 0.0
+		var partners := 0
+		for road in ledger:
+			var here := float((road[way] as Dictionary).get(good, 0.0))
+			if here >= 0.5:
+				amount += here
+				partners += 1
+		if amount > 0.0:
+			parts.append("%s %d（%s%s）" % [MapCaravans.LABELS[good], roundi(amount),
+				_chief_partner(ledger, way, 0.5, good), " ほか" if partners > 1 else ""])
+		if good == "food":
+			var realm := roundi(s.relief * SimConfig.TICKS_PER_YEAR) * (1 if way == "in" else -1)
+			if realm > 0:
+				parts.append("国の蔵%s %d" % ["から" if way == "in" else "へ", realm])
+	return "　".join(parts) if not parts.is_empty() else "なし"
 
 
 # ------------------------------------------------------------ what is going on

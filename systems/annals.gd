@@ -15,7 +15,10 @@ extends RefCounted
 ## played, and what came before stays unknown: it is not made up afterwards.
 
 ## The columns of a row in WorldState.annals.
-enum { TICK, POPULATION, UNREST, WEALTH, THREAT, FAITH, COLUMNS }
+enum { TICK, POPULATION, UNREST, WEALTH, THREAT, FAITH, TRADE, COLUMNS }
+## How many of them a row had when the table was new: a row that short is whole,
+## and what it never knew of is nothing.
+const FIRST_COLUMNS := FAITH + 1
 
 const FIRST_STRIDE := 5 * SimConfig.TICKS_PER_YEAR
 ## Two and a half thousand years at the first stride.
@@ -33,7 +36,7 @@ static func step(tick: int) -> void:
 static func _record(world: WorldState, tick: int) -> void:
 	world.annals.append([tick, roundf(world.global_population), snappedf(world.global_unrest, 0.001),
 		roundf(world.global_wealth), snappedf(world.global_monster_threat_level, 0.001),
-		snappedf(world.faith_concentration, 0.001)])
+		snappedf(world.faith_concentration, 0.001), snappedf(world.trade_volume, 0.1)])
 	if world.annals.size() > MAX_ROWS:
 		_thin(world)
 
@@ -57,10 +60,10 @@ static func settled(rows: Variant) -> Array:
 	if not rows is Array:
 		return out
 	for entry: Variant in rows:
-		if not entry is Array or (entry as Array).size() < COLUMNS:
+		if not entry is Array or (entry as Array).size() < FIRST_COLUMNS:
 			continue
 		var row: Array = [int(entry[TICK])]
 		for column in range(TICK + 1, COLUMNS):
-			row.append(float(entry[column]))
+			row.append(float(entry[column]) if column < (entry as Array).size() else 0.0)
 		out.append(row)
 	return out

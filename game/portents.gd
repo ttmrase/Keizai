@@ -39,6 +39,7 @@ static func current(tick: int) -> Array[Dictionary]:
 	_doctrines(out, tick)
 	_thin_blood(out)
 	_restless_land(out)
+	_severed_land(out)
 	_divided_faith(out)
 	_monsters(out)
 	_nearing_greatness(out, tick)
@@ -272,6 +273,39 @@ static func _restless_land(out: Array[Dictionary]) -> void:
 		out.append(_item("兆し", "%dの地方が飢えている" % starving,
 			"収穫を上げれば鎮まり、放っておけば不満に変わる",
 			&"drought", Palette.DANGER, 0.3 + 0.06 * float(starving), "map"))
+
+
+## A town cut off with bread for this many years or fewer is in trouble already.
+const STORE_RUNS_LOW := 25.0
+
+
+## A place no road leads to any more, hungry or living off a store that is running
+## out: whatever the harvest is elsewhere, none of it arrives. The hungry come
+## first, then whoever has the least time.
+static func _severed_land(out: Array[Dictionary]) -> void:
+	var worst: SettlementState = null
+	var soonest := STORE_RUNS_LOW
+	for id: StringName in GameState.world.settlements:
+		var s: SettlementState = GameState.world.settlements[id]
+		var years := 0.0 if s.starving else s.years_of_store()
+		if years > soonest or Trade.cut_off(id) == "":
+			continue
+		if worst == null or years < soonest or s.population > worst.population:
+			worst = s
+			soonest = years
+	if worst == null:
+		return
+	var cut := Trade.cut_off(worst.id)
+	var title := "%sへの街道が%sで絶え、麦が届かない" % [worst.display_name, Trade.CUT_LABELS[cut]]
+	var note: String = {Trade.WAR: "戦が終わるまで、この地は己の畑で生きるほかない",
+		Trade.MONSTERS: "魔物が退けば、荷車はまた通う",
+		Trade.UNREST: "騒ぎが鎮まるまで、わずかな荷しか入らない"}[cut]
+	if not worst.starving:
+		title = "%sへの街道が%sで絶え、蓄えが減ってゆく" % [worst.display_name, Trade.CUT_LABELS[cut]]
+		note = "麦はあと%d年ほど。%s" % [maxi(1, roundi(soonest)), note]
+	var item := _item("兆し", title, note, &"cart", Palette.DANGER, 0.45 if worst.starving else 0.3, "map")
+	item["place"] = worst.id
+	out.append(item)
 
 
 static func _divided_faith(out: Array[Dictionary]) -> void:

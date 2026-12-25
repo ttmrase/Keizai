@@ -83,6 +83,25 @@ static func sympathetic_to(industry: StringName, archetype_id: StringName) -> bo
 	return SYMPATHY.get(industry, []).has(archetype_id)
 
 
+## How much richer than the ordinary town a place has to be to be called rich.
+const RICH := 1.35
+
+
+## Where a place stands among the towns of the world by wealth: 1 is the richest.
+static func wealth_rank(s: SettlementState) -> int:
+	var rank := 1
+	for id: StringName in GameState.world.settlements:
+		if GameState.world.settlements[id].wealth > s.wealth:
+			rank += 1
+	return rank
+
+
+## Whether a place is rich as the world now goes: well above the average town.
+static func is_rich(s: SettlementState) -> bool:
+	var towns := GameState.world.settlements
+	return s.wealth >= RICH * GameState.world.global_wealth / maxf(1.0, float(towns.size()))
+
+
 ## Assigns industries across the map so a world always has some of each rather
 ## than eight farming villages by chance.
 static func assign_spread(count: int, rng: RandomNumberGenerator) -> Array[StringName]:

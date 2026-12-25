@@ -435,9 +435,15 @@ func _screen_lands_everywhere(page: Control) -> void:
 		page.focus_on({"event": e.event_id})
 		check(page._written.has(e.event_id), "a link should land on its event: %s %s"
 			% [ChronicleText.year(e.tick), e.description])
-	var uji := HouseNaming.all_uji()[0]
-	var its := HistoryLog.buffer.filter(func(e: HistoryEvent) -> bool:
-		return ChroniclePage.matches(e, {"org": uji, "uji": true}))
+	# Whichever 氏 of this world has the most told of it.
+	var uji: StringName = &""
+	var its: Array[HistoryEvent] = []
+	for candidate: StringName in HouseNaming.all_uji():
+		var told := HistoryLog.buffer.filter(func(e: HistoryEvent) -> bool:
+			return ChroniclePage.matches(e, {"org": candidate, "uji": true}))
+		if told.size() > its.size():
+			uji = candidate
+			its = told
 	check_gt(float(its.size()), 400.0, "a 氏 should have a long story")
 	for i in range(0, its.size(), maxi(1, its.size() / 60)):
 		page.follow_org(uji, true)

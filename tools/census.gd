@@ -13,12 +13,24 @@ extends Node
 ##   --centuries  ms/tick of each century, to see whether an old world costs more
 ##   --hash       a fingerprint of the finished world and its chronicle, to prove
 ##                that a change made for speed moved nothing
+##
+## And the economy, asked for by --economy: every town's people, wealth, unrest
+## and what its land can feed at years 100, 300 and 600, how often towns
+## starved, what the roads carried, and how full the influence drawn from
+## wealth and numbers stood. With it, --size=small|medium|large makes the worlds
+## that wide, and --harvest= / --monsters= hold a dial there from the first day,
+## or from the year --from= names.
 
 var _seeds: Array[int] = [11, 12, 13, 14, 15]
 var _years := 1000
 var _mode := "quiet"
 var _centuries := false
 var _hash := false
+var _economy := false
+var _size := "medium"
+var _dials := {}
+var _from := 0
+var _economy_lines: Array[String] = []
 var _century_ms: Array[float] = []
 var _century_ticks: Array[int] = []
 
@@ -37,13 +49,23 @@ func _ready() -> void:
 			_centuries = true
 		elif arg == "--hash":
 			_hash = true
+		elif arg == "--economy":
+			_economy = true
+		elif arg.begins_with("--size="):
+			_size = arg.split("=")[1]
+		elif arg.begins_with("--from="):
+			_from = int(arg.split("=")[1])
+		elif arg.begins_with("--harvest=") or arg.begins_with("--monsters="):
+			_dials[arg.split("=")[0].trim_prefix("--")] = float(arg.split("=")[1])
 	ContentRegistry.ensure_loaded()
 	var total_ms := 0
 	var total_ticks := 0
 	for world_seed in _seeds:
-		WorldGenerator.generate(world_seed)
+		WorldGenerator.generate(world_seed, {"size": _size})
 		SimClock.start(0)
 		SimClock.set_time_scale(0.0)
+		if _from == 0:
+			_turn_dials()
 		var ticks := _years * SimConfig.TICKS_PER_YEAR
 		var started := Time.get_ticks_msec()
 		_run(ticks)
@@ -51,6 +73,8 @@ func _ready() -> void:
 		total_ms += ms
 		total_ticks += ticks
 		_report(world_seed, ms, ticks)
+		for line in _economy_lines:
+			print(line)
 		if _centuries:
 			print("  百年ごとの ms/tick: %s" % " ".join(range(_century_ms.size()).map(
 				func(i: int) -> String: return "%.2f" % (_century_ms[i] / maxf(1.0, _century_ticks[i])))))
@@ -63,9 +87,18 @@ func _ready() -> void:
 	get_tree().quit(0)
 
 
+func _turn_dials() -> void:
+	if _dials.has("harvest"):
+		GodPowerAPI.set_harvest_modifier(_dials["harvest"])
+	if _dials.has("monsters"):
+		GodPowerAPI.set_monster_spawn_rate(_dials["monsters"])
+
+
 func _run(ticks: int) -> void:
 	_century_ms.clear()
 	_century_ticks.clear()
+	_economy_lines.clear()
+	_forget_economy()
 	if _mode != "eventful":
 		_advance(ticks)
 		return
@@ -94,6 +127,13 @@ func _run(ticks: int) -> void:
 
 ## The same ticks either way; with --centuries the clock is read at each century.
 func _advance(ticks: int) -> void:
+	if _economy:
+		for i in ticks:
+			if _from > 0 and SimClock.current_tick == _from * SimConfig.TICKS_PER_YEAR:
+				_turn_dials()
+			SimClock.advance_n_ticks_instant(1)
+			_note_economy()
+		return
 	if not _centuries:
 		SimClock.advance_n_ticks_instant(ticks)
 		return
@@ -340,3 +380,69 @@ func _report_epithets() -> void:
 			words[word] = int(words.get(word, 0)) + 1
 	print("  異名 %d人 / 座に就いた者 %d人（%.1f%%） %s" % [called, holders,
 		100.0 * called / maxf(1.0, holders), words])
+
+
+# --------------------------------------------------------------- the economy
+
+## Town-seasons gone hungry in each century, and the towns counted in it.
+var _hungry: Array[int] = []
+var _counted: Array[int] = []
+## Years of road closed, by the reason, and years of road there were.
+var _shut := {}
+var _road_years := 0
+
+
+func _forget_economy() -> void:
+	_hungry.clear()
+	_counted.clear()
+	_shut.clear()
+	_road_years = 0
+
+
+func _note_economy() -> void:
+	var tick := SimClock.current_tick
+	var century := int((tick - 1) / (100 * SimConfig.TICKS_PER_YEAR))
+	while _hungry.size() <= century:
+		_hungry.append(0)
+		_counted.append(0)
+	var towns := GameState.world.settlements
+	for id: StringName in towns:
+		_hungry[century] += int(towns[id].starving)
+		_counted[century] += 1
+	if tick % SimConfig.TICKS_PER_YEAR == 0:
+		for key: String in GameState.world.trade_flows:
+			var cut := String(GameState.world.trade_flows[key].get("cut", ""))
+			_road_years += 1
+			if cut != "":
+				_shut[cut] = int(_shut.get(cut, 0)) + 1
+	var year := float(tick) / SimConfig.TICKS_PER_YEAR
+	if year in [50.0, 100.0, 200.0, 300.0, 320.0, 400.0, 500.0, 600.0, 1000.0]:
+		_economy_at(int(year))
+	if tick == _years * SimConfig.TICKS_PER_YEAR:
+		_economy_lines.append("  飢えた町・季の割合（世紀ごと）: %s" % " ".join(range(_hungry.size()).map(
+			func(i: int) -> String: return "%.3f" % (float(_hungry[i]) / maxf(1.0, _counted[i])))))
+		_economy_lines.append("  閉ざされた街道: %s／のべ%d街道・年" % [_shut, _road_years])
+
+
+func _economy_at(year: int) -> void:
+	var world := GameState.world
+	_economy_lines.append("  %d年 人口%d 富%d 鉱%d 木%d 麦%d 不満%.2f 魔物%.2f 交易%.0f" % [year,
+		int(world.global_population), int(world.global_wealth), int(world.global_ore),
+		int(world.global_wood), int(world.global_food_stock), world.global_unrest,
+		world.global_monster_threat_level, world.trade_volume])
+	for id: StringName in world.settlements:
+		var s: SettlementState = world.settlements[id]
+		_economy_lines.append("    %s（%s・%s）人口%d／器%d 蓄え%.1f季 道%.2f 富%d 不満%.2f%s" % [s.display_name,
+			s.terrain_label(), Industry.label(s.industry), int(s.population), int(s.capacity),
+			s.food_seasons(), s.reach, int(s.wealth), s.unrest, " 飢" if s.starving else ""])
+	var fed: Array[String] = []
+	for file in DirAccess.get_files_at("res://data/power_profiles"):
+		var id := StringName(file.get_basename())
+		if not ContentRegistry.has_power_profile(id):
+			continue
+		for driver in ContentRegistry.get_power_profile(id).drivers:
+			if String(driver.world_var_path) in ["global_wealth", "global_population",
+					"world.settlements.avg_wealth", "trade_volume", "global_ore", "global_wood"]:
+				fed.append("%s/%s %.0f%%" % [id, driver.label, 100.0 * driver.evaluate(
+					WorldStateQuery.get_value(driver.world_var_path)) / driver.weight])
+	_economy_lines.append("    勢力の源の満ち具合: %s" % "、".join(fed))

@@ -78,6 +78,21 @@ const FORBIDDEN := [
 	".annals =",
 	".annals.append(",
 	".annals_stride =",
+	# The land is dealt when the world is made, and what goes along the roads is
+	# the towns' own business: a screen reads roads, flows and ledgers.
+	"Terrain.deal(",
+	"Trade.step(",
+	"Trade._carry",
+	".trade_flows =",
+	".trade_flows[",
+	".trade_volume =",
+	".capacity =",
+	".fertility =",
+	".ore_vein =",
+	".timber =",
+	".reach =",
+	".relief =",
+	".grown =",
 	# A calamity reaches a place through GodPowerAPI and the record, never by
 	# being put on the list of those running.
 	"active_disasters.append(",

@@ -12,6 +12,7 @@ const QUIET_TICKS := 240
 func run() -> void:
 	Oracle.set_free_mode(false)
 	_check_drought_stays_where_it_falls()
+	_check_drought_brings_hunger()
 	_check_plague_takes_the_nameless()
 	_check_monsters_raid_one_place()
 	_check_blessings()
@@ -78,6 +79,35 @@ func _check_drought_stays_where_it_falls() -> void:
 		if other != id:
 			check_near(float(both[0][other]["unrest"]), float(both[1][other]["unrest"]), 0.02,
 				"%s should hardly notice" % _at(other).display_name)
+
+
+## In a grown and quiet world, where every other granary is full: the realm helps,
+## and the struck town goes hungry all the same. A call that takes no bread away
+## brings none either.
+func _check_drought_brings_hunger() -> void:
+	var hungry := {}
+	var people := {}
+	var stores := {}
+	for called: StringName in [&"", &"drought", &"blessed_grove"]:
+		SimTestHarness.fresh_world(41)
+		SimTestHarness.advance(240 * SimConfig.TICKS_PER_YEAR)
+		var s: SettlementState = null
+		for id: StringName in GameState.world.settlements:
+			if s == null and _at(id).industry == Industry.FORESTRY:
+				s = _at(id)
+		if called != &"":
+			GodPowerAPI.trigger_disaster(called, s.id, 1.0)
+		hungry[called] = 0
+		for i in 40:
+			SimTestHarness.advance(1)
+			hungry[called] += int(s.starving)
+		people[called] = s.population
+		stores[called] = s.food_stock
+	check_eq(hungry[&""], 0, "left alone the town is fed")
+	check_gt(float(hungry[&"drought"]), 2.0, "a drought on it alone should bring hunger: %s" % hungry)
+	check(float(people[&"drought"]) < float(people[&""]) * 0.97, "and cost it people: %s" % people)
+	check_near(float(stores[&"blessed_grove"]) / float(stores[&""]), 1.0, 0.03,
+		"a blessing on its woods should not open the realm's granaries: %s" % stores)
 
 
 func _check_plague_takes_the_nameless() -> void:

@@ -96,6 +96,7 @@ static func _create_settlements(count: int) -> void:
 		s.wealth = rng.randf_range(60.0, 180.0)
 		s.position = _spread_position(rng)
 		GameState.world.settlements[s.id] = s
+	Terrain.deal(GameState.world)
 
 
 ## Applies the chosen size and beginning to the land just drawn. Monsters roam

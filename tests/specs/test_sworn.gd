@@ -472,7 +472,9 @@ func _saves() -> void:
 # -------------------------------------------------------------------- the desk
 
 func _the_desk() -> void:
-	SimClock.set_time_scale(0.0)
+	# A world with no uprising behind it, or one could not be foretold.
+	SimTestHarness.fresh_world(909)
+	SimTestHarness.advance(200)
 	_clear()
 	_speak(ProphecyBook.INCIDENT, 45, true, "uprising", 0.0, 50)
 	var shell: Control = load("res://ui/main/ObservationShell.tscn").instantiate()

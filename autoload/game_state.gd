@@ -1159,6 +1159,7 @@ func step_resources(tick: int) -> void:
 	# region whose industry is not food simply starves to the floor and stays
 	# there, which is not a country so much as eight unrelated villages.
 	_redistribute_food()
+	Trade.step(tick, regions)
 	for id in world.settlements:
 		var s: SettlementState = world.settlements[id]
 		var pop := s.population
@@ -1169,13 +1170,17 @@ func step_resources(tick: int) -> void:
 		# yields ore and little food, a farming one the reverse.
 		var ore_gain: float = SimConfig.ORE_YIELD_PER_CAPITA * pop * world.ore_supply_rate \
 			* float(mods.get("ore", 1.0)) * Industry.yield_modifier(s.industry, "ore") \
+			* s.ore_vein \
 			* float(here.get("ore", 1.0))
 		var wood_gain: float = SimConfig.WOOD_YIELD_PER_CAPITA * pop * world.wood_supply_rate \
 			* float(mods.get("wood", 1.0)) * Industry.yield_modifier(s.industry, "wood") \
+			* s.timber \
 			* float(here.get("wood", 1.0))
 		var food_gain: float = SimConfig.FOOD_YIELD_PER_CAPITA * pop * world.global_harvest_modifier \
-			* Industry.yield_modifier(s.industry, "food") * float(here.get("harvest", 1.0))
+			* Industry.yield_modifier(s.industry, "food") * s.fertility * float(here.get("harvest", 1.0))
 		var food_use: float = SimConfig.FOOD_CONSUMPTION_PER_CAPITA * pop
+
+		s.grown = food_gain / maxf(1.0, food_use)
 
 		var ore_use: float = pop * SimConfig.ORE_USE_PER_CAPITA + s.local_ore * SimConfig.STOCK_SPOILAGE
 		var wood_use: float = pop * SimConfig.WOOD_USE_PER_CAPITA + s.local_wood * SimConfig.STOCK_SPOILAGE
@@ -1187,15 +1192,15 @@ func step_resources(tick: int) -> void:
 		if s.starving:
 			starvation_severity = clampf(-s.food_stock / maxf(1.0, food_use), 0.0, 1.0)
 			s.food_stock = 0.0
-		s.food_stock = minf(s.food_stock, SimConfig.MAX_FOOD_STOCK)
+		s.food_stock = minf(s.food_stock, s.granary())
 
 		s.wealth = clampf(
 			s.wealth + (ore_gain * SimConfig.WEALTH_PER_ORE + wood_gain * SimConfig.WEALTH_PER_WOOD)
 				* Industry.yield_modifier(s.industry, "wealth")
-				- s.wealth * SimConfig.WEALTH_DECAY,
+				- s.wealth * (SimConfig.WEALTH_DECAY + s.wealth * SimConfig.WEALTH_LUXURY),
 			0.0, SimConfig.MAX_WEALTH)
 
-		var food_security := clampf(s.food_stock / maxf(1.0, food_use * 8.0), 0.0, 1.0)
+		var food_security := clampf(minf(s.food_stock, s.land_feeds()) / maxf(1.0, food_use * 8.0), 0.0, 1.0)
 		var birth_rate: float = SimConfig.BASE_BIRTH_RATE * (0.35 + 0.65 * food_security)
 		var death_rate: float = SimConfig.BASE_DEATH_RATE \
 			+ SimConfig.STARVATION_DEATH_RATE * starvation_severity \
@@ -1244,11 +1249,16 @@ func step_resources(tick: int) -> void:
 
 
 ## Moves food from regions with a surplus to regions running short, keeping some
-## back for the effort. Only settlements under the same ruler share.
+## back for the effort. Only settlements under the same ruler share, and a
+## ruler's wagons use the same roads as everybody's: what reaches a town, and
+## what leaves it, is as much as those let through. No place is sent more than a
+## share of what it eats, so a valley whose fields fail alone is helped and goes
+## hungry all the same, whatever the rest have lying in store.
 func _redistribute_food() -> void:
 	var by_realm := {}
 	for id in world.settlements:
 		var s: SettlementState = world.settlements[id]
+		s.relief = 0.0
 		var realm: StringName = s.controlling_org_id
 		if not by_realm.has(realm):
 			by_realm[realm] = []
@@ -1260,12 +1270,17 @@ func _redistribute_food() -> void:
 			continue
 		var needy: Array = []
 		var donors: Array = []
-		for s in members:
-			var reserve: float = s.population * SimConfig.FOOD_CONSUMPTION_PER_CAPITA * 12.0
-			if s.food_stock < reserve:
-				needy.append([s, reserve - s.food_stock])
-			elif s.food_stock > reserve:
-				donors.append([s, s.food_stock - reserve])
+		var mouths := 0.0
+		for s: SettlementState in members:
+			# Held against what the place can store. A flat number of seasons is
+			# more than a grown town has room for, and then nobody ever gives.
+			var wants: float = s.food_wanted() * s.reach
+			var spares := s.spare_food() * s.reach
+			if wants > 0.0:
+				needy.append([s, wants])
+				mouths += s.food_use() * s.reach
+			elif spares > 0.0:
+				donors.append([s, spares])
 		if needy.is_empty() or donors.is_empty():
 			continue
 
@@ -1275,12 +1290,25 @@ func _redistribute_food() -> void:
 		var wanted := 0.0
 		for n in needy:
 			wanted += n[1]
-		var moved: float = minf(available, wanted) * SimConfig.FOOD_SHARING_FRACTION
+		# A realm sends out what its wagons can carry for the mouths that wait, or
+		# a set share of what it can spare, whichever is more. The first keeps a
+		# mining town alive in an ordinary year and is not enough in a bad one;
+		# the second is what a land shrunk by hunger comes to rest on.
+		var moved: float = minf(minf(available, wanted * SimConfig.FOOD_SHARING_FRACTION),
+			maxf(available * SimConfig.FOOD_RELIEF_SHARE, mouths * SimConfig.FOOD_RELIEF_PER_MOUTH))
 
-		for d in donors:
-			d[0].food_stock -= moved * (d[1] / available)
+		var sent := 0.0
 		for n in needy:
-			n[0].food_stock += moved * (n[1] / wanted) * SimConfig.FOOD_TRANSPORT_EFFICIENCY
+			var s: SettlementState = n[0]
+			var load := minf(moved * (n[1] / wanted),
+				s.food_use() * SimConfig.FOOD_RELIEF_MOST * s.reach)
+			sent += load
+			s.relief = load * SimConfig.FOOD_TRANSPORT_EFFICIENCY
+			s.food_stock += s.relief
+		for d in donors:
+			var s: SettlementState = d[0]
+			s.relief = -sent * (d[1] / available)
+			s.food_stock += s.relief
 
 
 func _step_monsters(mods: Dictionary) -> void:

@@ -6,9 +6,10 @@ extends Spec
 
 const TICKS := 1500
 
-## The land seed 424242 has always given, worked out before there were options.
+## The land seed 424242 has always given, with the first harvest off the ground it
+## was dealt
 const LAND_SEED := 424242
-const LAND_FIRST := ["ザラ森", &"farming", 645.165807861328, 355.742623596191]
+const LAND_FIRST := ["ザラ森", &"farming", 645.165807861328, 353.447490692139]
 
 
 func run() -> void:

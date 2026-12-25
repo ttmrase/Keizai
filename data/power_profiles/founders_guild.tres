@@ -1,13 +1,15 @@
-[gd_resource type="Resource" script_class="PowerProfile" load_steps=5 format=3]
+[gd_resource type="Resource" script_class="PowerProfile" load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://data_model/power_profile.gd" id="1_profile"]
 [ext_resource type="Script" path="res://data_model/power_driver.gd" id="2_driver"]
+[ext_resource type="Curve" path="res://data/curves/first_things_first.tres" id="3_curve"]
 
 [sub_resource type="Resource" id="drv_pop"]
 script = ExtResource("2_driver")
 world_var_path = &"global_population"
 weight = 26.0
-expected_max = 4000.0
+curve = ExtResource("3_curve")
+expected_max = 80000.0
 invert = false
 label = "人口"
 
@@ -15,7 +17,8 @@ label = "人口"
 script = ExtResource("2_driver")
 world_var_path = &"global_wealth"
 weight = 18.0
-expected_max = 3000.0
+curve = ExtResource("3_curve")
+expected_max = 50000.0
 invert = false
 label = "富"
 

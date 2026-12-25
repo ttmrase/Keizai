@@ -27,15 +27,64 @@ const STOCK_SPOILAGE := 0.010
 ## How much of the realm's spare food is moved to where it is needed each tick,
 ## and how much of it survives the journey.
 const FOOD_SHARING_FRACTION := 0.35
+## The same, in all: this much of what can be spared, or this much of what the
+## hungry eat in a season, whichever is more.
+const FOOD_RELIEF_SHARE := 0.02
+const FOOD_RELIEF_PER_MOUTH := 0.04
+## The most any one place is sent, as a share of what it eats in a season: more
+## than a mining town needs in an ordinary year, and well short of a harvest lost.
+const FOOD_RELIEF_MOST := 0.30
+## A town asks its realm for bread when its granary is emptier than the first of
+## these, and gives or sells any only while it is fuller than the second. Neither
+## is ever more than so many seasons of what it eats: a small town on good land
+## has a granary it will not fill for a century. It asks for enough to grow on,
+## or a place that lives by others' bread would stay for ever the size it began;
+## and what it keeps is what lets it go on having children, or the farms would
+## feed the mines until both were gone.
+const FOOD_ENOUGH_TO_LIVE := 0.32
+const FOOD_WANTED_SEASONS := 8.0
+const FOOD_KEPT_BACK := 0.6
+const FOOD_KEPT_SEASONS := 5.0
 const FOOD_TRANSPORT_EFFICIENCY := 0.85
 const WEALTH_PER_ORE := 0.35
 const WEALTH_PER_WOOD := 0.20
+## What it costs to keep what one has: a steady share, and a larger one the more
+## there is, for the rich spend as the rich do. So there is no ceiling every town
+## comes to rest under; where a town's wealth settles is set by what it earns.
 const WEALTH_DECAY := 0.004
+const WEALTH_LUXURY := 3.2e-6
 
 # Stock ceilings keep unbounded accumulation (and unbounded power scores) in check.
 const MAX_LOCAL_STOCK := 4000.0
-const MAX_FOOD_STOCK := 3000.0
-const MAX_WEALTH := 5000.0
+## Far above anything a town reaches: a rail, not a resting place.
+const MAX_WEALTH := 20000.0
+## Food in store that the land lets a people live by, for each head it carries:
+## 4.72 seasons of what they eat, at which births and deaths come out even. Past
+## that more bread does not bring more children, so this is what bounds a town,
+## and a town comes to rest at its capacity while it is fed.
+const LAND_FEEDS_PER_HEAD := 4.72 * FOOD_CONSUMPTION_PER_CAPITA
+## A granary holds this many times that: what a place has against bad years.
+const GRANARY_OVER_LAND := 1.6
+## Every place in a world made before places differed had room for 3000 of food.
+const CAPACITY_BEFORE_TERRAIN := 3000.0 / LAND_FEEDS_PER_HEAD
+
+# --- Trade along the roads (see Trade) ---
+## How much of the way to being equally stocked two neighbours go in a year.
+const TRADE_FOOD_RATE := 0.06
+## The share of its ore or timber a town sells along one road in a year.
+const TRADE_GOODS_RATE := 0.03
+## Between two states at peace, what the customs post leaves.
+const TRADE_TOLL := 0.6
+const TRADE_UNREST_CLOSES := 0.6
+const TRADE_FOOD_UNDER_UNREST := 0.25
+## Monsters keep the carts at home above this, on a road as long as this.
+const TRADE_MONSTERS_CLOSE := 0.6
+const TRADE_LONG_ROAD := 0.4
+const TRADE_VALUE_OF_FOOD := 0.05
+## What each end earns of the worth of what passed, and the most one road brings.
+const TRADE_PROFIT := 1.0
+const TRADE_MOST_PROFIT := 100.0
+const TRADE_SMOOTHING := 0.2
 
 # --- Population ---
 const BASE_BIRTH_RATE := 0.0075

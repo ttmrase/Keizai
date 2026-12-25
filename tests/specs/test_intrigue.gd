@@ -163,7 +163,10 @@ func _force_quarrel(world_seed: int, pair_index: int) -> HistoryEvent:
 			RngService.stream(&"intrigue"))
 		var id := String(GameState.world.intrigues[0]["id"])
 		var guard := 0
-		while not GameState.world.intrigues.is_empty() and guard < 80:
+		# Only until this one is settled: while another state's goes on, a seat lost
+		# here may be filled again.
+		while GameState.world.intrigues.any(func(q: Dictionary) -> bool: return String(q["id"]) == id) \
+				and guard < 80:
 			SimTestHarness.advance(1)
 			guard += 1
 		for i in range(HistoryLog.backbone.size() - 1, -1, -1):

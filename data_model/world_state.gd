@@ -74,10 +74,21 @@ extends Resource
 @export var intrigues: Array = []
 ## How the world was doing, noted every few years for the 年表's graph: rows of
 ## [tick, population, unrest, wealth, monster threat, share of the largest
-## faith]. Written by Annals and read by nothing that decides anything.
+## faith, worth of the year's trade]. Written by Annals and read by nothing that decides anything.
 @export var annals: Array = []
 ## Seasons between two rows. Doubles whenever the table fills up.
 @export var annals_stride: int = Annals.FIRST_STRIDE
+## What went along each road in the last year counted, and the worth of a year's
+## traffic in the whole world, evened out over a few years (see Trade, which
+## alone writes them). "a|b" -> {food, ore, wood, value, cut}: a good is positive
+## when it went from a to b, and `cut` says why the road was shut, or "".
+@export var trade_flows: Dictionary = {}
+@export var trade_volume: float = 0.0
+
+
+## Enough monsters abroad for every town to live in fear of them.
+func monsters_high() -> bool:
+	return global_monster_threat_level >= 0.5
 
 
 func get_settlement(id: StringName) -> SettlementState:
@@ -102,6 +113,8 @@ func to_dict() -> Dictionary:
 		"intrigues": intrigues.duplicate(true),
 		"annals": annals.duplicate(true),
 		"annals_stride": annals_stride,
+		"trade_flows": trade_flows.duplicate(true),
+		"trade_volume": trade_volume,
 		"tick": tick,
 		"seed": seed,
 		"start_size": start_size,
@@ -191,4 +204,7 @@ static func from_dict(d: Dictionary) -> WorldState:
 	# Saved before the table existed: it starts empty, and is not filled in.
 	w.annals = Annals.settled(d.get("annals", []))
 	w.annals_stride = maxi(1, int(d.get("annals_stride", Annals.FIRST_STRIDE)))
+	# Saved before the roads carried anything: they stand empty till the year turns.
+	w.trade_flows = Trade.settled(d.get("trade_flows", {}))
+	w.trade_volume = float(d.get("trade_volume", 0.0))
 	return w

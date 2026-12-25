@@ -139,16 +139,16 @@ static func _tidy(raw: Array[Array]) -> Array[Dictionary]:
 const PUSHED: Array[Dictionary] = [
 	{"levers": [[DIAL, &"ore", 1], [CALAMITY, &"mineral_strike", 1]],
 		"moves": {&"global_ore": [2.5, 300.0], &"global_wealth": [1.4, 300.0], &"world.settlements.avg_wealth": [1.4, 40.0],
-			&"org.governed.avg_wealth": [1.4, 40.0]}},
+			&"org.governed.avg_wealth": [1.4, 40.0], &"trade_volume": [1.8, 5.0]}},
 	{"levers": [[DIAL, &"ore", -1]],
-		"moves": {&"global_ore": [0.1, 0.0], &"global_wealth": [0.8, 0.0], &"world.settlements.avg_wealth": [0.8, 0.0],
-			&"org.governed.avg_wealth": [0.8, 0.0]}},
+		"moves": {&"global_ore": [0.1, 0.0], &"global_wealth": [0.75, 0.0], &"world.settlements.avg_wealth": [0.75, 0.0],
+			&"org.governed.avg_wealth": [0.75, 0.0], &"trade_volume": [0.55, 0.0]}},
 	{"levers": [[DIAL, &"wood", 1], [CALAMITY, &"blessed_grove", 1]],
 		"moves": {&"global_wood": [2.5, 300.0], &"global_wealth": [1.3, 200.0], &"world.settlements.avg_wealth": [1.3, 25.0],
-			&"org.governed.avg_wealth": [1.3, 25.0]}},
+			&"org.governed.avg_wealth": [1.3, 25.0], &"trade_volume": [1.5, 5.0]}},
 	{"levers": [[DIAL, &"wood", -1], [CALAMITY, &"wildfire", 1]],
-		"moves": {&"global_wood": [0.1, 0.0], &"global_wealth": [0.85, 0.0], &"world.settlements.avg_wealth": [0.85, 0.0],
-			&"org.governed.avg_wealth": [0.85, 0.0]}},
+		"moves": {&"global_wood": [0.1, 0.0], &"global_wealth": [0.75, 0.0], &"world.settlements.avg_wealth": [0.75, 0.0],
+			&"org.governed.avg_wealth": [0.75, 0.0], &"trade_volume": [0.5, 0.0]}},
 	{"levers": [[DIAL, &"harvest", 1], [CALAMITY, &"bountiful_harvest", 1]],
 		"moves": {&"global_harvest_modifier": [0.0, 2.0], &"global_population": [1.1, 0.0],
 			&"world.settlements.avg_unrest": [0.6, 0.0], &"world.settlements.starving_fraction": [0.0, 0.0]}},
@@ -156,13 +156,15 @@ const PUSHED: Array[Dictionary] = [
 		"moves": {&"global_harvest_modifier": [0.0, 0.0], &"global_population": [0.15, 0.0],
 			&"global_ore": [0.6, 0.0], &"global_wood": [0.6, 0.0],
 			&"global_wealth": [0.65, 0.0], &"world.settlements.avg_wealth": [0.65, 0.0], &"org.governed.avg_wealth": [0.65, 0.0],
-			&"world.settlements.avg_unrest": [0.0, 0.85], &"world.settlements.max_unrest": [0.0, 1.0],
+			&"trade_volume": [0.25, 0.0], &"world.settlements.avg_unrest": [0.0, 0.85], &"world.settlements.max_unrest": [0.0, 1.0],
 			&"world.settlements.starving_fraction": [0.0, 1.0], &"recent_disaster_pressure": [1.0, 1.0]}},
 	{"levers": [[DIAL, &"monster", 1], [CALAMITY, &"monster_incursion", 1]],
 		"moves": {&"global_monster_threat_level": [1.0, 0.2], &"peak_disaster_magnitude": [1.0, 0.3],
 			&"world.settlements.avg_unrest": [1.0, 0.1], &"recent_disaster_pressure": [1.0, 1.0]}},
 	{"levers": [[DIAL, &"monster", -1]],
-		"moves": {&"global_monster_threat_level": [0.3, 0.0]}},
+		"moves": {&"global_monster_threat_level": [0.3, 0.0]},
+		# Only where they are thick do monsters shut the roads (see Trade).
+		"where_thick": {&"trade_volume": [1.0, 25.0]}},
 ]
 ## Points of influence a dial has to be worth before it is named.
 const WORTH_NAMING := 2.0
@@ -177,7 +179,10 @@ static func swings_toward(org: Organization) -> Array[Dictionary]:
 	if ranked.is_empty() or ranked[0] == org:
 		return out
 	for push in PUSHED:
-		var worth := _moved_by(org, push["moves"]) - _moved_by(ranked[0], push["moves"])
+		var moves: Dictionary = push["moves"]
+		if push.has("where_thick") and GameState.world.monsters_high():
+			moves = moves.merged(push["where_thick"])
+		var worth := _moved_by(org, moves) - _moved_by(ranked[0], moves)
 		if worth >= WORTH_NAMING:
 			out.append({"levers": push["levers"], "worth": worth})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["worth"] > b["worth"])
@@ -228,7 +233,7 @@ static func _for_reading(path: StringName, up: bool) -> Array[Array]:
 			return [[DIAL, &"harvest", -way], [DIAL, &"monster", way]]
 		&"global_population":
 			return [[DIAL, &"harvest", way]]
-		&"global_wealth", &"world.settlements.avg_wealth", &"org.governed.avg_wealth":
+		&"global_wealth", &"world.settlements.avg_wealth", &"org.governed.avg_wealth", &"trade_volume":
 			return [[DIAL, &"ore", way], [DIAL, &"wood", way]]
 		&"org.self.ideology_drift":
 			# Ideals follow circumstances, so what stirs them is a change of them:

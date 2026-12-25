@@ -226,6 +226,36 @@ static func draw(ci: CanvasItem, glyph: StringName, centre: Vector2, size: float
 			ci.draw_circle(_p(centre, r, Vector2(0, -0.8)), r * 0.11, colour)
 			ci.draw_arc(centre + Vector2(-0.2, -0.45) * r, r * 0.62, PI * 0.95, PI * 1.6, 10,
 				colour, w * 0.8)
+		&"cart":
+			# A loaded wagon: what goes along the roads, or does not.
+			_fill(ci, centre, r, [Vector2(-0.6, -0.1), Vector2(-0.38, -0.62), Vector2(0.3, -0.62),
+				Vector2(0.52, -0.1)], colour.lightened(0.2))
+			_fill(ci, centre, r, [Vector2(-0.78, -0.1), Vector2(0.7, -0.1), Vector2(0.62, 0.3),
+				Vector2(-0.7, 0.3)], colour)
+			_line(ci, centre, r, Vector2(0.66, 0.05), Vector2(1.0, 0.3), colour, w)
+			for x: float in [-0.38, 0.32]:
+				ci.draw_circle(_p(centre, r, Vector2(x, 0.45)), r * 0.28, colour)
+				ci.draw_circle(_p(centre, r, Vector2(x, 0.45)), r * 0.12, colour.darkened(0.6))
+		&"hamlet":
+			# Two gabled roofs: a place too small for walls.
+			for at: Vector2 in [Vector2(-0.42, 0.1), Vector2(0.4, 0.3)]:
+				_fill(ci, centre, r, [at + Vector2(-0.4, 0.55), at + Vector2(-0.4, -0.05),
+					at + Vector2(0, -0.45), at + Vector2(0.4, -0.05), at + Vector2(0.4, 0.55)], colour)
+				_fill(ci, centre, r, [at + Vector2(-0.12, 0.55), at + Vector2(-0.12, 0.15),
+					at + Vector2(0.12, 0.15), at + Vector2(0.12, 0.55)], colour.darkened(0.55))
+		&"city":
+			# The keep, with a great tower behind it and roofs crowding its walls.
+			_fill(ci, centre, r, [Vector2(-0.2, 0.0), Vector2(-0.2, -0.8), Vector2(0, -1.05),
+				Vector2(0.2, -0.8), Vector2(0.2, 0.0)], colour.darkened(0.12))
+			_fill(ci, centre, r, [Vector2(-1.0, 0.85), Vector2(-1.0, 0.1), Vector2(-0.82, -0.1),
+				Vector2(-0.66, 0.05), Vector2(-0.66, -0.62), Vector2(-0.34, -0.62), Vector2(-0.34, -0.25),
+				Vector2(0.34, -0.25), Vector2(0.34, -0.62), Vector2(0.66, -0.62), Vector2(0.66, 0.05),
+				Vector2(0.82, -0.1), Vector2(1.0, 0.1), Vector2(1.0, 0.85)], colour)
+			_fill(ci, centre, r, [Vector2(-0.18, 0.85), Vector2(-0.18, 0.35),
+				Vector2(0, 0.18), Vector2(0.18, 0.35), Vector2(0.18, 0.85)], colour.darkened(0.55))
+			for x: float in [-0.5, 0.5]:
+				_fill(ci, centre, r, [Vector2(x - 0.07, 0.3), Vector2(x - 0.07, 0.05),
+					Vector2(x + 0.07, 0.05), Vector2(x + 0.07, 0.3)], colour.darkened(0.55))
 		_:
 			ci.draw_circle(centre, r * 0.5, colour)
 

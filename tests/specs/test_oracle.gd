@@ -243,7 +243,8 @@ func _kin_bear_the_same_arms() -> void:
 	var founders := {}
 	var cadets := 0
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE, false):
-		if house.is_noble() and house.founding_tick == 0:
+		# A great house of the first day founded a 氏, and one brought low since did too.
+		if (house.is_noble() or HouseNaming.founded_uji(house)) and house.founding_tick == 0:
 			founders["%d/%s" % [Crest.device_of(house), Crest.metal_of(house).to_html()]] = true
 		var parent := GameState.get_organization(house.parent_org_id)
 		if house.founding_tick > 0 and parent != null and parent.kind == Organization.OrgKind.HOUSE:

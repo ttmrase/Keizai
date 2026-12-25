@@ -12,7 +12,7 @@ extends Control
 ##
 ## What the regions are coloured by is the reader's choice: who holds them, what
 ## they believe, which state they answer to, how angry they are, what they live
-## on. One map, five questions.
+## on, how much passes through. One map, six questions.
 
 ## Asks the shell to follow something — an id for the family tree, or a focus
 ## naming a screen and what to show on it — or only to go to a screen.
@@ -21,7 +21,7 @@ signal tab_requested(id: String)
 
 const MAP_SIZE := Vector2(1000, 1450)
 
-enum Overlay { HOUSE, FAITH, REALM, UNREST, INDUSTRY }
+enum Overlay { HOUSE, FAITH, REALM, UNREST, INDUSTRY, TRADE }
 
 const OVERLAYS := [
 	{"id": Overlay.HOUSE, "label": "支配家"},
@@ -29,6 +29,7 @@ const OVERLAYS := [
 	{"id": Overlay.REALM, "label": "国"},
 	{"id": Overlay.UNREST, "label": "不満"},
 	{"id": Overlay.INDUSTRY, "label": "産業"},
+	{"id": Overlay.TRADE, "label": "交易"},
 ]
 
 ## How long a ripple stays on the map, in seconds of real time.
@@ -44,6 +45,17 @@ const TAG_REACH := 10.0
 const LAND_REACH := Vector2(165, 190)
 const EDGE := 10.0
 
+## Below the first of these a place is drawn as a hamlet, above the second as a
+## city; and how much bigger the mark of a city this size is than of nowhere.
+const HAMLET := 1200.0
+const CITY := 6000.0
+const GREAT_CITY := 12000.0
+## The worth of the traffic along a road that fills the breadth it is drawn with.
+const BUSY_ROAD := 60.0
+## A town is coloured against the busiest of its day, but no world looks busy
+## whose busiest town sees less than this.
+const BUSY_TOWN := 15.0
+
 @onready var _canvas: PannableCanvas = $Canvas
 @onready var _detail: RegionSheet = $Detail
 
@@ -55,6 +67,7 @@ var _land: ColorRect
 var _land_material: ShaderMaterial
 var _chips: HBoxContainer
 var _legend: MapLegend
+var _caravans: MapCaravans
 ## The legend entry whose regions are picked out from the rest.
 var _lit: StringName = &""
 var _running: CalamityStrip
@@ -72,6 +85,8 @@ var _portents: PortentStrip
 ## Settlement ids in a fixed order, so index n in the shader is always the same
 ## town between one frame and the next.
 var _order: Array[StringName] = []
+## The traffic through the busiest town, while the map is coloured by it.
+var _busiest := BUSY_TOWN
 var _pings: Array = []
 ## The labels now standing over the map, as `_place_tags` lays them out.
 var _tags: Array[Dictionary] = []
@@ -90,6 +105,7 @@ func _ready() -> void:
 	move_child(_detail, -1)
 
 	_canvas.draw.connect(_draw_map)
+	_caravans = MapCaravans.over(_canvas, MAP_SIZE)
 	_canvas.canvas_tapped.connect(_on_tapped)
 	Oracle.prophecies_changed.connect(_canvas.queue_redraw)
 	_canvas.resized.connect(_on_resized)
@@ -348,6 +364,10 @@ func _sync_land() -> void:
 	var tints: Array = []
 	var unrest := PackedFloat32Array()
 	var selected := -1
+	if _overlay == Overlay.TRADE:
+		_busiest = BUSY_TOWN
+		for id in _order:
+			_busiest = maxf(_busiest, Trade.traffic_of(id))
 	for i in _order.size():
 		var s: SettlementState = GameState.world.settlements.get(_order[i])
 		if s == null:
@@ -402,6 +422,9 @@ func _colour_of(s: SettlementState) -> Color:
 			return c
 		Overlay.INDUSTRY:
 			return Color(Heraldry.of_industry(s.industry), 1.0)
+		Overlay.TRADE:
+			var busy := clampf(Trade.traffic_of(s.id) / _busiest, 0.0, 1.0)
+			return Color(Color("4a4238").lerp(Palette.ACCENT, busy), 0.45 + 0.5 * busy)
 	var key := _key_of(s)
 	if GameState.get_organization(key) == null:
 		return Color(0, 0, 0, 0)
@@ -518,6 +541,9 @@ func _on_portent(item: Dictionary) -> void:
 		tab_requested.emit(item["tab"])
 	elif item["glyph"] == &"altar":
 		_on_overlay(Overlay.FAITH)
+	elif item["glyph"] == &"cart":
+		_on_overlay(Overlay.TRADE)
+		_open_town(item["place"])
 	else:
 		_on_overlay(Overlay.UNREST)
 		var worst: SettlementState = null
@@ -598,6 +624,12 @@ func _legend_entries() -> Array[Dictionary]:
 			{"colour": Palette.severity(0.5), "label": "不穏"},
 			{"colour": Palette.severity(0.9), "label": "騒乱"},
 		]
+	if _overlay == Overlay.TRADE:
+		var goods: Array[Dictionary] = []
+		for good in Trade.GOODS:
+			goods.append({"colour": MapCaravans.COLOURS[good], "label": "%sの荷" % MapCaravans.LABELS[good]})
+		goods.append({"colour": Palette.ACCENT, "label": "往来の多い地"})
+		return goods
 	var counts := {}
 	for id in GameState.world.settlements:
 		var key := _key_of(GameState.world.settlements[id])
@@ -677,7 +709,7 @@ func _battlefields() -> Dictionary:
 ## Crossed swords over a town that has seen a battle, brighter the more recent.
 func _draw_battlefield(s: SettlementState, zoom: float, fresh: float, crowded: bool) -> void:
 	var centre := _canvas.to_screen(s.position * MAP_SIZE)
-	var scale: float = (34.0 + 26.0 * clampf(s.population / 2500.0, 0.0, 1.0)) * zoom
+	var scale := _town_scale(s, zoom)
 	var pulse := 0.7 + 0.3 * sin(_clock * 5.0)
 	var at := centre + Vector2(-scale * (1.5 if crowded else 0.75), scale * 0.05)
 	_canvas.draw_circle(at, scale * 0.34, Color(0.05, 0.02, 0.02, 0.75 * (0.4 + 0.6 * fresh)))
@@ -689,7 +721,7 @@ func _draw_battlefield(s: SettlementState, zoom: float, fresh: float, crowded: b
 ## wall, and round the disc how much of it is still to run.
 func _draw_struck(s: SettlementState, zoom: float, running: Array) -> void:
 	var centre := _canvas.to_screen(s.position * MAP_SIZE)
-	var scale: float = (34.0 + 26.0 * clampf(s.population / 2500.0, 0.0, 1.0)) * zoom
+	var scale := _town_scale(s, zoom)
 	var radius := maxf(15.0, scale * 0.36)
 	for i in running.size():
 		var inst: DisasterInstance = running[i]
@@ -707,44 +739,81 @@ func _draw_struck(s: SettlementState, zoom: float, running: Array) -> void:
 		Glyph.draw(_canvas, Glyph.DISASTER_GLYPHS.get(inst.definition_id, &"sun"), at, radius * 1.25, colour)
 
 
-## Roads to each town's two nearest neighbours: what makes eight dots a country.
+## The roads the world trades along (Trade), as broad as last year's traffic.
+## One that crosses from one state into another is a border, one that crosses
+## into a state at war with this one is the front, and one nobody can use is
+## broken in the middle, where a sign says what shut it.
 func _draw_roads(zoom: float) -> void:
-	var drawn := {}
-	var road := Palette.INK
-	road.a = 0.55
+	for road in Trade.roads():
+		var a: SettlementState = GameState.world.settlements.get(road["a"])
+		var b: SettlementState = GameState.world.settlements.get(road["b"])
+		if a == null or b == null:
+			continue
+		var flow: Dictionary = GameState.world.trade_flows.get(road["key"], {})
+		var busy := sqrt(clampf(float(flow.get("value", 0.0)) / BUSY_ROAD, 0.0, 1.0))
+		var cut := String(flow.get("cut", ""))
+		var colour := Color(Palette.INK, 0.55 + 0.25 * busy)
+		var width := maxf(1.0, (2.2 + 4.8 * busy) * zoom)
+		if a.controlling_org_id != b.controlling_org_id:
+			var war := CivilWar.war_of(a.controlling_org_id)
+			if war != null and war.involves(b.controlling_org_id):
+				colour = Color(Palette.DANGER, 0.85)
+				width = maxf(2.0, 4.0 * zoom)
+				cut = Trade.WAR
+			else:
+				colour = Color(Palette.POLITY.darkened(0.2), 0.8)
+				width = maxf(1.5, width)
+		if _overlay == Overlay.TRADE and cut == "":
+			colour = Color(Palette.ACCENT.lerp(Palette.TEXT, 0.35), 0.45 + 0.5 * busy)
+		var from := _canvas.to_screen(a.position * MAP_SIZE)
+		var to := _canvas.to_screen(b.position * MAP_SIZE)
+		if cut == "":
+			_dashed(from, to, colour, width, 14.0 * zoom)
+			continue
+		var middle := (from + to) * 0.5
+		var gap := (to - from).normalized() * minf(26.0, from.distance_to(to) * 0.2)
+		_dashed(from, middle - gap, colour, width, 14.0 * zoom)
+		_dashed(to, middle + gap, colour, width, 14.0 * zoom)
+		_draw_barrier(middle, cut)
+
+
+const CUT_GLYPHS := {Trade.WAR: &"swords", Trade.UNREST: &"flame", Trade.MONSTERS: &"claw"}
+
+
+## What stands across a closed road. Asked about trade, the map says it in words.
+func _draw_barrier(at: Vector2, cut: String) -> void:
+	var colour := Palette.DANGER.lightened(0.2)
+	_canvas.draw_circle(at, 13.0, Color(0.05, 0.04, 0.03, 0.88))
+	_canvas.draw_arc(at, 13.0, 0, TAU, 24, Color(colour, 0.8), 2.0, true)
+	Glyph.draw(_canvas, CUT_GLYPHS.get(cut, &"swords"), at, 16.0, colour)
+	if _overlay != Overlay.TRADE:
+		return
+	var font := _canvas.get_theme_default_font()
+	var text := "%sで不通" % Trade.CUT_LABELS.get(cut, "")
+	var wide := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_CAPTION).x
+	var tab := Rect2(at + Vector2(-wide * 0.5 - 6, 15), Vector2(wide + 12, Palette.FONT_CAPTION + 8))
+	if not _clear_of_towns(tab):
+		tab.position.y = at.y - 15 - tab.size.y
+		# On a road too short for words the sign has to do.
+		if not _clear_of_towns(tab):
+			return
+	_canvas.draw_rect(tab, Color(0.05, 0.04, 0.03, 0.82))
+	_canvas.draw_string(font, tab.position + Vector2(6, Palette.FONT_CAPTION + 2), text,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_CAPTION, colour)
+
+
+## Whether something laid on the map would cover no town's mark or name.
+func _clear_of_towns(rect: Rect2) -> bool:
 	for id in _order:
 		var s: SettlementState = GameState.world.settlements.get(id)
 		if s == null:
 			continue
-		var near: Array = []
-		for other_id in _order:
-			if other_id == id:
-				continue
-			var o: SettlementState = GameState.world.settlements.get(other_id)
-			near.append([s.position.distance_to(o.position), other_id])
-		near.sort_custom(func(a, b): return a[0] < b[0])
-		for entry in near.slice(0, 2):
-			var other_id: StringName = entry[1]
-			var key := "%s|%s" % [mini(hash(id), hash(other_id)), maxi(hash(id), hash(other_id))]
-			if drawn.has(key):
-				continue
-			drawn[key] = true
-			var o: SettlementState = GameState.world.settlements[other_id]
-			# A road that crosses from one state into another is a border; one that
-			# crosses into a state at war with this one is the front.
-			var colour := road
-			var width := maxf(1.0, 2.2 * zoom)
-			if s.controlling_org_id != o.controlling_org_id:
-				var war := CivilWar.war_of(s.controlling_org_id)
-				if war != null and war.involves(o.controlling_org_id):
-					colour = Color(Palette.DANGER, 0.85)
-					width = maxf(2.0, 4.0 * zoom)
-				else:
-					colour = Color(Palette.POLITY.darkened(0.2), 0.8)
-					width = maxf(1.5, 3.0 * zoom)
-			_dashed(_canvas.to_screen(s.position * MAP_SIZE),
-				_canvas.to_screen(o.position * MAP_SIZE), colour, width,
-				14.0 * zoom)
+		var half := _town_scale(s, _canvas.view_zoom) * 0.6
+		var name_room := MapCaravans.CLEAR_OF_NAME
+		var centre := _canvas.to_screen(s.position * MAP_SIZE)
+		if rect.intersects(Rect2(centre - Vector2(name_room.x, half), Vector2(name_room.x * 2.0, half + name_room.y))):
+			return false
+	return true
 
 
 func _dashed(a: Vector2, b: Vector2, colour: Color, width: float, dash: float) -> void:
@@ -787,15 +856,27 @@ func _draw_terrain(zoom: float) -> void:
 			Glyph.draw(_canvas, glyph, _canvas.to_screen(at), size, tone)
 
 
+## How large a town's mark is drawn: by its people, a village half as large as the
+## greatest city there could be.
+func _town_scale(s: SettlementState, zoom: float) -> float:
+	return (30.0 + 42.0 * sqrt(clampf(s.population / GREAT_CITY, 0.0, 1.0))) * zoom
+
+
+static func _town_glyph(s: SettlementState) -> StringName:
+	if s.population < HAMLET:
+		return &"hamlet"
+	return &"city" if s.population >= CITY else &"keep"
+
+
 func _draw_town(s: SettlementState, font: Font, zoom: float, is_capital: bool) -> void:
 	var centre := _canvas.to_screen(s.position * MAP_SIZE)
-	var scale: float = (34.0 + 26.0 * clampf(s.population / 2500.0, 0.0, 1.0)) * zoom
+	var scale := _town_scale(s, zoom)
 	var house := GameState.get_organization(s.ruling_house_id)
 	var banner: Color = Heraldry.of_org(house) if house != null else Palette.TEXT_MUTED
 
 	# A dark plinth so the keep reads on any colour of ground.
 	_canvas.draw_circle(centre + Vector2(0, scale * 0.08), scale * 0.62, Color(0, 0, 0, 0.45))
-	Glyph.draw(_canvas, &"keep", centre, scale, Palette.TEXT.darkened(0.08))
+	Glyph.draw(_canvas, _town_glyph(s), centre, scale, Palette.TEXT.darkened(0.08))
 	# The holding family's arms hang beside the gate.
 	if house != null:
 		Crest.draw(_canvas, house, centre + Vector2(scale * 0.62, scale * 0.12), scale * 0.62)

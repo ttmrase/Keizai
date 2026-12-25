@@ -15,6 +15,8 @@ extends RefCounted
 
 static func forget() -> void:
 	# What the rules remember.
+	Trade._roads = [] as Array[Dictionary]
+	Trade._roads_of = null
 	Offices._parts_signature = []
 	Offices._parts = {}
 	Offices._cache_tick = -1

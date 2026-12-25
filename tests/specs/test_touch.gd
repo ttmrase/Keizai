@@ -85,6 +85,12 @@ func _god_panel(shell: Control) -> void:
 
 	panel.open_page(panel.DIALS)
 	await _frames(4)
+	# How long the page is depends on how many bodies the dials feed in this world,
+	# and one that fits the screen has nowhere to scroll.
+	var more := Control.new()
+	more.custom_minimum_size.y = 400.0
+	scroll.get_child(0).add_child(more)
+	await _frames(2)
 	# A swipe that starts on a dial scrolls the panel and leaves the dial alone.
 	var slider: HSlider = panel._sliders[0]
 	await _bring_into_view(scroll, slider)
