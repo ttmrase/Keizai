@@ -38,6 +38,27 @@ static func of_house(house_id: StringName, limit: int = 8) -> Array[Dictionary]:
 	return _best(house_id, limit)
 
 
+## The threads with the most in them, burning or burnt out, for a book of what was:
+## [a, b] for each, to be told by between().
+static func longest(limit: int) -> Array[Array]:
+	_settle()
+	var ranked: Array = []
+	for key: String in _pairs:
+		var weight := _recorded_weight(key)
+		if weight > LEAST:
+			var beats: Array = _pairs[key]
+			ranked.append([weight, (beats[-1] as HistoryEvent).tick - (beats[0] as HistoryEvent).tick, key])
+	ranked.sort_custom(func(x: Array, y: Array) -> bool:
+		if x[0] != y[0]:
+			return x[0] > y[0]
+		return x[1] > y[1] if x[1] != y[1] else String(x[2]) < String(y[2]))
+	var out: Array[Array] = []
+	for entry: Array in ranked.slice(0, limit):
+		var pair: PackedStringArray = String(entry[2]).split("|")
+		out.append([StringName(pair[0]), StringName(pair[1])])
+	return out
+
+
 ## Every pair is weighed, which costs one look at a sum each, and only the ones
 ## asked for are told. Asked again of an unchanged world, the answer is the same.
 static func _best(house_id: StringName, limit: int) -> Array[Dictionary]:
@@ -161,7 +182,14 @@ static var _asked: Dictionary = {}
 static var _asked_at: Array = []
 
 
-static func _settle() -> void:
+## Reads on from where it was left; false if `until` (Time.get_ticks_usec) came
+## before the end of the record.
+static func read_on(until: int) -> bool:
+	_settle(until)
+	return _seen >= HistoryLog.backbone.size()
+
+
+static func _settle(until := -1) -> void:
 	var record := HistoryLog.backbone
 	if _world != GameState.world or record.size() < _seen \
 			or (_seen > 0 and record[_seen - 1].event_id != _last):
@@ -173,9 +201,13 @@ static func _settle() -> void:
 		_weights = {}
 		_asked = {}
 		_asked_at = []
+	var upto := record.size()
 	for i in range(_seen, record.size()):
 		_read(record[i])
-	_seen = record.size()
+		if until >= 0 and i % 32 == 31 and Time.get_ticks_usec() >= until:
+			upto = i + 1
+			break
+	_seen = upto
 	_last = record[_seen - 1].event_id if _seen > 0 else &""
 
 

@@ -86,8 +86,14 @@ func refresh() -> void:
 
 func _read_chapters() -> void:
 	await get_tree().process_frame
+	# Of a long world just opened, a little a frame.
+	while is_inside_tree() and not EraBook.names_ready(Time.get_ticks_usec() + int(SimClock.FRAME_BUDGET_USEC * 0.5)):
+		await get_tree().process_frame
 	if is_inside_tree():
-		canvas.chapters = EraBook.chapters()
+		var named: Array = []
+		for i in range(EraBook.current_index(), -1, -1):
+			named.append(EraBook.heading(i))
+		canvas.chapters = named
 
 
 ## For another world: nothing of the last one stays chosen.

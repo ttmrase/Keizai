@@ -381,8 +381,12 @@ func _capture_chronicle(shell: Control) -> void:
 		page._on_follow_button()          # back to the whole world
 
 	page.open_mode(&"eras")
+	# Of a world just loaded the record is read first, a little a frame.
+	while page._next_chapter >= 0:
+		await get_tree().process_frame
 	await _settle()
 	await _capture("%s/chronicle_eras.png" % _out_dir)
+	await _capture_book(page)
 
 	page.open_mode(&"timeline")
 	for i in 8:
@@ -421,6 +425,46 @@ func _capture_chronicle(shell: Control) -> void:
 	await _capture("%s/timeline_old_save.png" % _out_dir)
 	GameState.world.annals = rows
 	page.open_mode(&"turning")
+	await _settle()
+
+
+## 世界の書: its first page while the rest is being written, the contents, a chapter
+## from the middle of history, and one of each other kind of section.
+func _capture_book(page: Control) -> void:
+	page._scroll.scroll_vertical = 1500
+	await _settle()
+	await _capture("%s/chronicle_eras_older.png" % _out_dir)
+	page._scroll.scroll_vertical = 0
+	var reader: BookReader = page.open_book()
+	for i in 14:
+		await get_tree().process_frame
+	await _capture("%s/book_writing.png" % _out_dir)
+	while not reader.book.is_finished():
+		await get_tree().process_frame
+	await _settle()
+	await _capture("%s/book_cover.png" % _out_dir)
+	reader.turn_to(-1)
+	await _settle()
+	await _capture("%s/book_contents.png" % _out_dir)
+	for i in reader.book.sections.size():
+		var title := String(reader.book.sections[i]["title"])
+		for wanted: Array in [["第5章", "chapter"], ["列伝", "lives"], ["諸家", "houses"], ["国々", "states"],
+				["因縁", "feuds"], ["神の", "god"]]:
+			if title.begins_with(wanted[0]):
+				reader.turn_to(i)
+				await _settle()
+				await _capture("%s/book_%s.png" % [_out_dir, wanted[1]])
+	reader._copying.visible = true
+	reader._copy_this_page()
+	await _settle()
+	await _capture("%s/book_copied.png" % _out_dir)
+	reader.sheet.close()
+	await _settle()
+	var help := HelpSheet.open(page, "chronicle")
+	await _settle()
+	help._scroll.scroll_vertical = 100000
+	await _sheet_up("help_chronicle")
+	help.close()
 	await _settle()
 
 

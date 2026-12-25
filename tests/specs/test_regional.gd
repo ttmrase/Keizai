@@ -267,7 +267,7 @@ func _check_the_era_book() -> void:
 		GodPowerAPI.trigger_disaster(&"drought", id, 1.0)
 	var lines: Array = EraBook.chapter(EraBook.current_index())["lines"]
 	var said := "%sの干魃があった" % _at(id).display_name
-	check(lines.has(said), "the age should tell of it: %s" % [lines])
+	check("".join(lines).contains(said), "the age should tell of it: %s" % [lines])
 	check(not "".join(lines).contains("世を襲った"), "and not as the world's: %s" % [lines])
 	EraBook._cache.clear()
 	GodPowerAPI.trigger_disaster(&"plague", &"", 1.0)

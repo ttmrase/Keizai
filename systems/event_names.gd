@@ -95,7 +95,14 @@ static var _by_battle: Dictionary = {}
 static var _used: Dictionary = {}
 
 
-static func _settle() -> void:
+## Reads on from where it was left; false if `until` (Time.get_ticks_usec) came
+## before the end of the record.
+static func read_on(until: int) -> bool:
+	_settle(until)
+	return _seen >= HistoryLog.backbone.size()
+
+
+static func _settle(until := -1) -> void:
 	var record := HistoryLog.backbone
 	if _world != GameState.world or record.size() < _seen \
 			or (_seen > 0 and record[_seen - 1].event_id != _last):
@@ -122,6 +129,10 @@ static func _settle() -> void:
 				_by_intrigue.get(String(e.payload.get("intrigue", "")), "")))
 			if whole != "":
 				_names[e.event_id] = whole
+		if until >= 0 and i % 32 == 31 and Time.get_ticks_usec() >= until:
+			_seen = i + 1
+			_last = e.event_id
+			return
 	_seen = record.size()
 	_last = record[_seen - 1].event_id
 

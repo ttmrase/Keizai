@@ -99,10 +99,6 @@ func _each_kind_of_name() -> void:
 	check_eq(EventNames.suppression(creed, null, "jailed"), "ためし主義禁圧", "a teaching forbidden")
 	check_eq(EventNames.suppression(creed, pa, "jailed"), pa.given_name + "の獄", "its teacher jailed")
 	check_eq(EventNames.suppression(creed, pa, "exiled"), pa.given_name + "追放事件", "or driven out")
-	var age := EraBook._empty_tally(3)
-	age["incidents"] = [["暗殺", 151, "ためし暗殺事件"]]
-	check_eq(EraBook._named_after(age, "turmoil", true), "ためし暗殺事件の時代", "an age is remembered by its rupture")
-	check_eq(EraBook._named_after(age, "turmoil", false), "", "but not before it is over")
 	check(not EventNames.stamped({}, "").has(EventNames.KEY), "nothing is stamped with no name")
 
 

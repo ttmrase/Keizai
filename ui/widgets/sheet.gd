@@ -129,6 +129,20 @@ func scroll_to_top() -> void:
 	_scroll.scroll_vertical = 0
 
 
+## How far down its body is, and back to there once a new one has been laid out.
+func scrolled() -> int:
+	return _scroll.scroll_vertical
+
+
+func scroll_to(at: int) -> void:
+	_scroll.scroll_vertical = 0
+	if at > 0:
+		for i in 2:
+			await get_tree().process_frame
+		if is_instance_valid(_scroll):
+			_scroll.scroll_vertical = at
+
+
 func clear() -> void:
 	for child in body.get_children():
 		child.queue_free()

@@ -53,8 +53,15 @@ static func forget() -> void:
 	Sagas._weights = {}
 	Sagas._asked = {}
 	Sagas._asked_at = []
+	EraBook._cursor = RecordCursor.new()
+	EraBook._noted = [] as Array[Dictionary]
 	EraBook._cache = {}
-	EraBook._cache_seed = -1
+	EraBook._cache_at = []
+	EraBook._names_at = []
+	EraBook._renamings = 0
+	EraBook._titles = {}
+	EraBook._reigns = [] as Array[Dictionary]
+	EraBook._lords = {}
 	Timeline._cursor = RecordCursor.new()
 	Timeline._facts = {}
 	ChroniclePage._turning_cursor = RecordCursor.new()
@@ -72,6 +79,8 @@ static func forget() -> void:
 	LifeIndex._world = null
 	LifeIndex._log = [] as Array[HistoryEvent]
 	LifeIndex._read = 0
+	LifeIndex._counted = 0
+	LifeIndex._critical = 0
 	LifeIndex._of_person = {}
 	LifeIndex._of_house = {}
 	LifeIndex._renamed = &""

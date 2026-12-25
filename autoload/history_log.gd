@@ -148,16 +148,30 @@ var _by_id_buffer := 0
 var _by_id_backbone := 0
 
 
-func _settle_by_id() -> void:
+## Reads the ids on from where they were left; false if `until`
+## (Time.get_ticks_usec) came first. For a long read of an old world, so that the
+## first find_event after a load is not where all of it is paid.
+func read_ids(until: int) -> bool:
+	_settle_by_id(until)
+	return _by_id_buffer == buffer.size() and _by_id_backbone == backbone.size()
+
+
+func _settle_by_id(until := -1) -> void:
 	if buffer.size() < _by_id_buffer or backbone.size() < _by_id_backbone:
 		_forget_by_id()
 	for i in range(_by_id_buffer, buffer.size()):
 		if not _by_id.has(buffer[i].event_id):
 			_by_id[buffer[i].event_id] = buffer[i]
+		if until >= 0 and i % 64 == 63 and Time.get_ticks_usec() >= until:
+			_by_id_buffer = i + 1
+			return
+	_by_id_buffer = buffer.size()
 	for i in range(_by_id_backbone, backbone.size()):
 		if not _by_id.has(backbone[i].event_id):
 			_by_id[backbone[i].event_id] = backbone[i]
-	_by_id_buffer = buffer.size()
+		if until >= 0 and i % 64 == 63 and Time.get_ticks_usec() >= until:
+			_by_id_backbone = i + 1
+			return
 	_by_id_backbone = backbone.size()
 
 

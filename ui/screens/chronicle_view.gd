@@ -70,6 +70,10 @@ var _stale := true
 var _since_refresh := 0.0
 var _timeline: TimelinePanel
 var _picker: Sheet
+## The chapter to go on the page of 時代 next, downwards; -1 when all are there.
+var _next_chapter := -1
+## What stands there until the first of them can be written.
+var _reading_back: Label
 
 @onready var _modes: HBoxContainer = $Rows/Modes
 @onready var _bar: HBoxContainer = $Rows/Bar
@@ -543,6 +547,8 @@ func _on_event_recorded(e: HistoryEvent) -> void:
 ## rewritten once a second at most, and never under somebody reading further
 ## down: they are told how much is new instead.
 func _process(delta: float) -> void:
+	if _next_chapter >= 0 and _mode == &"eras" and is_visible_in_tree():
+		_add_chapters()
 	_since_refresh += delta
 	if _fresh == 0 or _since_refresh < REFRESH_SECONDS or not is_visible_in_tree():
 		return
@@ -593,8 +599,11 @@ func _rebuild(standing := false) -> void:
 			_timeline.refresh()
 			return
 		&"eras":
-			for chapter in EraBook.chapters():
-				_list.add_child(_chapter_card(chapter))
+			_list.add_child(_book_card())
+			_next_chapter = EraBook.current_index()
+			_reading_back = Palette.label("年代記を読み返している……", Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+			_list.add_child(_reading_back)
+			_add_chapters()
 			return
 
 	var query := _query()
@@ -1048,9 +1057,41 @@ const KIND_GLYPHS := {
 
 # ------------------------------------------------------------------- 時代
 
-## One chapter of the history book: its number and name, the years it covers,
-## the few lines it will be remembered by, and the moments themselves, each of
-## which can be followed to whoever it names.
+## The way into 世界の書: the whole of this, and more, as one book.
+func _book_card() -> Control:
+	var button := Button.new()
+	Palette.style_action(button, true)
+	button.text = "世界の書をひらく　›"
+	button.pressed.connect(open_book)
+	return button
+
+
+func open_book() -> BookReader:
+	return BookReader.open(self)
+
+
+## Puts chapters on the page, the newest first: all of them at once where they are
+## written already, and otherwise as many as a frame has room for.
+func _add_chapters() -> void:
+	var until := Time.get_ticks_usec() + int(SimClock.FRAME_BUDGET_USEC * 0.7)
+	# Nothing is written before the record has been read, a little a frame too.
+	if not EraBook.make_ready(until):
+		return
+	if is_instance_valid(_reading_back):
+		_reading_back.queue_free()
+	_reading_back = null
+	var first := true
+	while _next_chapter >= 0:
+		if not first and not EraBook.is_written(_next_chapter) and Time.get_ticks_usec() >= until:
+			return
+		first = false
+		_list.add_child(_chapter_card(EraBook.chapter(_next_chapter)))
+		_next_chapter -= 1
+
+
+## One chapter of the history book: its number and name, the years it covers, the
+## story of it, and the moments that weighed most, each of which can be followed
+## to whoever it names.
 func _chapter_card(chapter: Dictionary) -> Control:
 	var writing: bool = not chapter["complete"]
 	var card := PanelContainer.new()
@@ -1080,9 +1121,10 @@ func _chapter_card(chapter: Dictionary) -> Control:
 	rows.add_child(head)
 	rows.add_child(Palette.label(chapter["title"], Palette.FONT_HEAD, Palette.ACCENT))
 
-	for line: String in chapter["lines"]:
-		var text := Palette.label("・%s" % line, Palette.FONT_BODY, Palette.TEXT)
+	for paragraph: String in chapter["lines"]:
+		var text := Palette.label("　%s" % paragraph, Palette.FONT_BODY, Palette.TEXT)
 		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		text.add_theme_constant_override("line_spacing", 6)
 		rows.add_child(text)
 
 	var moments: Array = chapter["moments"]
@@ -1091,8 +1133,11 @@ func _chapter_card(chapter: Dictionary) -> Control:
 		rule.color = Color(Palette.ACCENT, 0.18)
 		rule.custom_minimum_size = Vector2(0, 1)
 		rows.add_child(rule)
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 0)
+	rows.add_child(list)
 	for e: HistoryEvent in moments:
-		rows.add_child(_moment(e))
+		list.add_child(_moment(e))
 
 	rows.add_child(Palette.label("生まれた者 %d　世を去った者 %d" % [chapter["births"], chapter["deaths"]],
 		Palette.FONT_CAPTION, Palette.TEXT_MUTED))
@@ -1115,10 +1160,10 @@ func _moment(e: HistoryEvent) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	var icon := GlyphIcon.make(news.get("glyph", &"scroll"), colour, 18)
-	icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	icon.custom_minimum_size = Vector2(20, 24)
 	row.add_child(icon)
-	var text := Palette.label("%s　%s" % [ChronicleText.year(e.tick), e.description], Palette.FONT_CAPTION,
+	var text := Palette.label("%s　%s" % [ChronicleText.year(e.tick), EraTale.brief(e)], Palette.FONT_CAPTION,
 		Palette.TEXT_MUTED)
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1127,7 +1172,11 @@ func _moment(e: HistoryEvent) -> Control:
 	var subject := StringName(news.get("subject", NewsFeed.subject_of(e)))
 	if subject != &"":
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.custom_minimum_size.y = Palette.TOUCH_MIN
 		row.gui_input.connect(_on_entry_input.bind(row, subject))
+		var on := Palette.label("›", Palette.FONT_BODY, Palette.TEXT_DIM)
+		on.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(on)
 	return row
 
 

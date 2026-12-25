@@ -1,450 +1,588 @@
 class_name EraBook
 extends RefCounted
 
-## The chronicle read as a history book: fifty-year chapters, each with a name.
+## The chronicle read as a history book: fifty-year chapters, each told.
 ##
 ## A thousand years of births and deaths is a record, not a story. What makes it
-## a story is the shape a reader can hold: "the age of plague", "the great
-## upheaval", "a quiet half-century" — and under each, the few things that age
-## will be remembered for. Every name and line here is read off the event log,
-## so a chapter says only what actually happened, and the same history always
-## gives the same book.
+## one is that somebody says who ruled, what brought them down and who had the
+## land afterwards. So each chapter opens with the largest thing that happened in
+## it and what that came out of, goes on to the rest in the order it happened,
+## and closes with whose the land was by the end; and it is called after the
+## thing or the person it will be remembered by.
+##
+## Everything said here is on the record, and it is said from the record as it
+## stands: nothing is saved, nothing is drawn from a random stream, and the same
+## history always gives the same book. This file keeps what each half-century
+## holds and chooses among it; the sentences are EraTale's.
+##
+## A chapter is a Dictionary:
+##   index, number, start_year, end_year, births, deaths
+##   complete  bool           false for the one still being written
+##   title     String         never the same twice in one world
+##   theme     String         what sort of thing it is called after (the colours of
+##                            TimelineCanvas.THEME_COLOURS go by it)
+##   lines     Array[String]  the paragraphs, the opening first
+##   gist      String         the first sentence that says something happened
+##   moments   Array[HistoryEvent]  the weightiest, in the order they happened
+##   told      Dictionary     the ids of the events the paragraphs tell of
 
 const CHAPTER_YEARS := 50
 const CHAPTER_TICKS := CHAPTER_YEARS * SimConfig.TICKS_PER_YEAR
-const MAX_LINES := 5
 const MAX_MOMENTS := 6
 
-const TITLES := {
-	"dawn": ["建国の時代", "始まりの半世紀"],
-	"fall": ["興亡の時代", "国が改まる時代", "王冠の落ちる半世紀"],
-	"war": ["戦乱の時代", "国割れの半世紀", "内戦の時代", "二つの旗の時代"],
-	"turmoil": ["大乱の時代", "動乱の半世紀", "剣と叛旗の時代"],
-	"division": ["分かれゆく時代", "枝分かれの半世紀", "家々の分かれる時代", "新しき家々の時代"],
-	"faith": ["信仰の時代", "神々の目覚め", "祈りの分かれ目"],
-	"plague": ["疫病の時代", "黒い死の半世紀"],
-	"drought": ["飢えの時代", "渇きの半世紀"],
-	"monster_incursion": ["魔物の時代", "牙の半世紀"],
-	"wildfire": ["炎の時代", "焼け野の半世紀"],
-	"bounty": ["実りの時代", "黄金の半世紀", "恵みの時代"],
-	"decline": ["黄昏の時代", "絶えゆく家々の時代", "血の細る半世紀"],
-	"peace": ["泰平の世", "静かな半世紀", "凪の時代", "穏やかな半世紀"],
-	"thought": ["思想の時代", "百家の半世紀", "論争の時代"],
-}
+## What a half-century holds, by the sort of thing it is. See _sort_of.
+const SORTS: Array[String] = ["war", "peace_made", "battle", "refounded", "seceded", "overturned", "incident",
+	"quarrel", "branch", "house_end", "rising", "hereditary", "born", "adopted", "suppressed", "faith",
+	"body", "great", "calamity", "crowned"]
 
+const _DEAD_OF := {"plague": "plague", "famine": "drought", "monsters": "monster_incursion"}
+
+## What the record holds of each half-century so far: {births, deaths, dead_of,
+## and a list of events under each of SORTS}. Read once, then added to.
+static var _cursor := RecordCursor.new()
+static var _noted: Array[Dictionary] = []
+## Who has held each place, in order: place -> [[tick, house, whom from], ...].
+static var _lords: Dictionary[StringName, Array] = {}
+## How often a house or a place has been given another name.
+static var _renamings := 0
+## The chapters as written and what they are called, by index. One that is over
+## stays as it is — people are called there what they were called then — until
+## somebody renames a thing it may have named; the one still being written is
+## written again whenever something has happened.
 static var _cache: Dictionary = {}
-static var _cache_seed := -1
+## index -> [title, theme, whether the chapter was over, the event it is called after]
+static var _titles: Dictionary = {}
+static var _names_at: Array = []
+static var _cache_at: Array = []
+static var _reigns: Array[Dictionary] = []
 
 
 static func current_index() -> int:
 	return int(SimClock.current_tick / CHAPTER_TICKS)
 
 
+## Whether a chapter can be had without the work of writing it.
+static func is_written(index: int) -> bool:
+	_settle()
+	return _cache.has(index)
+
+
+## Reads on through everything a chapter is written from, here and in the indexes it
+## asks; false if `until` came first. Just after a long world is opened this is a
+## third of a second of work, so whoever is on a screen or in the clock's way takes
+## it in turns and only then asks for a chapter.
+static func make_ready(until: int) -> bool:
+	return HistoryLog.read_ids(until) and names_ready(until) and LifeIndex.read_on(until) and Sagas.read_on(until)
+
+
+## The same for what a chapter is only called, which takes much less.
+static func names_ready(until: int) -> bool:
+	return EventNames.read_on(until) and read_on(until) and Timeline.read_on(until)
+
+
+## What a chapter is called and the years it covers, without the telling of it.
+static func heading(index: int) -> Dictionary:
+	var title := title_of(index)
+	return {"index": index, "number": index + 1, "start_year": index * CHAPTER_YEARS,
+		"end_year": (index + 1) * CHAPTER_YEARS, "title": title, "theme": _titles[index][1],
+		"complete": index < current_index()}
+
+
 ## Every chapter so far, the one still being written first.
 static func chapters() -> Array[Dictionary]:
-	var last := current_index()
-	var wanted: Array[int] = []
-	for i in range(last, -1, -1):
-		wanted.append(i)
-	return _build(wanted)
+	var out: Array[Dictionary] = []
+	for i in range(current_index(), -1, -1):
+		out.append(chapter(i))
+	return out
 
 
 static func chapter(index: int) -> Dictionary:
-	var built := _build([index])
-	return built[0] if not built.is_empty() else {}
+	if index < 0 or index > current_index():
+		return {}
+	read_on()
+	_settle()
+	if not _cache.has(index):
+		_cache[index] = _write(index)
+	return _cache[index]
 
 
-static func _build(indices: Array[int]) -> Array[Dictionary]:
-	var world_seed: int = GameState.world.seed if GameState.world != null else 0
-	if world_seed != _cache_seed:
-		_cache.clear()
-		_cache_seed = world_seed
-	var current := current_index()
-	var needed := {}
-	for i in indices:
-		if i == current or not _cache.has(i):
-			needed[i] = _empty_tally(i)
+# =================================================================== reading
 
-	# One pass over the record. The ruler is followed from the beginning, because
-	# who reigned at the end of a chapter may have taken the throne long before.
-	var ruler := ""
-	var ruler_at_end := {}
-	for e in HistoryLog.buffer:
-		var index := int(e.tick / CHAPTER_TICKS)
-		if e.event_type == HistoryEvent.EventType.SUCCESSION and _is_polity(e.subject_org_id):
-			var person := GameState.get_person(e.subject_person_id)
-			if person != null:
-				ruler = person.full_name
-				if needed.has(index):
-					needed[index]["rulers"].append(ruler)
-		ruler_at_end[index] = ruler
-		if needed.has(index):
-			_tally(needed[index], e)
+## Reads the record on from where it was left; false if `until` (in ticks of
+## Time.get_ticks_usec) came first. Whoever wants it all at once leaves it out.
+static func read_on(until := -1) -> bool:
+	if not _cursor.stands():
+		_noted = []
+		_lords = {}
+		_renamings = 0
+		_cursor.start_over()
+	while _noted.size() <= current_index():
+		_noted.append(_nothing_noted())
+	var buffer := HistoryLog.buffer
+	for i in range(_cursor.at(), buffer.size()):
+		_note(buffer[i])
+		if until >= 0 and i % 32 == 31 and Time.get_ticks_usec() >= until:
+			_cursor.catch_up(i + 1)
+			return false
+	_cursor.catch_up()
+	return true
 
-	var last_ruler := ""
-	for i in range(0, current + 1):
-		if ruler_at_end.has(i):
-			last_ruler = ruler_at_end[i]
-		if needed.has(i):
-			needed[i]["ruler"] = last_ruler
 
-	var written := {}
-	for i in needed:
-		var chapter := _write(needed[i], world_seed, i != current)
-		if i != current:
-			_cache[i] = chapter
-		written[i] = chapter
-	var out: Array[Dictionary] = []
-	for i in indices:
-		if written.has(i):
-			out.append(written[i])
-		elif _cache.has(i):
-			out.append(_cache[i])
+static func _nothing_noted() -> Dictionary:
+	var out := {"births": 0, "deaths": 0, "dead_of": {}}
+	for sort in SORTS:
+		out[sort] = [] as Array[HistoryEvent]
 	return out
 
 
-static func _empty_tally(index: int) -> Dictionary:
-	return {
-		"index": index,
-		"rulers": [],
-		"ruler": "",
-		"incidents": [],
-		"regimes": 0,
-		"regime_name": "",
-		"refoundings": [],
-		"refounding_name": "",
-		"house_branches": [],
-		"other_branches": [],
-		"faiths": [],
-		"extinctions": [],
-		"calamities": {},
-		"blessings": {},
-		"struck_places": [],
-		"wars": [],
-		"greats": [],
-		"hereditary": [],
-		"regencies": 0,
-		"quarrels": 0,
-		"quarrel_name": "",
-		"falls": [],
-		"doctrines": [],
-		"creeds": [],
-		"war_ends": [],
-		"battles": 0,
-		"births": 0,
-		"deaths": 0,
-		"moments": [],
-	}
-
-
-static func _tally(t: Dictionary, e: HistoryEvent) -> void:
-	var moment := false
+static func _note(e: HistoryEvent) -> void:
+	_note_land(e)
+	# The founders were born before there was anything to write.
+	if e.tick < 0:
+		return
+	var index := int(e.tick / CHAPTER_TICKS)
+	while _noted.size() <= index:
+		_noted.append(_nothing_noted())
+	var age := _noted[index]
 	match e.event_type:
 		HistoryEvent.EventType.BIRTH:
-			t["births"] += 1
+			age["births"] += 1
+			return
+		HistoryEvent.EventType.MARRIAGE:
+			return
+		HistoryEvent.EventType.RENAMED:
+			_renamings += 1
+			return
 		HistoryEvent.EventType.DEATH:
-			t["deaths"] += 1
-		HistoryEvent.EventType.INCIDENT:
-			t["incidents"].append([Incidents.label_of(StringName(e.payload.get("incident_kind", ""))),
-				int(e.tick / SimConfig.TICKS_PER_YEAR), EventNames.of_event(e)])
-			moment = true
-		HistoryEvent.EventType.OFFICE:
-			var action := String(e.payload.get("action", ""))
-			if action == "hereditary" and String(e.payload.get("house", "")) != "":
-				var house := GameState.get_organization(StringName(e.payload.get("house", "")))
-				var polity := GameState.get_organization(StringName(e.payload.get("polity", "")))
-				t["hereditary"].append("%sの%s" % [house.formal_name() if house != null else "ある家",
-					Offices.label_of(String(e.payload.get("office", "")), polity)])
-				moment = String(e.payload.get("office", "")) == "regent"
-			elif action == "appoint" and String(e.payload.get("office", "")) == "regent":
-				t["regencies"] += 1
-		HistoryEvent.EventType.DOCTRINE:
-			var d := Doctrines.get_doctrine(StringName(e.payload.get("doctrine_id", "")))
-			match String(e.payload.get("action", "")):
-				"born":
-					if d != null:
-						t["doctrines"].append(d.name)
-					moment = GameState.doctrines.size() <= 1
-				"adopted":
-					var polity := GameState.get_organization(StringName(e.payload.get("polity", "")))
-					if d != null:
-						t["creeds"].append([d.name, polity.formal_name() if polity != null else "ある国"])
-					moment = true
-		HistoryEvent.EventType.INTRIGUE:
-			if String(e.payload.get("action", "")) == "resolve" \
-					and String(e.payload.get("outcome", "")) != "faded":
-				t["quarrels"] += 1
-				var outcome := String(e.payload.get("outcome", ""))
-				if outcome == "won" or outcome == "backfired":
-					var loser := GameState.get_organization(StringName(e.payload.get(
-						"target" if outcome == "won" else "instigator", "")))
-					if loser != null:
-						t["falls"].append(loser.formal_name())
-				moment = bool(e.payload.get("major", false))
-				if moment and t["quarrel_name"] == "":
-					t["quarrel_name"] = EventNames.of_event(e)
-		HistoryEvent.EventType.GREATNESS:
-			var who := GameState.get_person(e.subject_person_id)
-			t["greats"].append("%s「%s」" % [who.full_name if who != null else "ある者",
-				String(e.payload.get("title", ""))])
-			moment = true
+			age["deaths"] += 1
+			var cause: String = _DEAD_OF.get(String(e.payload.get("cause", "")), "")
+			if cause != "":
+				age["dead_of"][cause] = int(age["dead_of"].get(cause, 0)) + 1
+			return
+	var sort := _sort_of(e)
+	if sort != "":
+		(age[sort] as Array[HistoryEvent]).append(e)
+
+
+static func _sort_of(e: HistoryEvent) -> String:
+	var p := e.payload
+	match e.event_type:
+		HistoryEvent.EventType.SUCCESSION:
+			var org := GameState.get_organization(e.subject_org_id)
+			return "crowned" if org != null and org.kind == Organization.OrgKind.POLITICAL_SYSTEM else ""
 		HistoryEvent.EventType.CONFLICT_DECLARED:
-			if e.payload.has("war"):
-				t["wars"].append([String(e.payload["war"].get("cause", "split")),
-					int(e.tick / SimConfig.TICKS_PER_YEAR), EventNames.of_event(e)])
-				moment = true
+			return "war" if p.has("war") else ""
 		HistoryEvent.EventType.CONFLICT_RESOLVED:
-			if e.payload.has("war_id"):
-				t["war_ends"].append([String(e.payload.get("outcome", "")),
-					int(e.tick / SimConfig.TICKS_PER_YEAR), int(e.payload.get("years", 0)),
-					EventNames.of_event(e)])
-				moment = true
+			return "peace_made" if p.has("war_id") else ""
+		HistoryEvent.EventType.INCIDENT:
+			return "incident"
 		HistoryEvent.EventType.POWER_TRANSFER:
-			if e.payload.has("battle"):
-				t["battles"] += 1
-			if bool(e.payload.get("regime_change", false)):
-				t["regimes"] += 1
-				if t["regime_name"] == "":
-					t["regime_name"] = EventNames.of_event(e)
-				moment = true
+			if p.has("battle"):
+				return "battle"
+			if bool(p.get("regime_change", false)):
+				return "overturned"
+			return "rising" if bool(p.get("house_rising", false)) else ""
 		HistoryEvent.EventType.SCHISM:
-			var born: Dictionary = e.payload.get("organization", {})
-			var name := String(born.get("display_name", ""))
-			match String(e.payload.get("schism_kind", "")):
+			match String(p.get("schism_kind", "")):
 				"refounding":
-					t["refoundings"].append(name)
-					if t["refounding_name"] == "":
-						t["refounding_name"] = EventNames.of_event(e)
-					moment = true
+					return "refounded"
 				"revelation":
-					t["faiths"].append(name)
-					moment = true
+					return "faith"
 				"civil_war":
-					pass    # told by the war it began
-				_:
-					var org := GameState.get_organization(e.subject_org_id)
-					if org != null and org.is_noble():
-						t["house_branches"].append(org.formal_name())
-						moment = true
-					elif org != null and org.kind != Organization.OrgKind.HOUSE:
-						t["other_branches"].append(org.formal_name())
+					return ""      # told by the war it began
+			var org := GameState.get_organization(e.subject_org_id)
+			if org == null:
+				return ""
+			if org.kind == Organization.OrgKind.POLITICAL_SYSTEM:
+				return "seceded"
+			if org.kind != Organization.OrgKind.HOUSE:
+				return "body"
+			return "branch" if String((p.get("organization", {}) as Dictionary).get("standing", "NOBLE")) == "NOBLE" else ""
 		HistoryEvent.EventType.DISSOLVED:
 			var org := GameState.get_organization(e.subject_org_id)
-			if org != null and org.is_noble():
-				t["extinctions"].append(org.formal_name())
-				moment = true
-		HistoryEvent.EventType.DISASTER_OCCURRED:
-			var id := String(e.payload.get("definition_id", ""))
-			var def := ContentRegistry.get_disaster(StringName(id))
-			# One valley's drought is not the age's: it is told by the place's name,
-			# and names no chapter.
-			if def != null and e.payload.has("target_settlement_id"):
-				var place: SettlementState = GameState.world.settlements.get(
-					StringName(e.payload["target_settlement_id"]))
-				var struck := "%sの%s" % [place.display_name if place != null else "ある地", def.display_name]
-				if not t["struck_places"].has(struck):
-					t["struck_places"].append(struck)
-			elif def != null:
-				var bucket: Dictionary = t["blessings"] if def.is_benevolent else t["calamities"]
-				bucket[id] = int(bucket.get(id, 0)) + 1
-	if moment and t["moments"].size() < MAX_MOMENTS:
-		t["moments"].append(e)
-
-
-static func _is_polity(org_id: StringName) -> bool:
-	var org := GameState.get_organization(org_id)
-	return org != null and org.kind == Organization.OrgKind.POLITICAL_SYSTEM
-
-
-# ------------------------------------------------------------------ writing
-
-static func _write(t: Dictionary, world_seed: int, complete: bool) -> Dictionary:
-	var index: int = t["index"]
-	var theme := _theme(t)
-	var names: Array = TITLES[theme]
-	# Stepping through the names chapter by chapter, so two quiet ages in a row
-	# are not both called the same thing.
-	var title: String = names[(absi(hash([world_seed, theme])) + index) % names.size()]
-	# An age of thought is named for the doctrine it belonged to.
-	if theme == "thought":
-		if not t["creeds"].is_empty():
-			title = "%sの時代" % String(t["creeds"].back()[0])
-		elif not t["doctrines"].is_empty():
-			title = "%sの時代" % String(t["doctrines"].back())
-	# And one of war or upheaval for the thing it is remembered by, if that has a name.
-	var called := _named_after(t, theme, complete)
-	if called != "":
-		title = called
-	return {
-		"index": index,
-		"number": index + 1,
-		"start_year": index * CHAPTER_YEARS,
-		"end_year": (index + 1) * CHAPTER_YEARS,
-		"title": title,
-		"theme": theme,
-		"lines": _lines(t),
-		"moments": t["moments"],
-		"births": t["births"],
-		"deaths": t["deaths"],
-		"complete": complete,
-	}
-
-
-## A war or a fallen country names its age from the day it happens. One murder or one
-## rising is only what an age is remembered by once the age is over.
-static func _named_after(t: Dictionary, theme: String, complete: bool) -> String:
-	match theme:
-		"war":
-			for entry: Array in t["wars"]:
-				if entry[2] != "":
-					return "%sの時代" % entry[2]
-			# Begun in the chapter before, which is the one called after it.
-			for entry: Array in t["war_ends"]:
-				if entry[3] != "":
-					return "%sの終わる時代" % entry[3]
-		"fall":
-			if t["refounding_name"] != "":
-				return "%sの時代" % t["refounding_name"]
-		"turmoil":
-			if not complete:
+			if org == null or org.kind != Organization.OrgKind.HOUSE:
 				return ""
-			for entry: Array in t["incidents"]:
-				if entry[2] != "":
-					return "%sの時代" % entry[2]
-			if t["regime_name"] != "":
-				return "%sの時代" % t["regime_name"]
+			return "house_end" if org.is_noble() or bool(p.get("once_ruled", false)) \
+				or HouseNaming.founded_uji(org) else ""
+		HistoryEvent.EventType.OFFICE:
+			return "hereditary" if String(p.get("action", "")) == "hereditary" \
+				and String(p.get("house", "")) != "" else ""
+		HistoryEvent.EventType.INTRIGUE:
+			return "quarrel" if String(p.get("action", "")) == "resolve" \
+				and String(p.get("outcome", "")) != "faded" else ""
+		HistoryEvent.EventType.DOCTRINE:
+			var action := String(p.get("action", ""))
+			return action if action in ["born", "adopted", "suppressed"] else ""
+		HistoryEvent.EventType.GREATNESS:
+			return "great"
+		HistoryEvent.EventType.DISASTER_OCCURRED:
+			return "calamity"
 	return ""
 
 
-## What the age was most about. Ruptures outweigh splits, splits outweigh
-## weather, and an age with none of it is a peaceful one.
-static func _theme(t: Dictionary) -> String:
-	var harsh := 0
-	var worst := ""
-	var worst_count := 0
-	for id in t["calamities"]:
-		harsh += int(t["calamities"][id])
-		if int(t["calamities"][id]) > worst_count:
-			worst_count = int(t["calamities"][id])
-			worst = id
-	var bounty := 0
-	for id in t["blessings"]:
-		bounty += int(t["blessings"][id])
-
-	var scores := {
-		"war": t["wars"].size() * 8 + t["war_ends"].size() * 5 + int(t["battles"]),
-		"fall": t["refoundings"].size() * 6,
-		"turmoil": t["incidents"].size() * 3 + int(t["regimes"]) * 3,
-		"division": t["house_branches"].size() + t["other_branches"].size(),
-		"faith": t["faiths"].size() * 3,
-		"calamity": harsh * 2,
-		"bounty": bounty * 2,
-		"decline": int(t["extinctions"].size() * 1.5),
-		"thought": t["doctrines"].size() * 3 + t["creeds"].size() * 3,
-	}
-	# Ties go to whichever comes first here: a split that matched the deaths
-	# is the more interesting half of the story.
-	var best := "peace"
-	var best_score := 1
-	for key in ["war", "fall", "turmoil", "faith", "thought", "calamity", "division", "decline",
-			"bounty"]:
-		if int(scores[key]) > best_score:
-			best = key
-			best_score = int(scores[key])
-	if best == "calamity":
-		return worst if TITLES.has(worst) else "drought"
-	if int(t["index"]) == 0 and (best == "peace" or best == "division"):
-		return "dawn"
-	return best
+## What each half-century holds, the first first: see _noted.
+static func noted() -> Array[Dictionary]:
+	read_on()
+	return _noted
 
 
-static func _lines(t: Dictionary) -> Array[String]:
-	var lines: Array[String] = []
-	var rulers: Array = t["rulers"]
-	if rulers.size() >= 2:
-		lines.append("国の長は%d度替わり、%sの代でこの章は閉じる" % [rulers.size(), rulers.back()])
-	elif rulers.size() == 1:
-		lines.append("%sが国の長に立った" % rulers[0])
-	elif not String(t["ruler"]).is_empty():
-		lines.append("%sの治世が続いた" % t["ruler"])
-
-	if not t["refoundings"].is_empty():
-		lines.append("%s国が倒れ、%sが興った" % [ChronicleText.in_event(t["refounding_name"]),
-			"、".join(t["refoundings"])])
-	elif int(t["regimes"]) == 1 and t["regime_name"] != "":
-		lines.append("%s統治のかたちが覆った" % ChronicleText.in_event(t["regime_name"]))
-	elif int(t["regimes"]) > 0:
-		lines.append("統治のかたちが%d度覆った" % t["regimes"])
-
-	for entry in t["wars"]:
-		var war := String(entry[2])
-		if entry[0] == "renewal":
-			lines.append("休戦が破れ、%s（%d年）" % ["ふたたび戦が起きた" if war == ""
-				else war + "が起きた", entry[1]])
-		else:
-			lines.append("国が二つに割れ、%sが始まった（%d年）" % ["内戦" if war == "" else war, entry[1]])
-	for entry in t["war_ends"]:
-		lines.append("%sが%sに終わった（%d年）" % [ChronicleText.war_span(entry[2], entry[3]),
-			CivilWar.outcome_label(entry[0]), entry[1]])
-
-	if not t["greats"].is_empty():
-		lines.append("%sが歴史に名を刻んだ" % _some(t["greats"], "人"))
-	if not t["hereditary"].is_empty():
-		lines.append("%sが家職となった" % _some(t["hereditary"], "座"))
-	elif int(t["regencies"]) > 0:
-		lines.append("摂政が%d度立った" % t["regencies"])
-	if not t["doctrines"].is_empty():
-		lines.append("%sが説かれた" % _some(t["doctrines"], "の思想"))
-	for entry in t["creeds"].slice(0, 2):
-		lines.append("%sが%sを国是とした" % [entry[1], entry[0]])
-	if int(t["quarrels"]) > 0:
-		var worst := String(t["quarrel_name"])
-		var held := "宮廷で政争が%d度あり" % t["quarrels"]
-		if worst != "":
-			held = "宮廷で%sが起き" % worst if int(t["quarrels"]) == 1 \
-				else "宮廷で%sをはじめ政争が%d度あり" % [worst, t["quarrels"]]
-		lines.append("%s%s" % [held,
-			"、%sが失脚した" % _some(t["falls"], "家") if not t["falls"].is_empty()
-				else "、いずれも痛み分けに終わった"])
-
-	if not t["incidents"].is_empty():
-		var parts: Array[String] = []
-		for entry in t["incidents"]:
-			parts.append("%s（%d年）" % [entry[2] if entry[2] != "" else entry[0], entry[1]])
-		lines.append("%sが起きた" % "・".join(parts))
-
-	if not t["faiths"].is_empty():
-		lines.append("新たな信仰、%sが生まれた" % "・".join(t["faiths"]))
-	if not t["house_branches"].is_empty():
-		lines.append("%sが分かれ出た" % _some(t["house_branches"], "家"))
-	if not t["extinctions"].is_empty():
-		lines.append("%sが絶えた" % _some(t["extinctions"], "家"))
-
-	var harsh := _disaster_names(t["calamities"])
-	if not harsh.is_empty():
-		lines.append("%sが世を襲った" % "・".join(harsh))
-	var kind := _disaster_names(t["blessings"])
-	if not kind.is_empty():
-		lines.append("%sに恵まれた" % "・".join(kind))
-
-	if not t["struck_places"].is_empty():
-		lines.append("%sがあった" % _some(t["struck_places"], "件"))
-
-	if lines.size() <= 1 and t["incidents"].is_empty() and t["house_branches"].is_empty():
-		lines.append("大きな出来事のない、穏やかな時が流れた")
-	return lines.slice(0, MAX_LINES)
+## The land as it changed hands, by what is written of it (as LandRecord reads
+## it). What passed without a word is not told.
+static func _note_land(e: HistoryEvent) -> void:
+	if e.event_type == HistoryEvent.EventType.FOUNDING and e.tick <= 0:
+		for id: Variant in (e.payload.get("organization", {}) as Dictionary).get("held_settlement_ids", []):
+			_lords[StringName(str(id))] = [[e.tick, e.subject_org_id, &""]]
+	elif e.event_type == HistoryEvent.EventType.POWER_TRANSFER:
+		for place: StringName in GameState.world.settlements:
+			var held: Array = _lords.get(place, [])
+			var holder: StringName = held.back()[1] if not held.is_empty() else &""
+			if e.subject_org_id != holder and LandRecord._taken(e, String(place), holder) != "":
+				# Whom it says it was taken from may have had it without a word.
+				var from := StringName(e.payload.get("from_house_id", ""))
+				held.append([e.tick, e.subject_org_id, from if from != &"" else holder])
+				_lords[place] = held
 
 
-static func _some(names: Array, unit: String) -> String:
-	if names.size() <= 3:
-		return "・".join(names)
-	return "%s ほか%d%s" % ["・".join(names.slice(0, 3)), names.size() - 3, unit]
+static func _settle() -> void:
+	var now := [HistoryLog.total_recorded, SimClock.current_tick]
+	if _names_at != [GameState.world.get_instance_id(), _renamings]:
+		_names_at = [GameState.world.get_instance_id(), _renamings]
+		_cache = {}
+		_titles = {}
+		_cache_at = []
+	if now == _cache_at:
+		return
+	_cache_at = now
+	_reigns = []
+	# Written while it was not over yet, or in a world since put back to then.
+	for i: int in _cache.keys():
+		if not bool(_cache[i]["complete"]):
+			_cache.erase(i)
+	for i: int in _titles.keys():
+		if not bool(_titles[i][2]):
+			_titles.erase(i)
 
 
-static func _disaster_names(counts: Dictionary) -> Array[String]:
-	var out: Array[String] = []
-	for id in counts:
-		var def := ContentRegistry.get_disaster(StringName(id))
-		if def != null:
-			out.append(def.display_name)
+## Everybody who ever headed a state, in the order they came to it:
+## {state, person, start, end, house, event, title}.
+static func reigns() -> Array[Dictionary]:
+	_settle()
+	if _reigns.is_empty():
+		for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM, false):
+			for reign in Timeline.reigns_of(polity.org_id):
+				reign["state"] = polity.org_id
+				_reigns.append(reign)
+		_reigns.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return a["start"] < b["start"] if a["start"] != b["start"] else String(a["event"]) < String(b["event"]))
+	return _reigns
+
+
+## Who has held a place: [[tick, house, whom from], ...], the first of them first.
+static func lords(place: StringName) -> Array:
+	read_on()
+	return _lords.get(place, [])
+
+
+# =================================================================== writing
+
+static func _write(index: int) -> Dictionary:
+	var age := _noted[index]
+	var out := heading(index)
+	var namesake: StringName = _titles[index][3]
+	var tale := EraTale.tell(index, age, out["complete"], namesake)
+	out.merge({"lines": tale["paragraphs"], "gist": tale["gist"], "told": tale["told"],
+		"moments": _moments(age, namesake), "births": age["births"], "deaths": age["deaths"]})
 	return out
+
+
+## What a state was called in a given season. A state whose order is overturned goes
+## on under another name, and the only place the old one is written down is the line
+## that tells of it. (One the reader gave it is its name throughout, as with a house.)
+static func state_name(org: Organization, tick: int) -> String:
+	for turn: Array in Timeline.facts()["turns"].get(org.org_id, []):
+		if int(turn[0]) >= tick:
+			var e := HistoryLog.find_event(turn[1])
+			var said := e.description.get_slice("で政変が起きた", 0) if e != null else ""
+			if said != "" and said != e.description:
+				return said
+	return org.display_name
+
+
+# -------------------------------------------------------------------- moments
+
+## The half-dozen things that weighed most, in the order they happened, and what
+## the chapter is called after among them whatever it weighed. Several lines of one
+## affair in one season are one moment.
+static func _moments(age: Dictionary, namesake: StringName) -> Array[HistoryEvent]:
+	var weighed: Array = []
+	for sort in SORTS:
+		for e: HistoryEvent in age[sort]:
+			var weight := weight_of(e, sort) + consequence(e, sort) * 0.1
+			if e.event_id == namesake and not e.description.is_empty():
+				weight = 1000.0
+			# Whoever was first to head a new state is told with the state.
+			if sort == "crowned" and weight < 1000.0 and (age["refounded"] + age["seceded"] + age["war"]).any(
+					func(f: HistoryEvent) -> bool: return e.tick - f.tick in [0, 1]):
+				continue
+			if weight > 0:
+				weighed.append([weight, e])
+	weighed.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[0] > b[0] if a[0] != b[0] else ChroniclePage._before(a[1], b[1]))
+	var out: Array[HistoryEvent] = []
+	var told := {}
+	for entry: Array in weighed:
+		var e: HistoryEvent = entry[1]
+		var name := EventNames.of_event(e)
+		var affair := "%d:%s" % [e.tick, name if name != "" else String(e.event_id)]
+		# A teaching can be hunted all through an age: once is enough to say so.
+		if e.event_type == HistoryEvent.EventType.DOCTRINE and String(e.payload.get("action", "")) == "suppressed":
+			affair = "suppressed:%s" % e.payload.get("doctrine_id", "")
+		if told.has(affair):
+			continue
+		told[affair] = true
+		out.append(e)
+		if out.size() >= MAX_MOMENTS:
+			break
+	out.sort_custom(func(a: HistoryEvent, b: HistoryEvent) -> bool: return ChroniclePage._before(a, b))
+	return out
+
+
+## How much of an age an event is, by what the news made of it and by how rarely
+## the like is seen.
+static func weight_of(e: HistoryEvent, sort: String) -> int:
+	if e.description.is_empty():
+		return 0
+	var out := 0
+	match int(NewsFeed.classify(e)["weight"]):
+		NewsFeed.Weight.MAJOR:
+			out = 60
+		NewsFeed.Weight.NOTABLE:
+			out = 20
+	if out > 0 and ChroniclePage.is_turning(e):
+		out += 20
+	if EventNames.of_event(e) != "":
+		out += 10
+	match sort:
+		"war", "refounded", "seceded":
+			out += 20
+		"peace_made", "overturned", "incident":
+			out += 12
+		"adopted", "suppressed":
+			out += 6
+		"battle", "calamity", "crowned":
+			out -= 8
+		"body":
+			out -= 12
+		"house_end":
+			if out >= 60:
+				out -= 22    # there were many great houses; there are few wars
+		"quarrel":
+			if not String(e.payload.get("outcome", "")) in ["won", "backfired"]:
+				out -= 14    # nobody lost by it
+	return out
+
+
+## Among things of one kind, which came to the most, 0 to 9: what a tie between two
+## of them is settled by, rather than by which came first or how it is spelt. Only
+## what had come of it by the end of its own chapter is counted: an age that is over
+## is not judged again for what happens later.
+static func consequence(e: HistoryEvent, sort: String) -> float:
+	var p := e.payload
+	var end := mini((int(e.tick / CHAPTER_TICKS) + 1) * CHAPTER_TICKS, SimClock.current_tick)
+	match sort:
+		"quarrel":
+			return minf(9.0, EraTale._worth_telling(e) * 0.13)
+		"rising", "branch":
+			# Whom it was done to, and what became of whoever did it.
+			var other := GameState.get_organization(StringName(p.get("from_house_id", "") if sort == "rising"
+				else (p.get("organization", {}) as Dictionary).get("parent_org_id", "")))
+			var out := 0.0
+			if other != null:
+				out += minf(2.0, EraTale._years(other.founding_tick, e.tick) / 100.0)
+				out += 3.0 if years_on_top(other.org_id, e.tick) > 0 else 0.0
+				out += 1.0 if HouseNaming.founded_uji(other) else 0.0
+			return out + (3.0 if years_on_top(e.subject_org_id, end) > 0 else 0.0)
+		"house_end":
+			return minf(9.0, EraTale._years(GameState.get_organization(e.subject_org_id).founding_tick, e.tick) / 100.0
+				+ years_on_top(e.subject_org_id, e.tick) / 20.0)
+		"crowned":
+			for reign in reigns():
+				if reign["event"] == e.event_id:
+					return minf(9.0, EraTale._years(reign["start"], EraTale._end_of(reign, end)) / 8.0)
+		"calamity":
+			return 0.0 if p.has("target_settlement_id") else 5.0
+	return 0.0
+
+
+## How many years a house had had the headship of a state by a given season, in all.
+static func years_on_top(house: StringName, tick: int) -> int:
+	var ticks := 0
+	for reign in reigns():
+		if reign["house"] == house and int(reign["start"]) < tick:
+			ticks += EraTale._end_of(reign, tick) - int(reign["start"])
+	return int(ticks / SimConfig.TICKS_PER_YEAR)
+
+
+# --------------------------------------------------------------------- titles
+
+## What a chapter is called. Asked of a later one, every one before it is named
+## first: no two may be called the same.
+static func title_of(index: int) -> String:
+	read_on()
+	_settle()
+	for i in index + 1:
+		if not _titles.has(i):
+			_titles[i] = _named(i)
+	return _titles[index][0]
+
+
+static func _named(index: int) -> Array:
+	var offers := _offers(index)
+	var complete := index < current_index()
+	# Three long reigns running are three chapters nobody can tell apart: where
+	# another thing would do nearly as well, it is called after that.
+	var before := _shape_of(_titles[index - 1][0]) if index > 0 else ""
+	for offer: Array in offers:
+		if float(offer[0]) < 60.0 and _shape_of(offer[1]) == before:
+			offer[0] = float(offer[0]) - 10.0
+	offers.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[0] > b[0] if a[0] != b[0] else String(a[1]) < String(b[1]))
+	var used := {}
+	for i in index:
+		used[_titles[i][0]] = true
+	for offer: Array in offers:
+		if not used.has(offer[1]):
+			return [offer[1], offer[2], complete, offer[3] if offer.size() > 3 else &""]
+	var again := 2
+	while used.has("%s・%s" % [offers[0][1], EventNames._kanji(again)]):
+		again += 1
+	return ["%s・%s" % [offers[0][1], EventNames._kanji(again)], offers[0][2], complete,
+		offers[0][3] if offers[0].size() > 3 else &""]
+
+
+## The words a title is made with, whoever it names.
+static func _shape_of(title: String) -> String:
+	for words: String in ["治世", "の世", "の乱の時代", "排斥事件の時代", "暗殺事件の時代", "の終わり", "の芽吹き", "の興り"]:
+		if title.ends_with(words):
+			return words
+	return title
+
+
+## The things a chapter could be called after: [weight, title, theme, and the event
+## it is, if it is one]. A war or a
+## fallen country names its age from the day it happens. One murder or one rising
+## is only what an age is remembered by once the age is over.
+static func _offers(index: int) -> Array:
+	var age := _noted[index]
+	var complete := index < current_index()
+	var from := index * CHAPTER_TICKS
+	var until := from + CHAPTER_TICKS
+	var out: Array = []
+	for e: HistoryEvent in age["war"]:
+		out.append([100, _age_of(EventNames.of_event(e), "国の割れた時代"), "war", e.event_id])
+	for e: HistoryEvent in age["refounded"]:
+		out.append([90, _age_of(EventNames.of_event(e), "国の改まる時代"), "fall", e.event_id])
+	for e: HistoryEvent in age["seceded"]:
+		out.append([70, _age_of(EventNames.of_event(e), "国の分かれる時代"), "fall", e.event_id])
+	for e: HistoryEvent in age["peace_made"]:
+		var name := EventNames.of_event(e)
+		out.append([50, "%sの終わる時代" % name if name != "" else "戦の終わる時代", "war", e.event_id])
+	for sort: String in ["overturned", "incident"]:
+		for e: HistoryEvent in age[sort]:
+			var crown := e.subject_org_id != &"" and String(e.payload.get("incident_kind", "")) != "assassination" \
+				or _heads_a_state(e.payload.get("body_org_id", ""))
+			out.append([(75 if crown else 40) if complete else 0,
+				_age_of(EventNames.of_event(e), "動乱の時代"), "turmoil", e.event_id])
+	for e: HistoryEvent in age["quarrel"]:
+		if bool(e.payload.get("major", false)) and complete:
+			out.append([47 + consequence(e, "quarrel") * 0.1, _age_of(EventNames.of_event(e), "政争の時代"), "turmoil", e.event_id])
+	for e: HistoryEvent in age["hereditary"]:
+		var house := GameState.get_organization(StringName(e.payload.get("house", "")))
+		if String(e.payload.get("office", "")) == "regent" and house != null:
+			out.append([44, "%s摂政の時代" % house.short_name(), "fall", e.event_id])
+	for e: HistoryEvent in age["branch"]:
+		var name := EventNames.of_event(e)
+		var parent := GameState.get_organization(e.parent_org_id)
+		if name != "" and complete and parent != null:
+			out.append([(28 if HouseNaming.founded_uji(parent) else 24) + consequence(e, "branch") * 0.1, _age_of(name, ""), "division", e.event_id])
+	for e: HistoryEvent in age["rising"]:
+		if EventNames.of_event(e) != "" and complete:
+			# A household turning on its lords is seldom more than one valley's news.
+			out.append([26 + consequence(e, "rising") * 0.4, _age_of(EventNames.of_event(e), ""), "division", e.event_id])
+	for e: HistoryEvent in age["house_end"]:
+		var house := GameState.get_organization(e.subject_org_id)
+		if int(NewsFeed.classify(e)["weight"]) == NewsFeed.Weight.MAJOR:
+			var on_top := years_on_top(house.org_id, e.tick)
+			out.append([(28 + minf(6.0, on_top / 10.0) if on_top >= EraTale.RULED_LONG else 0.0)
+				+ (3 if HouseNaming.founded_uji(house) else 0), "%sの終わり" % house.short_name(), "decline", e.event_id])
+	_name_after_thoughts(out, age, until)
+	for e: HistoryEvent in age["faith"]:
+		out.append([27, "%sの興り" % _name_of(e), "faith", e.event_id])
+	for e: HistoryEvent in age["calamity"]:
+		var def := ContentRegistry.get_disaster(StringName(e.payload.get("definition_id", "")))
+		if def != null and not e.payload.has("target_settlement_id"):
+			out.append([18 if def.is_benevolent else (52 if EraTale.laid_waste(age, from, until) else 33),
+				{"bountiful_harvest": "黄金の実りの時代", "blessed_grove": "祝福の森の時代",
+					"mineral_strike": "大鉱脈の時代"}.get(String(def.definition_id), "%sの時代" % def.display_name),
+				"bounty" if def.is_benevolent else String(def.definition_id), e.event_id])
+	_name_after_rulers(out, from, until)
+	if index == 0:
+		out.append([45, "建国の時代", "dawn"])
+	var calm: Array[String] = ["凪の時代", "泰平の世", "静かな半世紀", "穏やかな半世紀"]
+	out.append([1, calm[(absi(hash(GameState.world.seed)) + index) % calm.size()], "peace"])
+	return out
+
+
+## Late in a chapter somebody writes a book: that is the next one's business. A
+## country taking a doctrine for its own is always this one's.
+static func _name_after_thoughts(out: Array, age: Dictionary, until: int) -> void:
+	for e: HistoryEvent in age["adopted"]:
+		out.append([38, "%sの時代" % _doctrine_name(e), "thought", e.event_id])
+	for e: HistoryEvent in age["born"]:
+		if until - e.tick >= int(CHAPTER_TICKS * 0.3):
+			# The first anybody ever wrote is an age's work; the fifth is one more.
+			var d := Doctrines.get_doctrine(StringName(e.payload.get("doctrine_id", "")))
+			out.append([36 if d != null and d.derivation == "root" else 31, "%sの芽吹き" % _doctrine_name(e), "thought", e.event_id])
+
+
+## A long reign is an age by itself, and so is one family's hold on the crown.
+static func _name_after_rulers(out: Array, from: int, until: int) -> void:
+	var held: Dictionary[StringName, int] = {}
+	var heads: Dictionary[StringName, int] = {}
+	var now := mini(until, SimClock.current_tick)
+	for reign in reigns():
+		var end := EraTale._end_of(reign, now)
+		var span := end - maxi(int(reign["start"]), from)
+		if span <= 0 or int(reign["start"]) >= now:
+			continue
+		var years := int(span / SimConfig.TICKS_PER_YEAR)
+		held[reign["house"]] = held.get(reign["house"], 0) + years
+		heads[reign["house"]] = heads.get(reign["house"], 0) + 1
+		if years >= 18:
+			var person := GameState.get_person(reign["person"])
+			var whole := int((end - int(reign["start"])) / SimConfig.TICKS_PER_YEAR)
+			out.append([16 + int(years * 0.6),
+				("%sの長き治世" if whole >= 40 else "%sの治世") % person.given_name, "peace"])
+	for house_id in held:
+		var house := GameState.get_organization(house_id)
+		if house != null and heads[house_id] >= 2 and held[house_id] >= 30:
+			out.append([20 + int(held[house_id] * 0.5), "%sの世" % house.short_name(), "peace"])
+
+
+static func _age_of(name: String, otherwise: String) -> String:
+	return "%sの時代" % name if name != "" else otherwise
+
+
+static func _heads_a_state(body_id: Variant) -> bool:
+	var org := GameState.get_organization(StringName(str(body_id)))
+	return org != null and org.kind == Organization.OrgKind.POLITICAL_SYSTEM
+
+
+static func _name_of(e: HistoryEvent) -> String:
+	var org := GameState.get_organization(e.subject_org_id)
+	return org.formal_name() if org != null else "名も残らぬもの"
+
+
+static func _doctrine_name(e: HistoryEvent) -> String:
+	var d := Doctrines.get_doctrine(StringName(e.payload.get("doctrine_id", "")))
+	return d.name if d != null else "新しい思想"

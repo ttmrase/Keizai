@@ -55,6 +55,8 @@ const GROUP := &"news_feed"
 const HISTORY := 40
 
 var _waiting: Array = []
+## The chapter that has closed and has not been told of yet, or -1.
+var _closing := -1
 var _since_last := 99.0
 var _banner: Control
 ## Where the banner that is open keeps its text, so a rupture that brings down
@@ -110,6 +112,7 @@ func _start_listening() -> void:
 func _clear() -> void:
 	_start_listening()
 	_waiting.clear()
+	_closing = -1
 	if _banner != null:
 		_banner.queue_free()
 		_banner = null
@@ -128,6 +131,8 @@ func _process(delta: float) -> void:
 		if _banner_age >= LINGER and _banner_item.has("farewell") and SimClock.time_scale > 0.0:
 			Watchlist.leave_unread(_banner_item["farewell"]["event"])
 			_close_banner(0.0)
+	if _closing >= 0:
+		_close_chapter()
 	if SimClock.seeking or _waiting.is_empty() or _since_last < SPACING:
 		return
 	if _banner == null or not is_instance_valid(_banner_rows):
@@ -276,15 +281,25 @@ func _on_feat(feat: Dictionary) -> void:
 func _on_tick(tick: int) -> void:
 	if tick <= 0 or tick % EraBook.CHAPTER_TICKS != 0:
 		return
-	var chapter := EraBook.chapter(int(tick / EraBook.CHAPTER_TICKS) - 1)
+	_closing = int(tick / EraBook.CHAPTER_TICKS) - 1
+	_close_chapter()
+
+
+## Tells of the chapter that is over once what it is written from has been read. In
+## a long world just opened that is a third of a second, far too long to hold up a
+## season with, and the news of a half-century can wait for a few frames.
+func _close_chapter() -> void:
+	if not EraBook.make_ready(Time.get_ticks_usec() + int(SimClock.FRAME_BUDGET_USEC * 0.3)):
+		return
+	var chapter := EraBook.chapter(_closing)
+	_closing = -1
 	if chapter.is_empty():
 		return
-	var lines: Array = chapter["lines"]
 	chapter_closed.emit(chapter)
 	_queue({"weight": Weight.NOTABLE, "label": "第%d章　閉幕" % chapter["number"],
 		"colour": Palette.ACCENT_SOFT.lightened(0.3), "glyph": &"scroll", "tab": "chronicle",
 		"subject": &"", "year": int(chapter["end_year"]),
-		"text": "「%s」%s" % [chapter["title"], "　" + lines[0] if not lines.is_empty() else ""]})
+		"text": "「%s」　%s" % [chapter["title"], chapter["gist"]]})
 
 
 func _queue(item: Dictionary) -> void:

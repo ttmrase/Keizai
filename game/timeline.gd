@@ -63,6 +63,13 @@ static var _facts: Dictionary = {}
 
 ## What has been read out of the record, brought up to now.
 static func facts() -> Dictionary:
+	read_on()
+	return _facts
+
+
+## Reads on from where it was left; false if `until` (Time.get_ticks_usec) came
+## before the end of the record.
+static func read_on(until := -1) -> bool:
 	if _facts.is_empty() or not _cursor.stands():
 		_facts = _nothing_read()
 		_cursor.start_over()
@@ -70,8 +77,11 @@ static func facts() -> Dictionary:
 		var e: HistoryEvent = HistoryLog.buffer[i]
 		if _WANTED.has(e.event_type):
 			_read(e)
+		if until >= 0 and i % 32 == 31 and Time.get_ticks_usec() >= until:
+			_cursor.catch_up(i + 1)
+			return false
 	_cursor.catch_up()
-	return _facts
+	return true
 
 
 static func _nothing_read() -> Dictionary:

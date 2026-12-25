@@ -12,6 +12,10 @@ extends RefCounted
 static var _world: WorldState = null
 static var _log: Array[HistoryEvent] = []
 static var _read := 0
+## How far the record has been counted before it is read, and how many permanent
+## events were in it: all of them, in any save but the oldest.
+static var _counted := 0
+static var _critical := 0
 static var _of_person: Dictionary = {}     # person id -> Array[HistoryEvent]
 static var _of_house: Dictionary = {}      # org id -> Array[HistoryEvent]
 ## The last time a place was given another name.
@@ -24,6 +28,8 @@ static func forget() -> void:
 	_world = null
 	_log = [] as Array[HistoryEvent]
 	_read = 0
+	_counted = 0
+	_critical = 0
 	_of_person = {}
 	_of_house = {}
 	_renamed = &""
@@ -66,16 +72,32 @@ static func ranks_folded_since(tick: int) -> bool:
 	return _ranks_folded >= tick
 
 
-static func _settle() -> void:
+## Reads on from where it was left; false if `until` (Time.get_ticks_usec) came
+## before the end of the record.
+static func read_on(until: int) -> bool:
+	_settle(until)
+	return _read >= HistoryLog.buffer.size()
+
+
+static func _settle(until := -1) -> void:
 	var buffer := HistoryLog.buffer
 	if _world != GameState.world or not is_same(_log, buffer) or buffer.size() < _read:
 		forget()
 		_world = GameState.world
 		_log = buffer
+	while _counted < buffer.size() and _read == 0:
+		if buffer[_counted].is_lineage_critical:
+			_critical += 1
+		_counted += 1
+		if until >= 0 and _counted % 64 == 0 and Time.get_ticks_usec() >= until:
+			return
+	if _read == 0 and _critical < HistoryLog.backbone.size():
 		_read_the_backbone_alone()
 	while _read < buffer.size():
 		_take_in(buffer[_read])
 		_read += 1
+		if until >= 0 and _read % 32 == 0 and Time.get_ticks_usec() >= until:
+			return
 
 
 ## A save from before the chronicle kept every permanent event has some of them

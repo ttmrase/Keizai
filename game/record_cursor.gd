@@ -26,10 +26,11 @@ func at() -> int:
 	return _read
 
 
-## Marks everything the record holds now as read.
-func catch_up() -> void:
+## Marks everything the record holds now as read — or, for a reader who had to
+## stop on the way, everything before the place `upto`.
+func catch_up(upto := -1) -> void:
 	_world = GameState.world
-	_read = HistoryLog.buffer.size()
+	_read = HistoryLog.buffer.size() if upto < 0 else upto
 	_last_id = HistoryLog.buffer[_read - 1].event_id if _read > 0 else &""
 
 
