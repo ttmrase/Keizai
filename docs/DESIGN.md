@@ -1667,3 +1667,86 @@ that could not be won.
 After the merge: 41 specs pass; the count tables of the Census equal those
 before the wave in all three runs (the state hash moved once, for the annals
 table), and a season costs no more than before.
+
+### Third wave: the world, and somebody to care about
+
+**Places differ, and roads carry.** Every town used to grow toward the same
+ceiling: farming towns ended at about 10,400 people and exactly 5,000 wealth,
+mining towns starved down to a few hundred. A new world now deals each town
+its ground from its name (川沿い, 平野, 丘陵, 山地, 森林, 海辺, 水辺;
+`systems/terrain.gd`), which sets fertility, ore vein, timber and how many
+people the land carries. Once a year wheat, ore and timber move one road's
+length from plenty to want (`systems/trade.gd`); war, unrest of 60% or more
+and heavy monsters shut a road, and a ruler's relief travels the same roads,
+capped at 30% of what a town eats so that a calamity laid on one place still
+bites. Untouched worlds of seeds 41–43 end at year 600 with towns between
+about 2,200 and 11,500 people and wealth between 2,100 and 5,300; turning the
+harvest down to 0.75 in a grown world starves about a third of town-seasons
+instead of two thirds. The map draws roads as broad as last year's traffic
+with carts coloured by cargo, breaks a shut road with the reason, and has a
+sixth colouring for trade; the region sheet says what a place lives by, where
+its wheat comes from and how long its store will last when it is cut off. The
+god gets no new power: the two dials for ore and wood show on the roads.
+
+**People answer what the god sends.** The dials and calamities changed
+numbers; nobody was seen to do anything about them. `systems/deeds.gd` runs
+once a year on a stream of its own: where monsters, hunger, plague or plenty
+reach a town, whoever is there answers by their own nature, or nobody does. A
+beast is hunted (slain, driven off, or the hunter falls), a village is lost, a
+granary is opened or the grain bought up, a lord stays through the plague or
+leaves, a bridge, a levee or a tower is built and named. A beast nobody kills
+keeps its name and its place, takes hunters and villages, and may be killed
+decades later by kin of someone it took. A deed is an event (`DEED`, appended
+to the enum), kept on the person (an epithet, a sentence of the life), the
+house (a ground of rank capped at ±0.3 and gone after 120 years) and the
+place (what stands here, what was lost). The god may make a deed possible and
+must not choose who dies of it: the first version let an aimed monster call
+kill a martial lord 27% of the time (2% without the call), so under a calamity
+called on one place a hunt cannot end in the hunter's death and a vigil cannot
+take the one who stayed — 34 hunts in 60 such worlds, no death by the deed.
+
+**Somebody to follow, and a farewell.** The reader can watch up to five
+houses or people. Watching changes only what is shown — their news becomes
+headlines with an eye, a strip on the map shows their faces, the land they
+rule is ringed, the skip button gains a target — and nothing under
+`systems/`, `data_model/` or the simulation autoloads reads the list: the
+same seed gives the same state and chronicle hashes with five watched as with
+none. Endings get a card with the likeness at the age of death, the epithet
+and the life: an obituary, a summing-up of a reign for a head of state
+(people, wealth, land, wars, quarrels, calamities, how it ended, who came
+next), a tombstone for a house. With nobody watched the clock stops for a
+card about once in sixteen years; everything else is kept on a sheet of its
+own (知らせ／見守る者／追憶).
+
+**Three screens rebuilt, and every screen linked.** 関係 no longer lays names
+over each other and lights a chosen family's ties; 勢力 is cards with faces,
+a legitimacy bar with the challenger's hold under it, and a ranking that can
+be ordered by who is rising; 事件 is split into now and so far, and tells the
+four ruptures as readiness by the rule's own formula instead of a
+probability. One reader (`game/ways.gd`) offers 系譜で見る／関係で見る／年代記で
+読む／年表で見る wherever the target exists, and `test_links` follows every
+sort of link it finds on six screens in a 300-year world, fails on a press
+that does nothing, and checks that one press of back returns.
+
+**The ages as prose, and a book.** Each fifty-year chapter is now told: who
+had the country, the age's largest event with where the challenger came from
+and what had worn the country down, whose rule ended and who took the seat,
+then quarrels, dying houses, revolts, doctrines and the great, and a closing
+line on land and people. Titles come from the leading named event or person
+and do not repeat within a world. 「世界の書をひらく」 binds the whole history
+— every chapter, lives, the houses as a tree per 氏 with each house's fate,
+countries, doctrines, feuds, the god's own record kept apart — and can be
+copied as plain text. The book is read off the record each time and written a
+few milliseconds a frame; reading a long record no longer stalls (the first
+use after loading a 1,000-year world was one call of 340–535 ms and is now
+spread over frames, the longest 15.8 ms).
+
+After the merge: a season costs 4.49 ms quiet, 4.57 eventful and 4.90 over
+1,000 years (before the wave 4.77, 4.55 and 5.12, three runs side by side each
+time). Two things the packages could not see until they met were left for the
+fourth wave. The deeds were tuned on towns that all looked alike: on the
+merged tree a quiet world sees none or one in 600 years, against 95 and 89
+with the dials up. And land left by a house that dies out still passes to the
+strongest noble house without an event, which three readers (the land's
+story, the chapters, the tombstone) had each guessed at differently —
+`test_farewells` fails four checks on it, 48 of 49 specs pass.
