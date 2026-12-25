@@ -13,15 +13,14 @@ signal node_selected(id: StringName)
 ## own chart; the institution trees have nothing extra to say and ignore it.
 signal node_long_pressed(id: StringName)
 
-## Wide enough for a generated regime name — "ヴァル峠の守旧的な世襲専制" and the
-## like — to fit without clipping at reading zoom.
-const NODE_SIZE := Vector2(330.0, 62.0)
+## The size of a card, as whatever is being drawn wants it.
+var _card := Vector2(336.0, 92.0)
 const H_GAP := 26.0
 ## Spouses sit shoulder to shoulder, close enough to read as one household.
 const SPOUSE_GAP := 10.0
 ## Deep enough that a descent line has room to turn twice between two rows
 ## without running along the top of the boxes below it.
-const ROW_HEIGHT := 138.0
+const ROW_HEIGHT := 164.0
 const CHEVRON_WIDTH := 46.0
 
 var source: LineageSource
@@ -52,12 +51,6 @@ var _spouse_edges: Array = []        # [id, partner_id] drawn shoulder to should
 ## own. Without these the chart silently says a person married once.
 var _distant_marriages: Array = []   # [id, partner_id]
 var _partner_of: Dictionary = {}     # id -> the spouse drawn beside them
-## Which of several routes a descent line takes through the gap between rows.
-## Every line from one row to the next used to turn at the same height, so the
-## horizontal runs of unrelated families lay end to end on one long line and read
-## as a single connection — a child's parents apparently joined to the person
-## their child married.
-var _descent_lane: Dictionary = {}   # parent id -> lane index
 ## Where a node's children hang from: the midpoint of the couple, if there is one.
 var _child_anchor: Dictionary = {}
 var _hidden_counts: Dictionary = {}  # id -> descendants folded away
@@ -68,6 +61,8 @@ var _deepest_row := 0
 
 
 var _needs_framing := true
+## The world and the season the chart was last laid out in.
+var _laid_out_in: Array = []
 
 
 func _ready() -> void:
@@ -83,24 +78,27 @@ func _ready() -> void:
 ## it then would divide by nothing. Re-frame once a real size arrives.
 func _on_resized() -> void:
 	if _needs_framing and not _focus_active:
-		frame_all()
+		frame_opening()
 
 
-func set_source(new_source: LineageSource) -> void:
+## `lay_out` false leaves the laying out to a rebuild() the caller is about to ask
+## for: everybody who ever lived takes long enough to place once.
+func set_source(new_source: LineageSource, lay_out := true) -> void:
 	source = new_source
 	_collapsed.clear()
 	selected_id = &""
-	clear_focus()
+	clear_focus(lay_out)
 
 
 func rebuild() -> void:
 	if source == null:
 		return
+	_laid_out_in = [GameState.world, SimClock.current_tick]
+	_card = source.card_size()
 	_positions.clear()
 	_edges.clear()
 	_spouse_edges.clear()
 	_distant_marriages.clear()
-	_descent_lane.clear()
 	_partner_of.clear()
 	_child_anchor.clear()
 	_hidden_counts.clear()
@@ -134,10 +132,347 @@ func _settle_bounds() -> void:
 	_bounds = Rect2()
 	var first := true
 	for id in _positions:
-		var rect := Rect2(_positions[id], NODE_SIZE)
+		var rect := Rect2(_positions[id], _card)
 		_bounds = rect if first else _bounds.merge(rect)
 		first = false
+	_sort_into_bands()
+	_lit_for = &"?"
 	queue_redraw()
+
+
+## Cards and lines by where they are, so that a screenful is found without
+## looking through everybody who ever lived, or through everybody of one age.
+var _cards_in: Dictionary = {}       # row -> ids, from left to right
+var _lefts_in: Dictionary = {}       # row -> the left edges of those cards
+var _lines_in: Dictionary = {}       # Vector2i(column, row) -> indices into _edges
+## Which of a couple stands on the left, and with whom.
+var _beside: Dictionary = {}         # id -> partner to the right
+## The course of every descent line, in the chart's own measure.
+var _paths: Array[PackedVector2Array] = []
+## How wide a stretch of a row one entry of _lines_in answers for.
+const COLUMN := 700.0
+
+
+func _band(y: float) -> int:
+	return int(floorf(y / ROW_HEIGHT))
+
+
+func _sort_into_bands() -> void:
+	_cards_in.clear()
+	_lefts_in.clear()
+	_lines_in.clear()
+	_beside.clear()
+	for pair: Array in _spouse_edges:
+		if _positions.has(pair[0]) and _positions.has(pair[1]):
+			_beside[pair[0]] = pair[1]
+	for id: StringName in _positions:
+		var row := _band(_positions[id].y)
+		if not _cards_in.has(row):
+			_cards_in[row] = []
+		_cards_in[row].append(id)
+	for row: int in _cards_in:
+		var ids: Array = _cards_in[row]
+		ids.sort_custom(func(a: StringName, b: StringName) -> bool:
+			return _positions[a].x < _positions[b].x)
+		var lefts := PackedFloat32Array()
+		for id: StringName in ids:
+			lefts.append(_positions[id].x)
+		_lefts_in[row] = lefts
+	_find_paths()
+	for i in _paths.size():
+		var path := _paths[i]
+		for k in range(1, path.size()):
+			var a := path[k - 1].min(path[k])
+			var b := path[k - 1].max(path[k])
+			for row in range(_band(a.y), _band(b.y - 0.5) + 1):
+				for column in range(int(floorf(a.x / COLUMN)), int(floorf(b.x / COLUMN)) + 1):
+					var cell := Vector2i(column, row)
+					if not _lines_in.has(cell):
+						_lines_in[cell] = []
+					var there: Array = _lines_in[cell]
+					if there.is_empty() or there[-1] != i:
+						there.append(i)
+
+
+## The cards of a row that reach into a stretch of it, from left to right.
+func _cards_between(row: int, from_x: float, to_x: float) -> Array:
+	if not _cards_in.has(row):
+		return []
+	var lefts: PackedFloat32Array = _lefts_in[row]
+	return (_cards_in[row] as Array).slice(lefts.bsearch(from_x - _card.x), lefts.bsearch(to_x, false))
+
+
+# ------------------------------------------------------ the way of the lines
+
+## A descent line goes down from the parents, level in the gap below them, and
+## down into the child. If there are rows to pass on the way it goes between
+## their cards: run straight behind them, it came out below a stranger's card
+## and read as their child. And no two families' lines may lie on one another,
+## level or upright, or two strangers seem to share a parent: every upright has a
+## place of its own between the cards, and level runs that would meet are drawn
+## at different heights.
+
+## The least there is between a line and a card it passes.
+const LINE_MARGIN := 7.0
+## The least there is between two families' lines side by side.
+const LINE_APART := 5.0
+## How far a line may go out of its way to pass several rows in one straight
+## drop. Beyond that it takes each row at the nearest opening.
+const STRAIGHT_DETOUR := 300.0
+## Level runs ending closer than this to one another are not put end to end at
+## one height, where they would read as one.
+const RUN_CLEARANCE := 40.0
+## The part of the gap between two rows that level runs may use, from the top,
+## and how far apart they are when there is room.
+const RUNS_FROM := 0.17
+const RUNS_TO := 0.84
+const RUN_SPACING := 11.0
+
+## Uprights placed so far: gap -> { x in steps of LINE_APART -> [[x, family], …] }.
+var _uprights: Dictionary = {}
+## How far beside the middle of its card a line comes down.
+var _arrives := PackedFloat32Array()
+const ARRIVALS: Array[float] = [0.0, 6.0, -6.0, 12.0, -12.0, 18.0, -18.0]
+
+
+func _find_paths() -> void:
+	_paths.clear()
+	_paths.resize(_edges.size())
+	_arrives.resize(_edges.size())
+	_arrives.fill(0.0)
+	_uprights.clear()
+	# A family is whatever hangs from one point: the couple, not one of the two.
+	var family_of := PackedInt32Array()
+	family_of.resize(_edges.size())
+	var families := {}
+	var long: Array[int] = []
+	for i in _edges.size():
+		if not _positions.has(_edges[i][0]) or not _positions.has(_edges[i][1]):
+			family_of[i] = -1
+			continue
+		var from := _hangs_from(i)
+		if not families.has(from):
+			families[from] = families.size()
+		var family: int = families[from]
+		family_of[i] = family
+		_take(_band(from.y), from.x, family)
+		if _band(_ends_at(i).y) - _band(from.y) > 1:
+			long.append(i)
+	# A line comes down into the middle of the card, or a little beside it if a
+	# stranger's stands there already.
+	for i in _edges.size():
+		if family_of[i] < 0:
+			continue
+		var gap := _band(_ends_at(i).y) - 1
+		# All but under the parents already: straight down, rather than a line with
+		# a kink too small to be one on purpose.
+		var aside := _hangs_from(i).x - _ends_at(i).x
+		_arrives[i] = aside if absf(aside) <= ARRIVALS[-2] else 0.0
+		if not _is_free(gap, _ends_at(i).x, family_of[i]):
+			for shift: float in ARRIVALS:
+				_arrives[i] = shift
+				if _is_free(gap, _ends_at(i).x, family_of[i]):
+					break
+		_take(gap, _ends_at(i).x, family_of[i])
+	# The shortest first: they have the least choice.
+	long.sort_custom(func(a: int, b: int) -> bool:
+		var da: float = _ends_at(a).y - _hangs_from(a).y
+		var db: float = _ends_at(b).y - _hangs_from(b).y
+		return da < db if da != db else a < b)
+	var passes := {}         # edge -> x in every row it passes
+	for i in long:
+		passes[i] = _pass_rows(i, family_of[i])
+
+	# The level runs of every gap: [from x, to x, family, edge, which of its runs].
+	var runs_in := {}
+	for i in _edges.size():
+		if family_of[i] < 0:
+			continue
+		var x := _hangs_from(i).x
+		var gap := _band(_hangs_from(i).y)
+		var stops: PackedFloat32Array = passes.get(i, PackedFloat32Array())
+		for k in stops.size() + 1:
+			var next: float = stops[k] if k < stops.size() else _ends_at(i).x
+			if not is_equal_approx(x, next):
+				if not runs_in.has(gap + k):
+					runs_in[gap + k] = []
+				runs_in[gap + k].append([minf(x, next), maxf(x, next), family_of[i], i, k])
+			x = next
+	var heights := {}        # Vector2i(edge, which run) -> y
+	for gap: int in runs_in:
+		_set_heights(gap, runs_in[gap], heights)
+
+	for i in _edges.size():
+		if family_of[i] < 0:
+			continue
+		var from := _hangs_from(i)
+		var to := _ends_at(i)
+		var path := PackedVector2Array([from])
+		var stops: PackedFloat32Array = passes.get(i, PackedFloat32Array())
+		var x := from.x
+		for k in stops.size() + 1:
+			var key := Vector2i(i, k)
+			if heights.has(key):
+				var y: float = heights[key]
+				path.append(Vector2(x, y))
+				x = stops[k] if k < stops.size() else to.x
+				path.append(Vector2(x, y))
+		path.append(to)
+		_paths[i] = path
+
+
+## Where a line leaves its parents. Children descend from between them, not from
+## one of them.
+func _hangs_from(edge: int) -> Vector2:
+	var parent: StringName = _edges[edge][0]
+	var at: Vector2 = _positions[parent]
+	return Vector2(_child_anchor.get(parent, at.x + _card.x * 0.5), at.y + _card.y)
+
+
+func _ends_at(edge: int) -> Vector2:
+	return _positions[_edges[edge][1]] + Vector2(_card.x * 0.5 + _arrives[edge], 0.0)
+
+
+func _take(gap: int, x: float, family: int) -> void:
+	if not _uprights.has(gap):
+		_uprights[gap] = {}
+	var step := int(floorf(x / LINE_APART))
+	if not _uprights[gap].has(step):
+		_uprights[gap][step] = []
+	_uprights[gap][step].append([x, family])
+
+
+func _is_free(gap: int, x: float, family: int) -> bool:
+	var taken: Dictionary = _uprights.get(gap, {})
+	var step := int(floorf(x / LINE_APART))
+	for near in range(step - 1, step + 2):
+		for other: Array in taken.get(near, []):
+			if other[1] != family and absf(float(other[0]) - x) < LINE_APART - 0.01:
+				return false
+	return true
+
+
+## Where a line crosses each row between its parents and its child.
+func _pass_rows(edge: int, family: int) -> PackedFloat32Array:
+	var top := _band(_hangs_from(edge).y) + 1
+	var bottom := _band(_ends_at(edge).y)
+	var wanted := _ends_at(edge).x
+	var out := PackedFloat32Array()
+	var straight := _opening_near(top, bottom, wanted, family)
+	if absf(straight - wanted) <= STRAIGHT_DETOUR:
+		for row in range(top, bottom):
+			out.append(straight)
+	else:
+		# From the child upward, keeping to one upright as long as it will do.
+		var x := wanted
+		for row in range(bottom - 1, top - 1, -1):
+			x = _opening_near(row, row + 1, x, family)
+			out.append(x)
+		out.reverse()
+	for k in out.size():
+		_take(top + k - 1, out[k], family)
+		_take(top + k, out[k], family)
+	return out
+
+
+## The nearest place to `x` where a line can pass every row from `top` to before
+## `bottom` without touching a card or lying on another family's line.
+func _opening_near(top: int, bottom: int, x: float, family: int) -> float:
+	var found := x
+	var nearest := INF
+	for side: float in [-1.0, 1.0]:
+		var at := x
+		for attempt in 400:
+			var clear := _clear_of(top, bottom, at, side)
+			if absf(clear - x) >= nearest:
+				break
+			if clear != at:
+				at = clear
+				continue
+			var free := true
+			for gap in range(top - 1, bottom):
+				if not _is_free(gap, at, family):
+					free = false
+					break
+			if free:
+				found = at
+				nearest = absf(at - x)
+				break
+			at += side * LINE_APART
+	return found
+
+
+## The nearest place on one side of `x`, or `x` itself, that no card covers.
+func _clear_of(top: int, bottom: int, x: float, side: float) -> float:
+	for step in 400:
+		var moved := false
+		for row in range(top, bottom):
+			if not _lefts_in.has(row):
+				continue
+			var lefts: PackedFloat32Array = _lefts_in[row]
+			var at := lefts.bsearch(x + LINE_MARGIN) - 1
+			if at >= 0 and x < lefts[at] + _card.x + LINE_MARGIN - 0.01:
+				x = lefts[at] - LINE_MARGIN if side < 0.0 else lefts[at] + _card.x + LINE_MARGIN
+				moved = true
+		if not moved:
+			break
+	return x
+
+
+## Gives the level runs of one gap their heights: one height to a family's runs
+## where they meet, different ones to strangers' runs that would touch.
+func _set_heights(gap: int, runs: Array, heights: Dictionary) -> void:
+	runs.sort_custom(func(a: Array, b: Array) -> bool:
+		if a[2] != b[2]:
+			return a[2] < b[2]
+		return a[0] < b[0] if a[0] != b[0] else a[3] < b[3])
+	var stretches: Array = []        # [from x, to x, runs, lane]
+	var last_family := -1
+	for run: Array in runs:
+		if run[2] == last_family and run[0] <= stretches[-1][1] + LINE_APART:
+			stretches[-1][1] = maxf(stretches[-1][1], run[1])
+			stretches[-1][2].append(run)
+		else:
+			stretches.append([run[0], run[1], [run], 0])
+		last_family = run[2]
+	stretches.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[0] < b[0] if a[0] != b[0] else a[2][0][3] < b[2][0][3])
+	# Taken from the left, each goes into the first lane that is free again. Where
+	# nothing reaches across, the count starts afresh, so that one crowded place
+	# does not press the lines of the whole row together.
+	var crowd: Array = []
+	var lane_ends: Array[float] = []
+	var reach := -INF
+	for stretch: Array in stretches:
+		if stretch[0] > reach + RUN_CLEARANCE:
+			_settle_crowd(gap, crowd, lane_ends.size(), heights)
+			crowd = []
+			lane_ends = []
+		var lane := -1
+		for k in lane_ends.size():
+			if lane_ends[k] + RUN_CLEARANCE < stretch[0]:
+				lane = k
+				break
+		if lane < 0:
+			lane = lane_ends.size()
+			lane_ends.append(0.0)
+		lane_ends[lane] = stretch[1]
+		stretch[3] = lane
+		crowd.append(stretch)
+		reach = maxf(reach, stretch[1])
+	_settle_crowd(gap, crowd, lane_ends.size(), heights)
+
+
+func _settle_crowd(gap: int, crowd: Array, lanes: int, heights: Dictionary) -> void:
+	if crowd.is_empty():
+		return
+	var room := ROW_HEIGHT - _card.y
+	var apart := minf(RUN_SPACING, room * (RUNS_TO - RUNS_FROM) / maxf(1.0, lanes - 1.0))
+	var first := gap * ROW_HEIGHT + _card.y + room * (RUNS_FROM + RUNS_TO) * 0.5 \
+		- apart * (lanes - 1) * 0.5
+	for stretch: Array in crowd:
+		for run: Array in stretch[2]:
+			heights[Vector2i(run[3], run[4])] = first + apart * float(stretch[3])
 
 
 # ------------------------------------------------------- generational layout
@@ -147,12 +482,10 @@ const GEN_H_GAP := 46.0
 ## Sweeps spent reducing crossings, and then straightening descent lines. Both
 ## are heuristics; a couple of passes buys most of the legibility.
 const ORDER_SWEEPS := 4
-const PLACE_PASSES := 4
+const PLACE_PASSES := 8
 ## Guard against a record where somebody is their own remote in-law, which would
 ## otherwise keep pushing rows down forever.
-const MAX_ROW_PASSES := 16
-## How many distinct heights a descent line may turn at between two rows.
-const DESCENT_LANES := 4
+const MAX_ROW_PASSES := 80
 
 
 ## Lays the whole family out by generation, as one chart.
@@ -168,25 +501,6 @@ func _layout_generational() -> void:
 	if ids.is_empty():
 		return
 
-	var unit_of := {}          # person id -> index of the household they are in
-	var units: Array = []      # each entry is one or two person ids
-	for id in ids:
-		if unit_of.has(id):
-			continue
-		var members: Array[StringName] = [id]
-		unit_of[id] = units.size()
-		# The spine is the line of heads. The people who married into it are
-		# exactly the ones it leaves out, so there is no partner to draw beside
-		# anybody — which is most of what makes it readable.
-		if not _spine_only():
-			for spouse_id in source.spouses(id):
-				if unit_of.has(spouse_id) or not _in_scope(spouse_id):
-					continue
-				members.append(spouse_id)
-				unit_of[spouse_id] = units.size()
-				break          # one partner per household keeps the row honest
-		units.append(members)
-
 	# Who each person hangs from. Usually a parent, but when the parent is not
 	# being drawn — the spine skips everyone who never held a house, and focus
 	# mode skips everyone outside it — the line runs to the nearest ancestor who
@@ -197,7 +511,31 @@ func _layout_generational() -> void:
 		if anchor != &"":
 			link_parent[id] = anchor
 
-	var rows := _unit_rows(units, unit_of, link_parent)
+	var unit_of := {}          # person id -> index of the household they are in
+	var units: Array = []      # each entry is one or two person ids
+	var rows: Array[int] = []
+	# A family that married back into itself can put a couple both above and
+	# below their own kin, and then no row suits them. Such a pair is drawn
+	# apart, joined by the broken line of any other marriage.
+	var apart := {}
+	for attempt in 6:
+		unit_of = {}
+		units = []
+		_group_households(ids, apart, unit_of, units)
+		rows = _unit_rows(units, unit_of, link_parent)
+		var settled := true
+		for child_id in link_parent:
+			var i: int = unit_of[link_parent[child_id]]
+			var j: int = unit_of[child_id]
+			if rows[j] > rows[i]:
+				continue
+			for unit in [i, j]:
+				if units[unit].size() > 1:
+					settled = false
+					for member in units[unit]:
+						apart[member] = true
+		if settled:
+			break
 	var parents_of := {}
 	var children_of := {}
 	_unit_links(unit_of, link_parent, parents_of, children_of)
@@ -213,18 +551,30 @@ func _layout_generational() -> void:
 	var order := _order_rows(by_row, row_keys, parents_of, children_of)
 	var widths: Array[float] = []
 	for i in units.size():
-		widths.append(NODE_SIZE.x * units[i].size() + SPOUSE_GAP * (units[i].size() - 1))
+		widths.append(_card.x * units[i].size() + SPOUSE_GAP * (units[i].size() - 1))
 	var x := _place_rows(by_row, row_keys, parents_of, children_of, widths)
 
-	# Neighbours on a row take different routes down, so their horizontal runs
-	# never lie on the same line and cannot be read as one.
-	var lanes := {}
-	for key in row_keys:
-		var list: Array = by_row[key]
-		for k in list.size():
-			lanes[list[k]] = k % DESCENT_LANES
+	_commit_units(units, unit_of, rows, x, widths, ids, link_parent)
 
-	_commit_units(units, unit_of, rows, x, widths, ids, link_parent, lanes)
+
+func _group_households(ids: Array[StringName], apart: Dictionary, unit_of: Dictionary,
+		units: Array) -> void:
+	for id in ids:
+		if unit_of.has(id):
+			continue
+		var members: Array[StringName] = [id]
+		unit_of[id] = units.size()
+		# The spine is the line of heads. The people who married into it are
+		# exactly the ones it leaves out, so there is no partner to draw beside
+		# anybody — which is most of what makes it readable.
+		if not _spine_only() and not apart.has(id):
+			for spouse_id in source.spouses(id):
+				if unit_of.has(spouse_id) or apart.has(spouse_id) or not _in_scope(spouse_id):
+					continue
+				members.append(spouse_id)
+				unit_of[spouse_id] = units.size()
+				break          # one partner per household keeps the row honest
+		units.append(members)
 
 
 ## True while the reduced view is the one being drawn. Settled once per layout in
@@ -399,27 +749,43 @@ func _place_rows(by_row: Dictionary, row_keys: Array, parents_of: Dictionary,
 			keys.reverse()
 		var neighbours: Dictionary = parents_of if downward else children_of
 		for key in keys:
-			var cursor := -INF
-			var wanted := 0.0
-			var placed := 0.0
 			var list: Array = by_row[key]
-			for i in list:
-				var desired: float = _desired_x(i, neighbours, x, widths)
-				var left: float = maxf(desired, cursor)
-				x[i] = left
-				cursor = left + widths[i] + GEN_H_GAP
-				wanted += desired
-				placed += left
-			# Overlaps are resolved by pushing right, which on its own walks the
-			# whole row further right every sweep and stretches the chart to
-			# nothing. Sliding the row back onto its own centre of gravity keeps
-			# the spacing that was just resolved and drops the drift.
-			if not list.is_empty():
-				var drift: float = (placed - wanted) / float(list.size())
-				if not is_zero_approx(drift):
-					for i in list:
-						x[i] -= drift
+			var desired := {}
+			for i: int in list:
+				desired[i] = _desired_x(i, neighbours, x, widths)
+			# While there are passes to come the row may still change its order, to
+			# stand as its kin stand now rather than as they were first counted.
+			if pass_index < PLACE_PASSES - 2:
+				list.sort_custom(func(a: int, b: int) -> bool:
+					var ma: float = desired[a] + widths[a] * 0.5
+					var mb: float = desired[b] + widths[b] * 0.5
+					return ma < mb if ma != mb else a < b)
+			_settle_row(list, desired, widths, x)
 	return x
+
+
+## Stands a row in its order as near as it can be to where each household wants
+## to be. Those that want the same place share the difference between them, to
+## both sides; pushed only to the right they walked the row further out at every
+## pass, and left the chart mostly empty.
+func _settle_row(list: Array, desired: Dictionary, widths: Array[float], x: Dictionary) -> void:
+	var blocks: Array = []           # [sum of wishes, how many] with the spacing taken out
+	var offset := 0.0
+	for i: int in list:
+		blocks.append([desired[i] - offset, 1])
+		offset += widths[i] + GEN_H_GAP
+		while blocks.size() > 1 \
+				and blocks[-2][0] / blocks[-2][1] > blocks[-1][0] / blocks[-1][1]:
+			var last: Array = blocks.pop_back()
+			blocks[-1][0] += last[0]
+			blocks[-1][1] += last[1]
+	offset = 0.0
+	var k := 0
+	for block: Array in blocks:
+		for n: int in block[1]:
+			x[list[k]] = block[0] / block[1] + offset
+			offset += widths[list[k]] + GEN_H_GAP
+			k += 1
 
 
 func _desired_x(unit: int, neighbours: Dictionary, x: Dictionary,
@@ -434,8 +800,7 @@ func _desired_x(unit: int, neighbours: Dictionary, x: Dictionary,
 
 
 func _commit_units(units: Array, unit_of: Dictionary, rows: Array[int], x: Dictionary,
-		widths: Array[float], ids: Array[StringName], link_parent: Dictionary,
-		lanes: Dictionary) -> void:
+		widths: Array[float], ids: Array[StringName], link_parent: Dictionary) -> void:
 	var leftmost := INF
 	for i in units.size():
 		leftmost = minf(leftmost, float(x.get(i, 0.0)))
@@ -447,11 +812,10 @@ func _commit_units(units: Array, unit_of: Dictionary, rows: Array[int], x: Dicti
 		var left: float = float(x.get(i, 0.0)) - leftmost
 		var y: float = rows[i] * ROW_HEIGHT
 		for k in members.size():
-			_positions[members[k]] = Vector2(left + k * (NODE_SIZE.x + SPOUSE_GAP), y)
+			_positions[members[k]] = Vector2(left + k * (_card.x + SPOUSE_GAP), y)
 		var centre: float = left + widths[i] * 0.5
 		for member in members:
 			_child_anchor[member] = centre
-			_descent_lane[member] = int(lanes.get(i, 0))
 		if members.size() == 2:
 			_spouse_edges.append([members[0], members[1]])
 			_partner_of[members[0]] = members[1]
@@ -514,8 +878,8 @@ func _place(id: StringName, depth: int, visited: Dictionary) -> float:
 		_partner_of[id] = partner
 		_spouse_edges.append([id, partner])
 
-	var unit_width: float = NODE_SIZE.x if partner == &"" \
-		else NODE_SIZE.x * 2.0 + SPOUSE_GAP
+	var unit_width: float = _card.x if partner == &"" \
+		else _card.x * 2.0 + SPOUSE_GAP
 
 	var child_centres: Array[float] = []
 	if not _collapsed.has(id):
@@ -539,7 +903,7 @@ func _place(id: StringName, depth: int, visited: Dictionary) -> float:
 	var left := centre_x - unit_width * 0.5
 	_positions[id] = Vector2(left, depth * ROW_HEIGHT)
 	if partner != &"":
-		_positions[partner] = Vector2(left + NODE_SIZE.x + SPOUSE_GAP, depth * ROW_HEIGHT)
+		_positions[partner] = Vector2(left + _card.x + SPOUSE_GAP, depth * ROW_HEIGHT)
 	_child_anchor[id] = centre_x
 	return centre_x
 
@@ -740,13 +1104,15 @@ func focus_on_kin(id: StringName) -> void:
 	center_on_node(id, KIN_VERTICAL_ANCHOR)
 
 
-func clear_focus() -> void:
+func clear_focus(lay_out := true) -> void:
 	_focus_active = false
 	_kin_focus = false
 	_row_hint.clear()
 	_visible_ids.clear()
+	if not lay_out:
+		return
 	rebuild()
-	frame_all()
+	frame_opening()
 
 
 func is_focused() -> bool:
@@ -767,35 +1133,127 @@ func center_on_node(id: StringName, vertical_anchor: float = FOCUS_VERTICAL_ANCH
 	if not _positions.has(id):
 		return
 	# Centre the household, not one of its two halves.
-	var anchor_x: float = _child_anchor.get(id, _positions[id].x + NODE_SIZE.x * 0.5)
-	var target := Vector2(anchor_x, _positions[id].y + NODE_SIZE.y * 0.5)
+	var anchor_x: float = _child_anchor.get(id, _positions[id].x + _card.x * 0.5)
+	var target := Vector2(anchor_x, _positions[id].y + _card.y * 0.5)
 	view_offset = Vector2(size.x * 0.5, size.y * vertical_anchor) - target * view_zoom
 	queue_redraw()
 
 
-## Fits the tree, but never shrinks it past the point where the names can be
+## The zoom a chart opens at: the smallest text on a card is sixteen units there,
+## the least a phone can show legibly.
+const READABLE_ZOOM := 0.9
+## Where a chart opens when it is too large to be seen whole: the middle, a
+## little low, because what lies above somebody is their history.
+const OPENING_ANCHOR := 0.62
+
+## Whoever the chart should open on, set by the screen: the present ruler, the
+## strongest family. A chart six centuries deep has no useful middle.
+var opening_id: StringName = &""
+var _opened_at := Transform2D()
+
+
+## Shows the whole chart if it can be read whole, and otherwise the part of it
+## that matters now.
+func frame_opening() -> void:
+	if size.x < 1.0 or size.y < 1.0 or _positions.is_empty():
+		return
+	var whole := (_bounds.size + Vector2(40.0, 56.0)) * READABLE_ZOOM
+	if not _positions.has(opening_id) or (whole.x <= size.x and whole.y <= size.y):
+		frame_all()
+	else:
+		view_zoom = READABLE_ZOOM
+		center_on_node(opening_id, OPENING_ANCHOR)
+		_keep_chart_in_view()
+		_needs_framing = false
+	_opened_at = Transform2D(0.0, Vector2.ONE * view_zoom, 0.0, view_offset)
+
+
+## Lays the chart out again without losing the reader's place. Somebody who has
+## not moved since it opened is shown the opening again, which may by now be on
+## somebody else.
+func rebuild_in_place() -> void:
+	# No season has passed, so nobody has been born or married.
+	if not _needs_framing and _laid_out_in == [GameState.world, SimClock.current_tick]:
+		queue_redraw()
+		return
+	if _needs_framing or _positions.is_empty() or (not _focus_active
+			and _opened_at == Transform2D(0.0, Vector2.ONE * view_zoom, 0.0, view_offset)):
+		rebuild()
+		if not _focus_active:
+			frame_opening()
+		return
+	var middle := to_world(size * 0.5) - _card * 0.5
+	var nearest := &""
+	var best := INF
+	for id: StringName in _positions:
+		var far: float = middle.distance_squared_to(_positions[id])
+		if far < best:
+			best = far
+			nearest = id
+	var before := to_screen(_positions[nearest])
+	rebuild()
+	if _positions.has(nearest):
+		view_offset += before - to_screen(_positions[nearest])
+	elif not _focus_active:
+		frame_opening()
+
+
+## Slides the view so there is no empty margin on a side where there is chart.
+func _keep_chart_in_view() -> void:
+	var from := to_screen(_bounds.position)
+	var to := to_screen(_bounds.end)
+	if to.y - from.y > size.y:
+		if to.y < size.y - 48.0:
+			view_offset.y += size.y - 48.0 - to.y
+		elif from.y > 28.0:
+			view_offset.y += 28.0 - from.y
+	if to.x - from.x > size.x:
+		if to.x < size.x - 20.0:
+			view_offset.x += size.x - 20.0 - to.x
+		elif from.x > 20.0:
+			view_offset.x += 20.0 - from.x
+	queue_redraw()
+
+
+## Moves the view, gently, if a card is off the screen or under something that
+## covers the bottom of it.
+func bring_into_view(id: StringName, covered: float = 0.0) -> void:
+	if not _positions.has(id):
+		return
+	var rect := Rect2(to_screen(_positions[id]), _card * view_zoom)
+	var free := Rect2(Vector2.ZERO, Vector2(size.x, size.y - covered)).grow(-12.0)
+	var shift := Vector2.ZERO
+	if rect.end.y > free.end.y or rect.position.y < free.position.y:
+		shift.y = free.position.y + free.size.y * 0.42 - rect.get_center().y
+	if rect.position.x < free.position.x:
+		shift.x = free.position.x - rect.position.x
+	elif rect.end.x > free.end.x:
+		shift.x = free.end.x - rect.end.x
+	if shift == Vector2.ZERO:
+		return
+	_fling = Vector2.ZERO
+	if not is_inside_tree():
+		view_offset += shift
+		return
+	create_tween().tween_method(func(to: Vector2):
+		view_offset = to
+		queue_redraw(), view_offset, view_offset + shift, 0.2).set_ease(Tween.EASE_OUT)
+
+
+## Fits the chart, but never shrinks it past the point where the names can be
 ## read — a tree small enough to fit a hundred boxes on a phone is a diagram of
-## nothing. Anything wider than that starts at the top-left and is panned.
-const READABLE_ZOOM := 0.62
-
-
+## nothing — and never blows a small one up past full size.
 func frame_all() -> void:
 	if _bounds.size == Vector2.ZERO or size.x < 1.0 or size.y < 1.0:
 		return
-	var fit: float = minf(size.x / maxf(1.0, _bounds.size.x + 60.0),
-		size.y / maxf(1.0, _bounds.size.y + 60.0))
-	view_zoom = clampf(fit, READABLE_ZOOM, max_zoom)
+	var fit: float = minf(size.x / maxf(1.0, _bounds.size.x + 40.0),
+		size.y / maxf(1.0, _bounds.size.y + 56.0))
+	view_zoom = clampf(fit, READABLE_ZOOM, 1.0)
 
 	var scaled := _bounds.size * view_zoom
 	# Trees grow downward from their origin, so pin the top rather than centring
 	# vertically and leaving the roots floating in the middle of the screen.
-	# Horizontally the opposite: a family four centuries wide does not fit at any
-	# readable zoom, and its left edge is usually an empty corner, so open in the
-	# middle of it and let the player pan.
-	var x: float = (size.x - scaled.x) * 0.5
-	if scaled.x >= size.x:
-		x = size.x * 0.5 - _bounds.size.x * 0.5 * view_zoom
-	view_offset = Vector2(x, 28.0) - _bounds.position * view_zoom
+	view_offset = Vector2((size.x - scaled.x) * 0.5, 28.0) - _bounds.position * view_zoom
 	_needs_framing = false
 	queue_redraw()
 
@@ -810,63 +1268,134 @@ func toggle_collapse(id: StringName) -> void:
 
 # ------------------------------------------------------------------ drawing
 
+## How long a redraw may spend making portraits. The rest follow over the next
+## frames, their places held by their family's colour.
+var portrait_budget_usec := 6000
+
+## What the last redraw drew, for measuring.
+var drawn_cards := 0
+var drawn_lines := 0
+## And how many it had to look at to find them.
+var looked_at := 0
+
+## Spent making portraits in this redraw. Only that is counted: on a slow
+## phone the rest of a redraw may use up any allowance, and then no portrait
+## would ever be made.
+var _portraits_spent := 0
+var _portraits_owed := false
+
+
 func _draw_tree() -> void:
 	if source == null:
 		return
-	# Marriages first, so descent lines cross over them rather than under.
-	for pair in _spouse_edges:
-		if not _positions.has(pair[0]) or not _positions.has(pair[1]):
-			continue
-		var a: Vector2 = _positions[pair[0]]
-		var b: Vector2 = _positions[pair[1]]
-		var left := to_screen(a + Vector2(NODE_SIZE.x, NODE_SIZE.y * 0.5))
-		var right := to_screen(b + Vector2(0, NODE_SIZE.y * 0.5))
-		draw_line(left, right, Palette.ACCENT, maxf(1.5, 3.0 * view_zoom))
+	drawn_cards = 0
+	drawn_lines = 0
+	looked_at = 0
+	_portraits_spent = 0
+	_portraits_owed = false
+	_light_the_line()
+	# Everything outside this, in the chart's own measure, is left alone.
+	var seen := Rect2(to_world(Vector2.ZERO), size / view_zoom).grow(24.0 / view_zoom)
+	var first_row := _band(seen.position.y)
+	var last_row := _band(seen.end.y)
 
-	# Only where they can be read. Forty families' worth of second marriages drawn
-	# across the whole chart at once is a cross-hatch, not information — so they
-	# appear when the chart is already narrowed to one person, or when somebody is
-	# picked out and the question is who else they married.
-	for pair in _distant_marriages:
-		if _focus_active or pair[0] == selected_id or pair[1] == selected_id:
-			_draw_distant_marriage(pair[0], pair[1])
+	# Marriages first, so descent lines cross over them rather than under. One
+	# card further to the left is looked at, whose partner may be on the screen.
+	var by_row := {}
+	for row in range(first_row, last_row + 1):
+		var cards := _cards_between(row, seen.position.x - SPOUSE_GAP, seen.end.x)
+		by_row[row] = cards
+		looked_at += cards.size()
+		for id: StringName in cards:
+			if not _beside.has(id):
+				continue
+			var left := to_screen(_positions[id] + Vector2(_card.x, _card.y * 0.5))
+			var right := to_screen(_positions[_beside[id]] + Vector2(0, _card.y * 0.5))
+			draw_line(left, right, Palette.ACCENT, maxf(1.5, 4.0 * view_zoom))
 
-	for edge in _edges:
-		var from_pos: Vector2 = _positions.get(edge[0], Vector2.ZERO)
-		var to_pos: Vector2 = _positions.get(edge[1], Vector2.ZERO)
-		if not _positions.has(edge[0]) or not _positions.has(edge[1]):
-			continue
-		# Children descend from between their parents, not from one of them.
-		var anchor_x: float = _child_anchor.get(edge[0], from_pos.x + NODE_SIZE.x * 0.5)
-		var start := to_screen(Vector2(anchor_x, from_pos.y + NODE_SIZE.y))
-		var end := to_screen(to_pos + Vector2(NODE_SIZE.x * 0.5, 0))
-		# The height this line turns at is its parent's, not everybody's. Sharing
-		# one height put the horizontal runs of unrelated families on a single
-		# line, which read as a connection that was never in the record.
-		var lane: int = int(_descent_lane.get(edge[0], 0))
-		var turn_world: float = from_pos.y + NODE_SIZE.y \
-			+ (ROW_HEIGHT - NODE_SIZE.y) * (LANE_FIRST + LANE_STEP * float(lane))
-		var mid_y := to_screen(Vector2(0.0, turn_world)).y
-		draw_polyline([start, Vector2(start.x, mid_y), Vector2(end.x, mid_y), end],
-			source.edge_colour(edge[0], edge[1]) if source != null else Palette.LINE,
-			maxf(1.0, 2.0 * view_zoom))
+	# Only for whoever is picked out: forty families' worth of second marriages
+	# drawn across the chart at once is a cross-hatch, not information.
+	if selected_id != &"":
+		for pair in _distant_marriages:
+			if pair[0] == selected_id or pair[1] == selected_id:
+				_draw_distant_marriage(pair[0], pair[1])
+
+	var drawn := {}
+	for row in range(first_row, last_row + 1):
+		for column in range(int(floorf(seen.position.x / COLUMN)),
+				int(floorf(seen.end.x / COLUMN)) + 1):
+			for i: int in _lines_in.get(Vector2i(column, row), []):
+				if drawn.has(i):
+					continue
+				drawn[i] = true
+				looked_at += 1
+				if not _lit.has(i):
+					_draw_descent(i)
+	# The line of whoever is picked out goes over all the others.
+	for i: int in _lit:
+		if drawn.has(i):
+			_draw_descent(i)
 
 	if source != null:
 		for link in source.extra_links():
 			if not _positions.has(link[0]) or not _positions.has(link[1]):
 				continue
-			var a: Vector2 = to_screen(_positions[link[0]] + NODE_SIZE * 0.5)
-			var b: Vector2 = to_screen(_positions[link[1]] + NODE_SIZE * 0.5)
+			var a: Vector2 = to_screen(_positions[link[0]] + _card * 0.5)
+			var b: Vector2 = to_screen(_positions[link[1]] + _card * 0.5)
 			draw_dashed_line(a, b, link[2], maxf(1.0, 2.0 * view_zoom), 8.0 * view_zoom)
 
-	for id in _positions:
-		_draw_node(id)
+	for row in range(first_row, last_row + 1):
+		for id: StringName in by_row[row]:
+			var at: Vector2 = _positions[id]
+			if at.x + _card.x < seen.position.x or at.x > seen.end.x \
+					or at.y + _card.y < seen.position.y or at.y > seen.end.y:
+				continue
+			drawn_cards += 1
+			_draw_node(id)
+	# On the next frame, and not by call_deferred: a redraw asked for that way is
+	# carried out within this same frame, over and over until nothing is owed.
+	if _portraits_owed and is_inside_tree() \
+			and not get_tree().process_frame.is_connected(queue_redraw):
+		get_tree().process_frame.connect(queue_redraw, CONNECT_ONE_SHOT)
 
 
-## Where in the gap between two rows a descent line makes its turn, as a
-## fraction of that gap.
-const LANE_FIRST := 0.26
-const LANE_STEP := 0.15
+## The descent lines that belong to whoever is selected: up to the source of
+## their line, and down to their own children. Everything else steps back.
+var _lit: Dictionary = {}
+var _lit_for: StringName = &"?"
+
+
+func _light_the_line() -> void:
+	if _lit_for == selected_id:
+		return
+	_lit_for = selected_id
+	_lit.clear()
+	if selected_id == &"":
+		return
+	var up := {}
+	for i in _edges.size():
+		up[_edges[i][1]] = i
+		if _edges[i][0] == selected_id or (_partner_of.has(selected_id)
+				and _edges[i][0] == _partner_of[selected_id]):
+			_lit[i] = true
+	var walk := selected_id
+	while up.has(walk) and not _lit.has(up[walk]):
+		_lit[up[walk]] = true
+		walk = _edges[up[walk]][0]
+
+
+func _draw_descent(index: int) -> void:
+	var edge: Array = _edges[index]
+	drawn_lines += 1
+	var colour := source.edge_colour(edge[0], edge[1])
+	var width := maxf(1.0, 2.0 * view_zoom)
+	if _lit.has(index):
+		colour = Palette.ACCENT
+		width = maxf(2.0, 3.5 * view_zoom)
+	elif selected_id != &"":
+		colour.a *= 0.45
+	draw_polyline(Transform2D(0.0, Vector2(view_zoom, view_zoom), 0.0, view_offset) * _paths[index],
+		colour, width)
 
 
 ## A marriage between two people who are not drawn side by side — a remarriage,
@@ -878,8 +1407,8 @@ func _draw_distant_marriage(a_id: StringName, b_id: StringName) -> void:
 	var b: Vector2 = _positions[b_id]
 	var left := a if a.x <= b.x else b
 	var right := b if a.x <= b.x else a
-	var from := to_screen(left + Vector2(NODE_SIZE.x, NODE_SIZE.y * 0.5))
-	var to := to_screen(right + Vector2(0.0, NODE_SIZE.y * 0.5))
+	var from := to_screen(left + Vector2(_card.x, _card.y * 0.5))
+	var to := to_screen(right + Vector2(0.0, _card.y * 0.5))
 	var colour := Palette.ACCENT
 	colour.a = 0.45
 	var width := maxf(1.0, 2.0 * view_zoom)
@@ -895,106 +1424,192 @@ func _draw_distant_marriage(a_id: StringName, b_id: StringName) -> void:
 var _node_box := StyleBoxFlat.new()
 var _strip_box := StyleBoxFlat.new()
 
+## Below the first of these a card says only a name; below the second it is a
+## face or a shield with no words; below the third, a patch of family colour.
+const WORDS_ZOOM := 0.72
+const NAME_ZOOM := 0.42
+const PICTURE_ZOOM := 0.27
+## Nothing on a card is written smaller than this, whatever the zoom.
+const SMALLEST_TEXT := 16
+const PICTURE_SIDE := 74.0
+const FADED_NAME := Color("bdb5a8")
+
+
 func _draw_node(id: StringName) -> void:
-	var rect := Rect2(to_screen(_positions[id]), NODE_SIZE * view_zoom)
+	var rect := Rect2(to_screen(_positions[id]), _card * view_zoom)
 	var accent: Color = source.colour(id)
 	var faded: bool = source.is_faded(id)
 	var chosen := id == selected_id
 	if faded:
-		accent = accent.darkened(0.45)
+		accent = accent.darkened(0.25).lerp(Palette.TEXT_DIM, 0.25)
+
+	if view_zoom < PICTURE_ZOOM and not chosen:
+		draw_rect(rect, Color(accent, 0.55 if faded else 0.95))
+		return
 
 	# Rounded cards, the chosen one lifted with a gold glow; the leading edge
 	# carries the colour, because a colour bar survives zooming out further
-	# than text does.
-	var radius := int(maxf(2.0, 7.0 * view_zoom))
+	# than text does. The dead are told by a flat, darker card and not by words
+	# too dim to read: on a genealogy they are nearly everybody.
+	var radius := int(maxf(3.0, 9.0 * view_zoom))
 	_node_box.bg_color = Palette.PANEL_RAISED if not faded else Palette.PANEL
-	_node_box.border_color = Palette.ACCENT if chosen else Color(accent, 0.75)
+	_node_box.border_color = Palette.ACCENT if chosen else Color(accent, 0.55 if faded else 0.85)
 	_node_box.set_border_width_all(int(maxf(1.0, (3.0 if chosen else 1.5) * view_zoom)))
 	_node_box.set_corner_radius_all(radius)
 	_node_box.shadow_color = Color(Palette.ACCENT, 0.35) if chosen else Color(0, 0, 0, 0.35)
-	_node_box.shadow_size = int((14.0 if chosen else 4.0) * view_zoom)
+	_node_box.shadow_size = int((14.0 if chosen else (0.0 if faded else 4.0)) * view_zoom)
 	draw_style_box(_node_box, rect)
 	_strip_box.bg_color = accent
 	_strip_box.corner_radius_top_left = radius
 	_strip_box.corner_radius_bottom_left = radius
 	draw_style_box(_strip_box, Rect2(rect.position, Vector2(6.0 * view_zoom, rect.size.y)))
 
-	var mark: StringName = source.badge(id)
-	if mark != &"" and view_zoom >= 0.2:
-		var side := 18.0 * view_zoom
-		Glyph.draw(self, mark, rect.position + Vector2(rect.size.x - side * 0.9, side * 0.85),
-			side, Palette.ACCENT)
-
-	if view_zoom < 0.34:
-		return
-
-	var font := get_theme_default_font()
-	var name_size := maxi(9, int(19 * view_zoom))
-	var sub_size := maxi(8, int(15 * view_zoom))
-	var pad := 12.0 * view_zoom
+	var left := 14.0 * view_zoom
+	var worded := view_zoom >= NAME_ZOOM
+	var sitter: StringName = source.portrait(id)
 	var arms: StringName = source.crest(id)
-	if arms != &"":
-		var shield := 34.0 * view_zoom
-		Crest.draw(self, GameState.get_organization(arms),
-			rect.position + Vector2(pad + shield * 0.42, rect.size.y * 0.5), shield, faded)
-		pad += shield * 0.95
-
-	# The 氏 goes first, small and muted, so the name itself keeps its size.
-	var name_x := pad
-	var heading: String = source.overline(id)
-	if not heading.is_empty():
-		var heading_size := maxi(8, int(14 * view_zoom))
-		draw_string(font, rect.position + Vector2(name_x, 24.0 * view_zoom), heading,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, heading_size,
-			Palette.TEXT_DIM if faded else Palette.ACCENT_SOFT)
-		name_x += font.get_string_size(heading, HORIZONTAL_ALIGNMENT_LEFT, -1, heading_size).x \
-			+ 4.0 * view_zoom
-	draw_string(font, rect.position + Vector2(name_x, 24.0 * view_zoom), source.label(id),
-		HORIZONTAL_ALIGNMENT_LEFT, maxf(8.0, rect.size.x - name_x - pad - CHEVRON_WIDTH * view_zoom),
-		name_size, Palette.TEXT_DIM if faded else Palette.TEXT)
-	draw_string(font, rect.position + Vector2(pad, 46.0 * view_zoom), source.sublabel(id),
-		HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - pad * 2.0, sub_size, Palette.TEXT_MUTED)
+	if sitter != &"" or arms != &"":
+		var side := PICTURE_SIDE * view_zoom
+		var middle := rect.position + Vector2(left + side * 0.5, rect.size.y * 0.5) if worded \
+			else rect.get_center()
+		if not worded:
+			side = 84.0 * view_zoom
+		if sitter != &"":
+			_draw_sitter(sitter, middle, side, faded, accent)
+		else:
+			side *= 0.82
+			Crest.draw(self, GameState.get_organization(arms), middle, side, faded)
+		left += side + 10.0 * view_zoom
 
 	# Folding a subtree only means something in a tree. In the family chart a
 	# person's descendants are also somebody else's, so there is nothing to fold
 	# them into; focus mode and search are what make that view readable.
-	var child_count := 0 if source.is_generational() else source.children(id).size()
-	if child_count > 0:
-		var chevron_centre := rect.position + Vector2(
-			rect.size.x - CHEVRON_WIDTH * view_zoom * 0.5, rect.size.y * 0.5)
-		if _collapsed.has(id):
-			draw_string(font, chevron_centre - Vector2(14.0 * view_zoom, -6.0 * view_zoom),
-				"+%d" % int(_hidden_counts.get(id, child_count)),
-				HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(9, int(15 * view_zoom)), Palette.ACCENT)
-		else:
-			draw_string(font, chevron_centre - Vector2(6.0 * view_zoom, -6.0 * view_zoom),
-				"−", HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(9, int(18 * view_zoom)),
-				Palette.TEXT_MUTED)
+	var foldable := not source.is_generational() and not source.children(id).is_empty()
+	var mark: StringName = source.badge(id)
+	if mark != &"":
+		var side := 24.0 * maxf(view_zoom, 0.6)
+		var clear := CHEVRON_WIDTH * view_zoom if foldable and worded else 0.0
+		Glyph.draw(self, mark, rect.position + Vector2(rect.size.x - clear - side * 0.8, side * 0.8),
+			side, Palette.ACCENT)
+	if not worded:
+		return
+
+	var room := rect.size.x - left - (CHEVRON_WIDTH if foldable else 12.0) * view_zoom
+	var at := rect.position + Vector2(left, 0.0)
+	var name_colour := FADED_NAME if faded else Palette.TEXT
+	if view_zoom < WORDS_ZOOM:
+		_write(at + Vector2(0, rect.size.y * 0.5 + 6.0), source.short_label(id), room,
+			SMALLEST_TEXT, name_colour)
+	else:
+		# The 氏 goes above, small and muted, so the name itself keeps its size.
+		var heading: String = source.overline(id)
+		var small := int(18.0 * view_zoom)
+		var drop := -11.0 if heading.is_empty() else 0.0
+		if not heading.is_empty():
+			_write(at + Vector2(0, 25.0 * view_zoom), heading,
+				room - (24.0 * view_zoom if mark != &"" else 0.0), small,
+				Palette.ACCENT_SOFT.lightened(0.12 if faded else 0.3))
+		_write(at + Vector2(0, (52.0 + drop) * view_zoom), source.label(id), room,
+			int(22.0 * view_zoom), name_colour)
+		_write(at + Vector2(0, (78.0 + drop) * view_zoom), source.sublabel(id), room, small,
+			Palette.TEXT_MUTED.lightened(0.0 if faded else 0.2))
+
+	if foldable:
+		var chip := rect.position + Vector2(rect.size.x - CHEVRON_WIDTH * view_zoom * 0.5,
+			rect.size.y * 0.5)
+		var folded := _collapsed.has(id)
+		draw_circle(chip, 15.0 * view_zoom, Palette.BG)
+		draw_arc(chip, 15.0 * view_zoom, 0.0, TAU, 24,
+			Palette.ACCENT if folded else Palette.TEXT_DIM, maxf(1.0, 1.5 * view_zoom), true)
+		var arm := 6.5 * view_zoom
+		var ink := Palette.ACCENT if folded else Palette.TEXT_MUTED
+		draw_line(chip - Vector2(arm, 0), chip + Vector2(arm, 0), ink, maxf(1.5, 2.2 * view_zoom))
+		if folded:
+			draw_line(chip - Vector2(0, arm), chip + Vector2(0, arm), ink, maxf(1.5, 2.2 * view_zoom))
+			var font := get_theme_default_font()
+			var count := "%d" % int(_hidden_counts.get(id, 0))
+			var points := maxi(SMALLEST_TEXT, int(18.0 * view_zoom))
+			var wide := font.get_string_size(count, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+			draw_string(font, Vector2(rect.end.x + 8.0 * view_zoom, rect.get_center().y + points * 0.35),
+				count, HORIZONTAL_ALIGNMENT_LEFT, wide + 2.0, points, Palette.ACCENT)
+
+
+func _draw_sitter(id: StringName, middle: Vector2, side: float, faded: bool, accent: Color) -> void:
+	var person := GameState.get_person(id)
+	if _portraits_spent < portrait_budget_usec:
+		var before := Portrait.built
+		var began := Time.get_ticks_usec()
+		Portrait.draw(self, person, middle, side, faded)
+		if Portrait.built > before:
+			_portraits_spent += Time.get_ticks_usec() - began
+		return
+	if Portrait.draw_if_ready(self, person, middle, side, faded):
+		return
+	_portraits_owed = true
+	if not Portrait.has_any(person, faded):
+		draw_circle(middle, side * 0.5, accent.darkened(0.45), true, -1.0, true)
+
+
+## A line of text that fits the room it is given: a little smaller if it must be,
+## and cut with an ellipsis if that is not enough.
+func _write(at: Vector2, text: String, room: float, points: int, colour: Color) -> void:
+	var font := get_theme_default_font()
+	points = maxi(SMALLEST_TEXT, points)
+	if text.is_empty() or room < points:
+		return
+	var wide := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+	if wide > room:
+		var smaller := maxi(SMALLEST_TEXT, int(points * room / wide))
+		if smaller != points:
+			points = smaller
+			wide = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+		while wide > room and text.length() > 1:
+			text = text.trim_suffix("…").left(-1) + "…"
+			wide = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+			if text == "…":
+				return
+	draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, points, colour)
+
+
+## The least a finger can be trusted to hit, in screen units.
+const TOUCH_SIDE := 64.0
+
+
+## Whose card a finger came down on. A card drawn smaller than a fingertip
+## answers for a little of the space around it.
+func _card_at(world_position: Vector2) -> StringName:
+	var slack := maxf(8.0, (TOUCH_SIDE - _card.y * view_zoom) * 0.5) / view_zoom
+	var row := _band(world_position.y)
+	var best := &""
+	var nearest := INF
+	for r in range(row - 1, row + 2):
+		for id: StringName in _cards_between(r, world_position.x - slack, world_position.x + slack):
+			var rect := Rect2(_positions[id], _card)
+			if not rect.grow(slack).has_point(world_position):
+				continue
+			var far: float = 0.0 if rect.has_point(world_position) \
+				else rect.get_center().distance_squared_to(world_position)
+			if far < nearest:
+				nearest = far
+				best = id
+	return best
 
 
 func _on_tapped(world_position: Vector2) -> void:
-	for id in _positions:
-		var rect := Rect2(_positions[id], NODE_SIZE)
-		if not rect.has_point(world_position):
-			continue
-		var in_chevron: bool = not source.is_generational() \
-			and world_position.x > rect.position.x + NODE_SIZE.x - CHEVRON_WIDTH
-		if in_chevron and not source.children(id).is_empty():
+	var id := _card_at(world_position)
+	if id != &"" and not source.is_generational() and view_zoom >= NAME_ZOOM:
+		var reach := maxf(CHEVRON_WIDTH, TOUCH_SIDE / view_zoom)
+		if world_position.x > _positions[id].x + _card.x - reach \
+				and not source.children(id).is_empty():
 			toggle_collapse(id)
-		else:
-			selected_id = id
-			node_selected.emit(id)
-			queue_redraw()
-		return
-	selected_id = &""
-	node_selected.emit(&"")
+			return
+	selected_id = id
+	node_selected.emit(id)
 	queue_redraw()
 
 
 func _on_long_pressed(world_position: Vector2) -> void:
-	for id in _positions:
-		if not Rect2(_positions[id], NODE_SIZE).has_point(world_position):
-			continue
+	var id := _card_at(world_position)
+	if id != &"":
 		selected_id = id
 		node_long_pressed.emit(id)
-		return

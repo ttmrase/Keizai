@@ -5,6 +5,10 @@ extends RefCounted
 ## once for organizations and once for people, so the focus, collapse and search
 ## behaviour is written a single time and both trees get it.
 
+## Lighter than the rules between panels: on a chart the lines are the content.
+const EDGE := Color("71675a")
+
+
 func roots() -> Array[StringName]:
 	return []
 
@@ -57,6 +61,23 @@ func crest(_id: StringName) -> StringName:
 	return &""
 
 
+## The person whose likeness a node should carry, if it is a person. Empty for
+## none. A node has arms or a face, not both.
+func portrait(_id: StringName) -> StringName:
+	return &""
+
+
+## The label for a chart seen from far off, where the whole of it no longer fits.
+func short_label(id: StringName) -> String:
+	return label(id)
+
+
+## How large this source's cards are at full size. Wide enough by default for a
+## generated regime name — "ヴァル峠の守旧的な世襲専制" and the like.
+func card_size() -> Vector2:
+	return Vector2(336.0, 92.0)
+
+
 ## BBCode shown when a node is tapped.
 func detail(_id: StringName) -> String:
 	return ""
@@ -99,7 +120,7 @@ func spine_ids() -> Array[StringName]:
 ## The colour of the line from a parent to a child. Plain unless a source has
 ## something to say about how the child came out of its parent.
 func edge_colour(_parent_id: StringName, _child_id: StringName) -> Color:
-	return Palette.LINE
+	return EDGE
 
 
 ## Links beside the tree, drawn as broken lines: [from_id, to_id, colour]. For

@@ -48,24 +48,45 @@ func children(id: StringName) -> Array[StringName]:
 	if org == null:
 		return []
 	var out: Array[StringName] = []
+	var seen := {id: true}
+	_gather_children(org, out, seen)
+	return out
+
+
+## A family left off the chart passes its own branches up to the nearest one that
+## is on it. Dropped along with it, a house that had risen from service was
+## nowhere to be found, though it might be the strongest in the world.
+func _gather_children(org: Organization, out: Array[StringName], seen: Dictionary) -> void:
 	for child_id in org.child_org_ids:
 		var child := GameState.get_organization(child_id)
-		if child == null:
+		if child == null or seen.has(child_id):
 			continue
-		if uji_filter != &"":
-			if child.uji_id != uji_filter:
-				continue
-		elif not include_retainers and child.standing == Organization.Standing.RETAINER:
-			continue
-		out.append(child_id)
-	return out
+		seen[child_id] = true
+		if shows(child):
+			out.append(child_id)
+		else:
+			_gather_children(child, out, seen)
+
+
+## Whether a body has a card of its own as the chart is set now.
+func shows(org: Organization) -> bool:
+	if uji_filter != &"":
+		return org.uji_id == uji_filter
+	return include_retainers or org.standing != Organization.Standing.RETAINER
 
 
 func parents(id: StringName) -> Array[StringName]:
 	var org := GameState.get_organization(id)
-	if org == null or org.parent_org_id == &"":
-		return []
-	return [org.parent_org_id]
+	var seen := {id: true}
+	while org != null and org.parent_org_id != &"" and not seen.has(org.parent_org_id):
+		seen[org.parent_org_id] = true
+		var parent := GameState.get_organization(org.parent_org_id)
+		# The first of its kind is the root of the whole chart whatever it is.
+		if parent != null and (shows(parent)
+				or (uji_filter == &"" and parent.parent_org_id == &"")):
+			return [parent.org_id]
+		org = parent
+	return []
 
 
 func label(id: StringName) -> String:

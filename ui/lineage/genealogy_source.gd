@@ -119,21 +119,51 @@ func overline(id: StringName) -> String:
 	return HouseNaming.person_uji_line(GameState.get_person(id))
 
 
+## From far off a chart is read by family colour and given name.
+func short_label(id: StringName) -> String:
+	var p := GameState.get_person(id)
+	return p.given_name if p != null else String(id)
+
+
+func portrait(id: StringName) -> StringName:
+	return id
+
+
+## Narrower than an institution's: names of people are short, and two
+## and a half have to fit across a phone.
+func card_size() -> Vector2:
+	return Vector2(290.0, 92.0)
+
+
+## A year in the short form a card has room for: the founders were born before
+## the count begins, and "-33年" reads as a mistake where "前33年" does not.
+static func year_text(tick: int) -> String:
+	return ChronicleText.year_short(tick)
+
+
+## The years of a life, and for the living the seat they hold: which body it is
+## the seat of is said by the headgear and by the sheet, not by a card.
 func sublabel(id: StringName) -> String:
 	var p := GameState.get_person(id)
 	if p == null:
 		return ""
-	var span := ChronicleText.year(p.birth_tick) + "〜"
 	if not p.is_alive():
-		span += ChronicleText.year(p.death_tick)
-	else:
-		span += "存命"
-	var tenure := p.current_tenure()
-	if tenure != null:
-		var org := GameState.get_organization(tenure.org_id)
-		if org != null:
-			return "%s・%s%s" % [span, org.formal_name(), tenure.title]
-	return span
+		return "%s〜%s" % [year_text(p.birth_tick), year_text(p.death_tick)]
+	var tenure := _foremost_tenure(p)
+	return "%s生・%s" % [year_text(p.birth_tick), tenure.title if tenure != null else "存命"]
+
+
+## Somebody may head a house and a state at once; the wider of the two is shown.
+func _foremost_tenure(p: NotableIndividual) -> RoleTenure:
+	var best: RoleTenure = null
+	for t in p.open_tenures():
+		var org := GameState.get_organization(t.org_id)
+		if org == null:
+			continue
+		if best == null or org.kind == Organization.OrgKind.POLITICAL_SYSTEM \
+				or GameState.get_organization(best.org_id).kind == Organization.OrgKind.HOUSE:
+			best = t
+	return best
 
 
 ## The colours of the house a person was born into, so a chart reads as
@@ -149,14 +179,12 @@ func colour(id: StringName) -> Color:
 	return Heraldry.of_id(house_id)
 
 
-## Office is marked rather than coloured, now that colour means family. Somebody
-## the histories keep wears the laurel instead, alive or dead.
+## Somebody the histories keep has the laurel, alive or dead. Office needs no
+## mark of its own: it is on their head.
 func badge(id: StringName) -> StringName:
 	var p := GameState.get_person(id)
 	if p != null and Greatness.is_great(p.person_id):
 		return &"laurel"
-	if p != null and p.is_alive() and p.current_tenure() != null:
-		return &"crown"
 	return &""
 
 

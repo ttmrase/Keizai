@@ -43,6 +43,13 @@ static func year_label(y: int) -> String:
 	return "%d年" % y if y >= 0 else "開闢前%d年" % -y
 
 
+## The same year where there is no room to spell it out (a card, a table):
+## "前33年".
+static func year_short(tick: int) -> String:
+	var y := year_of(tick)
+	return "%d年" % y if y >= 0 else "前%d年" % -y
+
+
 ## The year a tick falls in. The last season before the founding is in the year
 ## before it, not in year 0.
 static func year_of(tick: int) -> int:

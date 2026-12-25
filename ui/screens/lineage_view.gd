@@ -92,8 +92,8 @@ func _ready() -> void:
 	_search.text_changed.connect(_on_search_changed)
 	_graph.node_selected.connect(_on_node_selected)
 	_graph.node_long_pressed.connect(_on_node_long_pressed)
-	EventBus.game_loaded.connect(_rebuild)
-	EventBus.world_reset.connect(_rebuild)
+	EventBus.game_loaded.connect(_rebuild.bind(false))
+	EventBus.world_reset.connect(_rebuild.bind(false))
 
 	_rename_dialog = RenameDialog.new()
 	add_child(_rename_dialog)
@@ -121,8 +121,9 @@ func _on_renamed(_subject_id: StringName) -> void:
 		_show_detail(_graph.selected_id)
 
 
+## Coming back to the tab keeps the reader's place on the chart.
 func on_shown() -> void:
-	_rebuild()
+	_rebuild(true)
 
 
 ## Who is open in the chart, so the shell can bring the reader back to them.
@@ -155,7 +156,7 @@ func _show_greats() -> void:
 
 func _show_doctrines() -> void:
 	_mode = Mode.DOCTRINES
-	_graph.set_source(_doctrine_source)
+	_graph.set_source(_doctrine_source, false)
 	_graph.spine_mode = false
 	_search.placeholder_text = "思想を探す"
 	_sync_modes()
@@ -164,7 +165,7 @@ func _show_doctrines() -> void:
 
 func _show_institutions() -> void:
 	_mode = Mode.INSTITUTIONS
-	_graph.set_source(_institution_source)
+	_graph.set_source(_institution_source, false)
 	_graph.spine_mode = false
 	_search.placeholder_text = "組織を探す"
 	_sync_modes()
@@ -173,7 +174,7 @@ func _show_institutions() -> void:
 
 func _show_houses() -> void:
 	_mode = Mode.HOUSES
-	_graph.set_source(_house_source)
+	_graph.set_source(_house_source, false)
 	_graph.spine_mode = false
 	_search.placeholder_text = "家を探す"
 	_sync_modes()
@@ -190,7 +191,7 @@ func _show_all_people() -> void:
 func _show_people() -> void:
 	_mode = Mode.PEOPLE
 	_house_tree_source.house_id = _focus_house
-	_graph.set_source(_people_source if _focus_house == &"" else _house_tree_source)
+	_graph.set_source(_people_source if _focus_house == &"" else _house_tree_source, false)
 	_graph.spine_mode = _spine_only
 	_search.placeholder_text = "人物を探す"
 	_sync_modes()
@@ -223,23 +224,70 @@ func _toggle_scope() -> void:
 			_graph.spine_mode = _spine_only
 		_:
 			return
-	_graph.clear_focus()
+	_graph.clear_focus(false)
 	_sync_modes()
 	_rebuild()
 
 
-## Whoever currently holds the most influential seat — the natural way in.
-func _most_notable_living() -> StringName:
+## Where a chart opens: on whoever or whatever matters most in it today, so the
+## first thing seen is neither blank nor six centuries old.
+func _opening_subject() -> StringName:
+	match _mode:
+		Mode.PEOPLE:
+			return _opening_person()
+		Mode.HOUSES:
+			var best: Organization = null
+			for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+				if not _house_source.shows(house):
+					continue
+				if best == null or house.power_score > best.power_score:
+					best = house
+			return best.org_id if best != null else &""
+		Mode.DOCTRINES:
+			var widest: Doctrine = null
+			for d in Doctrines.all():
+				if widest == null or d.adopted_by().size() > widest.adopted_by().size():
+					widest = d
+			return widest.doctrine_id if widest != null else &""
+	var realm := HouseRank.dominant_realm()
+	return realm.org_id if realm != null else &""
+
+
+## The ruler of the leading state if the chart has them on it, and otherwise the
+## head of the strongest house; on one family's own chart, its present head.
+func _opening_person() -> StringName:
+	if _focus_house != &"":
+		var head := GameState.get_current_leader(_focus_house)
+		if head != null:
+			return head.person_id
+		var last := &""
+		var latest := -(1 << 60)
+		for id in _house_tree_source.spine_ids():
+			var p := GameState.get_person(id)
+			if p.birth_tick > latest:
+				latest = p.birth_tick
+				last = id
+		return last
+	var realm := HouseRank.dominant_realm()
+	var ruler := GameState.get_current_leader(realm.org_id) if realm != null else null
+	if ruler != null and ruler.is_alive() and (not _spine_only or _has_headed_a_house(ruler)):
+		return ruler.person_id
 	var best := &""
-	var best_power := -1.0
-	for org in GameState.active_organizations():
-		var leader := GameState.get_current_leader(org.org_id)
-		if leader == null or not leader.is_alive():
-			continue
-		if org.power_score > best_power:
-			best_power = org.power_score
-			best = leader.person_id
+	var strongest := -1.0
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		var head := GameState.get_current_leader(house.org_id)
+		if head != null and head.is_alive() and house.power_score > strongest:
+			strongest = house.power_score
+			best = head.person_id
 	return best
+
+
+func _has_headed_a_house(p: NotableIndividual) -> bool:
+	for t in p.role_history:
+		var org := GameState.get_organization(t.org_id)
+		if org != null and org.kind == Organization.OrgKind.HOUSE:
+			return true
+	return false
 
 
 func _sync_modes() -> void:
@@ -270,13 +318,17 @@ func _sync_modes() -> void:
 			_scope_button.text = "全員" if _spine_only else "当主のみ"
 
 
-func _rebuild() -> void:
+func _rebuild(in_place := false) -> void:
 	if _mode == Mode.GREATS:
 		_build_hall()
 		return
-	_graph.rebuild()
-	if not _graph.is_focused():
-		_graph.frame_all()
+	_graph.opening_id = _opening_subject()
+	if in_place:
+		_graph.rebuild_in_place()
+	else:
+		_graph.rebuild()
+		if not _graph.is_focused():
+			_graph.frame_opening()
 	_update_focus_note()
 	if _graph.selected_id != &"":
 		_show_detail(_graph.selected_id)
@@ -291,7 +343,7 @@ func _update_focus_note() -> void:
 	_root_button.text = "全体へ" if focused else "源流へ"
 	_focus_note.visible = true
 	if _graph.is_kin_focus():
-		_focus_note.text = "個人の系図：源流までの直系と、その各代のきょうだいまでを表示しています"
+		_focus_note.text = "個人の系図：金の線が源流からの直系。各代のきょうだいまでを表示しています"
 	elif focused:
 		_focus_note.text = "焦点表示中：選んだ相手とその前後の代だけを表示しています"
 	elif _mode == Mode.PEOPLE and _focus_house != &"":
@@ -354,7 +406,11 @@ func _run_search(query: String) -> void:
 func _on_result_chosen(id: StringName) -> void:
 	_results.visible = false
 	_search.text = ""
-	_graph.focus_on(id)
+	# One kind of personal chart, however a person was come to.
+	if _mode == Mode.PEOPLE:
+		_graph.focus_on_kin(id)
+	else:
+		_graph.focus_on(id)
 	_update_focus_note()
 	_show_detail(id)
 
@@ -411,7 +467,7 @@ func _open_uji_picker() -> void:
 func _set_uji_filter(uji_id: StringName) -> void:
 	_results.visible = false
 	_house_source.uji_filter = uji_id
-	_graph.clear_focus()
+	_graph.clear_focus(false)
 	_graph.selected_id = &""
 	_sync_modes()
 	_rebuild()
@@ -496,21 +552,30 @@ func _great_card(entry: Dictionary) -> Control:
 	var house_id := &""
 	if person != null:
 		house_id = person.house_org_id if person.house_org_id != &"" else person.birth_house_org_id
-	var shield := CrestIcon.make(house_id, 44)
+	if person != null:
+		var face := PortraitIcon.make(person.person_id, 96)
+		face.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		row.add_child(face)
+	var shield := CrestIcon.make(house_id, 30)
 	shield.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	row.add_child(shield)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_theme_constant_override("separation", 1)
+	words.add_theme_constant_override("separation", 2)
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(words)
+	# The arms stand with the 氏 they belong to, the face with the person.
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 6)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_child(shield)
+	var over := Label.new()
 	var uji := HouseNaming.person_uji_line(person)
-	if not uji.is_empty():
-		var over := Label.new()
-		over.text = uji
-		over.add_theme_font_size_override("font_size", 13)
-		over.add_theme_color_override("font_color", Palette.ACCENT_SOFT.lightened(0.2))
-		words.add_child(over)
+	var home := GameState.get_organization(house_id)
+	over.text = home.formal_name() if home != null else uji
+	over.add_theme_font_size_override("font_size", 16)
+	over.add_theme_color_override("font_color", Palette.ACCENT_SOFT.lightened(0.3))
+	line.add_child(over)
+	words.add_child(line)
 	var name := Label.new()
 	name.text = "%s　「%s」" % [person.short_name if person != null else "?", entry["title"]]
 	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -519,16 +584,16 @@ func _great_card(entry: Dictionary) -> Control:
 	words.add_child(name)
 	if person != null:
 		var life := Label.new()
-		life.text = "%s〜%s　・　%sに列す" % [ChronicleText.year(person.birth_tick),
+		life.text = "%s〜%s　・　%s、偉人に列せられる" % [ChronicleText.year(person.birth_tick),
 			"存命" if person.is_alive() else ChronicleText.year(person.death_tick),
 			ChronicleText.year(int(entry["tick"]))]
-		life.add_theme_font_size_override("font_size", 13)
+		life.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
 		life.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 		words.add_child(life)
 	var text := Label.new()
 	text.text = entry["text"]
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	text.add_theme_font_size_override("font_size", 15)
+	text.add_theme_font_size_override("font_size", 16)
 	text.add_theme_color_override("font_color", Palette.TEXT)
 	words.add_child(text)
 	card.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -547,7 +612,9 @@ func _jump_to_root() -> void:
 		_update_focus_note()
 		return
 
-	var id := _graph.selected_id
+	# With nobody picked out, the line followed is that of whoever the chart
+	# opens on.
+	var id := _graph.selected_id if _graph.selected_id != &"" else _graph.opening_id
 	if id == &"":
 		_graph.frame_all()
 		return
@@ -605,6 +672,9 @@ func _on_node_selected(id: StringName) -> void:
 		_detail.visible = false
 		return
 	_show_detail(id)
+	# The sheet comes up over the lower part of the chart, and over the very
+	# card that was tapped if it was there.
+	_graph.bring_into_view(id, -_detail.offset_top)
 
 
 func _show_detail(id: StringName) -> void:
