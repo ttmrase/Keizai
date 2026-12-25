@@ -159,8 +159,10 @@ func _chronicle(shell: Control) -> void:
 	shell.show_tab("chronicle")
 	await _frames(4)
 	var chronicle: Control = shell._screens["chronicle"]
+	chronicle.open_mode(&"all")
+	await _frames(3)
 	var followed := [0]
-	var counter := func(_id: StringName): followed[0] += 1
+	var counter := func(_target: Variant): followed[0] += 1
 	chronicle.reveal_requested.connect(counter)
 
 	var entry: Control = null
@@ -184,6 +186,69 @@ func _chronicle(shell: Control) -> void:
 	check_eq(followed[0], 1, "a tap on a chronicle entry should follow it exactly once")
 	chronicle.reveal_requested.connect(shell.reveal)
 	chronicle.reveal_requested.disconnect(counter)
+	await _timeline(chronicle)
+
+
+## The 年表: a finger drags the years by as much as it moved, two fingers stretch
+## them and nothing else, and one tap chooses a band without going anywhere.
+func _timeline(chronicle: Control) -> void:
+	chronicle.open_mode(&"timeline")
+	await _frames(5)
+	var panel: TimelinePanel = chronicle._timeline
+	var canvas := panel.canvas
+	canvas.max_zoom = 40.0        # the test window is wider than any phone
+	canvas.set_zoom_about(canvas.view_zoom * 1.5, canvas.size * 0.5)
+	await _frames(2)
+	var start := canvas.view_offset
+	var at := _centre(canvas)
+	await _press(at)
+	await _move(at, at + Vector2(90, 0))
+	check_near(canvas.view_offset.x - start.x, 90.0, 1.0, "the years should move exactly as far as the finger")
+	await _wait_ms(150)
+	await _release(at + Vector2(90, 0))
+	await _frames(3)
+	check(canvas.chosen.is_empty(), "a drag over the bands chooses none")
+
+	var tall := canvas._box_of(canvas.bands[0]).size.y
+	var top := canvas.view_offset.y
+	var zoom := canvas.view_zoom
+	for step in 9:
+		for finger in 2:
+			var event: InputEvent
+			var point := at + Vector2((60 + step * 8) * (1 if finger == 0 else -1), 0)
+			if step == 0:
+				event = InputEventScreenTouch.new()
+				event.pressed = true
+			else:
+				event = InputEventScreenDrag.new()
+			event.index = finger
+			event.position = point
+			_viewport.push_input(event, true)
+		await _frames(1)
+	for finger in 2:
+		var up := InputEventScreenTouch.new()
+		up.index = finger
+		up.position = at
+		_viewport.push_input(up, true)
+	await _frames(2)
+	check(canvas.view_zoom > zoom * 1.5, "two fingers drawn apart should stretch the years")
+	check_near(canvas._box_of(canvas.bands[0]).size.y, tall, 0.01, "and leave the rows as tall as they were")
+	check_near(canvas.view_offset.y, top, 0.5, "and where they were")
+
+	panel._on_span(0)
+	await _frames(2)
+	var band: Dictionary = canvas.bands[0]
+	var taps := [0]
+	var counted := func(_b: Dictionary): taps[0] += 1
+	canvas.band_tapped.connect(counted)
+	await _tap(canvas.global_position + canvas._box_of(band).get_center())
+	await _frames(2)
+	check_eq(taps[0], 1, "a tap on a band should count once")
+	check_eq(canvas.chosen.get("event"), band["event"], "and choose it")
+	check(chronicle.is_visible_in_tree(), "without going anywhere")
+	canvas.band_tapped.disconnect(counted)
+	panel.choose({})
+	chronicle.open_mode(&"turning")
 
 
 # ------------------------------------------------------------------------ map

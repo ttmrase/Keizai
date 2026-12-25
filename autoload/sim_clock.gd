@@ -159,6 +159,8 @@ func _advance_one_tick() -> void:
 	Greatness.step(current_tick)
 	HousePartition.step(current_tick)
 	RulesEngine.evaluate_tick(current_tick)
+	# Last of all, and deciding nothing: how the world stands is noted down.
+	Annals.step(current_tick)
 	EventBus.tick_advanced.emit(current_tick)
 
 

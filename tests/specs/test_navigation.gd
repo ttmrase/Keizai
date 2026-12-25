@@ -41,6 +41,8 @@ func _follow_and_return() -> void:
 	_shell._on_dock("chronicle")
 	await _frames(3)
 	var chronicle: Control = _shell._screens["chronicle"]
+	chronicle.open_mode(&"all")
+	await _frames(2)
 	var scroll: ScrollContainer = chronicle.get_node("Rows/Scroll")
 	scroll.scroll_vertical = 700
 	await _frames(2)
@@ -249,7 +251,7 @@ func _back_undoes_one_thing_at_a_time() -> void:
 	check_eq(_shell.current_tab(), "chronicle", "then the step that was followed")
 	_shell._screens["chronicle"]._open_picker()
 	await _back()
-	check(not _shell._screens["chronicle"]._picker.visible, "a list of families counts as open")
+	check(_open_sheets() == 0, "a list of families counts as open")
 	await _back()
 	await _frames(3)
 	check_eq(_shell.current_tab(), "map", "then home to the map")

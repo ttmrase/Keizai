@@ -71,6 +71,13 @@ const FORBIDDEN := [
 	"EventNames.revolt(",
 	"EventNames.suppression(",
 	"EventNames.house_divided(",
+	# The table the 年表 is drawn from is written by the clock alone.
+	"Annals.step(",
+	"Annals._record(",
+	"Annals._thin(",
+	".annals =",
+	".annals.append(",
+	".annals_stride =",
 ]
 
 ## Anything on GodPowerAPI naming one of these would be a way to command society

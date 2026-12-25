@@ -53,6 +53,10 @@ static func forget() -> void:
 	Sagas._asked_at = []
 	EraBook._cache = {}
 	EraBook._cache_seed = -1
+	Timeline._cursor = RecordCursor.new()
+	Timeline._facts = {}
+	ChroniclePage._turning_cursor = RecordCursor.new()
+	ChroniclePage._turning = []
 	PowerHistory.clear()
 	Heraldry._assigned = {}
 	Heraldry._world_seed = -1

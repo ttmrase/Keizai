@@ -72,6 +72,12 @@ extends Resource
 ## Quarrels at court still being fought (see Intrigue). Opened, advanced and
 ## closed only through the record. {id, polity, instigator, target, ...}
 @export var intrigues: Array = []
+## How the world was doing, noted every few years for the 年表's graph: rows of
+## [tick, population, unrest, wealth, monster threat, share of the largest
+## faith]. Written by Annals and read by nothing that decides anything.
+@export var annals: Array = []
+## Seasons between two rows. Doubles whenever the table fills up.
+@export var annals_stride: int = Annals.FIRST_STRIDE
 
 
 func get_settlement(id: StringName) -> SettlementState:
@@ -94,6 +100,8 @@ func to_dict() -> Dictionary:
 		"grudges": grudges.duplicate(true),
 		"next_grudge_id": next_grudge_id,
 		"intrigues": intrigues.duplicate(true),
+		"annals": annals.duplicate(true),
+		"annals_stride": annals_stride,
 		"tick": tick,
 		"seed": seed,
 		"start_size": start_size,
@@ -180,4 +188,7 @@ static func from_dict(d: Dictionary) -> WorldState:
 		if entry is Dictionary:
 			fought.append(Intrigue.settled(entry))
 	w.intrigues = fought
+	# Saved before the table existed: it starts empty, and is not filled in.
+	w.annals = Annals.settled(d.get("annals", []))
+	w.annals_stride = maxi(1, int(d.get("annals_stride", Annals.FIRST_STRIDE)))
 	return w

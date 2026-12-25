@@ -11,7 +11,8 @@ extends Node
 ##   xvfb-run -a --server-args="-screen 0 720x1600x24" godot --path . \
 ##     --resolution 720x1600 res://tools/Screenshot.tscn -- --phone --out=/tmp/shots
 ##
-## --only=lineage draws the 系譜 tab and nothing else, for working on it.
+## --only=lineage draws the 系譜 tab and nothing else, for working on it;
+## --only=chronicle draws the chronicle and the 年表 and nothing else.
 ##
 ## --cache keeps the fast-forwarded world between runs, so looking at a change
 ## to a screen does not mean waiting for six centuries again.
@@ -89,6 +90,12 @@ func _ready() -> void:
 		await _capture_greats(shell)
 		await _capture_offices_quarrels_doctrines(shell)
 		await _capture_sheets(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
+	if _only == "chronicle":
+		await _capture_chronicle(shell)
+		print("captured to %s" % _out_dir)
 		get_tree().quit(0)
 		return
 
@@ -175,13 +182,7 @@ func _ready() -> void:
 	for i in 50:
 		await get_tree().process_frame
 
-	shell.show_tab("chronicle")
-	var book: Control = shell._screens["chronicle"]
-	book._on_filter(book.FILTERS.size() - 1)
-	await _settle()
-	await _capture("%s/chronicle_eras.png" % _out_dir)
-	book._on_filter(0)
-	await _settle()
+	await _capture_chronicle(shell)
 
 	# Following the chronicle to whoever it names: the latest house split,
 	# opened in the tree on the new branch, and the latest death, on the person.
@@ -245,22 +246,6 @@ func _ready() -> void:
 	news._clear()
 	await _settle()
 
-	# The chronicle narrowed to one family, which is how a house is followed.
-	shell.show_tab("chronicle")
-	await _settle()
-	var chronicle: Control = shell._screens["chronicle"]
-	var followed: Organization = null
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		if house.standing == Organization.Standing.NOBLE \
-				and (followed == null or house.power_score > followed.power_score):
-			followed = house
-	if followed != null:
-		chronicle._on_house_chosen(followed.org_id)
-		await _settle()
-		await _capture("%s/chronicle_house.png" % _out_dir)
-		chronicle._on_house_button()          # back to the whole world
-		await _settle()
-
 	await _capture_lineage(shell)
 
 	# The relations field, with a house picked out so the sheet is showing.
@@ -317,6 +302,123 @@ func _ready() -> void:
 
 	print("captured to %s" % _out_dir)
 	get_tree().quit(0)
+
+
+## The chronicle: its turning points and the whole record, a year unfolded, one
+## family followed, what an event came out of, the 年表 from a distance and close
+## to, each of its graphs, the 年表 of a save from before there were any, and the
+## history book.
+func _capture_chronicle(shell: Control) -> void:
+	shell.show_tab("chronicle")
+	await _settle()
+	var page: Control = shell._screens["chronicle"]
+	await _capture("%s/chronicle_turning.png" % _out_dir)
+	page._on_kind(&"strife")
+	await _settle()
+	await _capture("%s/chronicle_strife.png" % _out_dir)
+	page._on_kind(&"strife")
+	page._shown = 400
+	page._rebuild()
+	await _settle()
+	page._scroll.scroll_vertical = 100000
+	await _settle()
+	await _capture("%s/chronicle_first_day.png" % _out_dir)
+	page.open_mode(&"all")
+	await _settle()
+	await _capture("%s/chronicle_all.png" % _out_dir)
+	for row: Dictionary in ChroniclePage.read({}, 40)["rows"]:
+		if row["row"] == "fold":
+			page._toggle(row["id"])
+			break
+	await _settle()
+	await _capture("%s/chronicle_unfolded.png" % _out_dir)
+	page._shown = 6000
+	page._rebuild()
+	await _settle()
+	page._scroll.scroll_vertical = 10000000
+	await _settle()
+	await _capture("%s/chronicle_year_zero.png" % _out_dir)
+
+	# Following a headline to where it stands, long ago.
+	var links := 0
+	var told: HistoryEvent = null
+	for e: HistoryEvent in HistoryLog.backbone:
+		if ChroniclePage.is_turning(e) and CauseThread.of(e).size() > links:
+			links = CauseThread.of(e).size()
+			told = e
+	if told != null:
+		if not told.payload.has("event_name"):
+			told.payload["event_name"] = "試しの名の変"      # what a named event looks like
+		shell.reveal({"tab": "chronicle", "event": told.event_id})
+		for i in 12:
+			await get_tree().process_frame
+		await _capture("%s/chronicle_followed.png" % _out_dir)
+		var sheet: Sheet = page.show_causes(told)
+		for i in 20:
+			await get_tree().process_frame
+		await _capture("%s/chronicle_causes.png" % _out_dir)
+		sheet.close()
+		await _settle()
+	page._forget_span()
+
+	# Narrowed to one family, which is how a house is followed.
+	page._open_picker()
+	for i in 20:
+		await get_tree().process_frame
+	await _capture("%s/chronicle_picker.png" % _out_dir)
+	var followed: Organization = null
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if house.is_noble() and (followed == null or house.power_score > followed.power_score):
+			followed = house
+	if followed != null:
+		page._on_house_chosen(followed.org_id)
+		for i in 12:
+			await get_tree().process_frame
+		await _capture("%s/chronicle_house.png" % _out_dir)
+		page._on_follow_button()          # back to the whole world
+
+	page.open_mode(&"eras")
+	await _settle()
+	await _capture("%s/chronicle_eras.png" % _out_dir)
+
+	page.open_mode(&"timeline")
+	for i in 8:
+		await get_tree().process_frame
+	await _capture("%s/timeline_all.png" % _out_dir)
+	var panel: TimelinePanel = page._timeline
+	for group: StringName in [&"state", &"rule", &"war", &"calamity", &"great", &"noble"]:
+		var longest: Dictionary = {}
+		for band in panel.canvas.bands:
+			if band["group"] == group and (longest.is_empty() or Timeline._until(band) - int(band["start"])
+					> Timeline._until(longest) - int(longest["start"])):
+				longest = band
+		if not longest.is_empty():
+			panel.canvas.chosen = {}
+			panel.choose(longest)
+			await _settle()
+			await _capture("%s/timeline_chosen_%s.png" % [_out_dir, group])
+	panel.choose({})
+	panel._on_span(1)
+	for i in TimelineCanvas.SERIES.size():
+		panel._on_series(i)
+		await _settle()
+		await _capture("%s/timeline_century_%s.png" % [_out_dir, TimelineCanvas.SERIES[i]["id"]])
+	panel._on_series(0)
+	panel.canvas.set_zoom_about(3.5, panel.canvas.size * 0.5)
+	panel._on_span(2)
+	await _settle()
+	await _capture("%s/timeline_now.png" % _out_dir)
+	# A world saved before the numbers were kept, a century after it was loaded.
+	panel._on_span(0)
+	var rows: Array = GameState.world.annals
+	GameState.world.annals = rows.slice(-20)
+	await _settle()
+	panel.canvas.queue_redraw()
+	await _settle()
+	await _capture("%s/timeline_old_save.png" % _out_dir)
+	GameState.world.annals = rows
+	page.open_mode(&"turning")
+	await _settle()
 
 
 ## The frame around the screens: the clock running ahead and what it stops on,
@@ -535,7 +637,7 @@ func _capture_uji(shell: Control) -> void:
 	chronicle._on_house_chosen(best, true)
 	await _settle()
 	await _capture("%s/chronicle_uji.png" % _out_dir)
-	chronicle._on_house_button()
+	chronicle._on_follow_button()
 	await _settle()
 	shell.show_tab("power")
 	await _settle()

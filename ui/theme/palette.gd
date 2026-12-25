@@ -107,6 +107,19 @@ static func style_pill(button: Button, active: bool) -> void:
 	button.add_theme_color_override("font_hover_pressed_color", INK)
 
 
+## A pill drawn smaller than it is touched, so that rows of them do not weigh on
+## the page they stand over.
+static func style_chip(button: Button, active: bool) -> void:
+	style_pill(button, active)
+	for state in ["normal", "hover", "focus", "pressed", "hover_pressed"]:
+		var box := button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+		box.expand_margin_top = -8
+		box.expand_margin_bottom = -8
+		box.content_margin_left = 16
+		box.content_margin_right = 16
+		button.add_theme_stylebox_override(state, box)
+
+
 ## A button that answers a question — on a banner, a sheet, a prompt: gold for
 ## the answer most readers want, raised panel for the others.
 static func style_action(button: Button, primary: bool) -> void:

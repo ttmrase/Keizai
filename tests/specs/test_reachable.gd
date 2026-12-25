@@ -68,6 +68,27 @@ func run_in_tree(host: Node) -> void:
 		await _frames(5)
 		await _sweep("on %s" % tab["label"])
 
+	# The chronicle's own pages, and the 年表 with a band picked out.
+	_shell.show_tab("chronicle")
+	var chronicle: Control = _shell._screens["chronicle"]
+	for mode: Dictionary in chronicle.MODES:
+		chronicle.open_mode(mode["id"])
+		await _frames(4)
+		await _sweep("on 年代記's %s" % mode["label"])
+	chronicle.open_mode(&"timeline")
+	await _frames(4)
+	chronicle._timeline.choose(chronicle._timeline.canvas.bands[0])
+	await _sweep("on the 年表 with a band chosen")
+	check(chronicle._timeline.canvas.size.y > 400.0, "which should leave room for the bands")
+	chronicle.open_mode(&"turning")
+	chronicle._open_picker()
+	await _wait(0.4)
+	for button in _buttons(chronicle._picker):
+		if _on_screen(button, Rect2(Vector2.ZERO, view)):
+			check(_reaches(button), "'%s' should be reachable among the families" % _name_of(button))
+	chronicle._picker.close()
+	await _wait(0.4)
+
 	# With news arriving: headlines go to the bar and cover nothing.
 	for tab in _shell.TABS:
 		_shell.show_tab(tab["id"])
