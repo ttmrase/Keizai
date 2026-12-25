@@ -97,6 +97,21 @@ const FORBIDDEN := [
 	# being put on the list of those running.
 	"active_disasters.append(",
 	"_strike_one_place(",
+	# What people do when the times come to them is theirs to do.
+	"Deeds.step(",
+	"Deeds._beast(",
+	"Deeds._hunt(",
+	"Deeds._harm(",
+	"Deeds._hunger(",
+	"Deeds._plague(",
+	"Deeds._build(",
+	"Deeds._record(",
+	"Deeds._felt(",
+	".deeds.append(",
+	".landmarks.append(",
+	".beast =",
+	".villages_lost.append(",
+	".last_deeds[",
 ]
 
 ## Anything on GodPowerAPI naming one of these would be a way to command society

@@ -155,6 +155,8 @@ func _advance_one_tick() -> void:
 	Intrigue.step(current_tick)
 	# Once a year, thinkers write, states take up creeds or let them go.
 	Doctrines.step(current_tick)
+	# And somebody answers the weather, or nobody does.
+	Deeds.step(current_tick)
 	# And once a year, history weighs who is to be remembered.
 	Greatness.step(current_tick)
 	HousePartition.step(current_tick)

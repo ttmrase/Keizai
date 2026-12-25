@@ -97,6 +97,17 @@ static func events_at(settlement_id: StringName, limit: int) -> Array[HistoryEve
 	return out
 
 
+## What monsters did to a place when nobody stood up to them, newest first.
+static func losses_of(settlement_id: StringName) -> Array[HistoryEvent]:
+	var out: Array[HistoryEvent] = []
+	for i in range(HistoryLog.buffer.size() - 1, -1, -1):
+		var e: HistoryEvent = HistoryLog.buffer[i]
+		if e.event_type == HistoryEvent.EventType.DEED and String(e.payload.get("kind", "")) == "harm" \
+				and String(e.payload.get("settlement_id", "")) == String(settlement_id):
+			out.append(e)
+	return out
+
+
 ## Every house known to have held a place, in order. Each is
 ##   house   StringName  who; empty for one the record does not name
 ##   how     String      a key of HOW_LABELS

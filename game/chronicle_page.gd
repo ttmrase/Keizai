@@ -38,6 +38,7 @@ const KINDS := [
 	{"id": &"court", "label": "政争・要職", "glyph": &"dagger"},
 	{"id": &"thought", "label": "思想・信仰", "glyph": &"scroll"},
 	{"id": &"rank", "label": "偉人・家格", "glyph": &"laurel"},
+	{"id": &"deeds", "label": "逸話", "glyph": &"beast"},
 	# These are never the hinge of anything (the news does not stop for them), so
 	# they are not offered among the turning points.
 	{"id": &"heaven", "label": "災厄と恵み", "glyph": &"drought", "quiet": true},
@@ -159,6 +160,8 @@ static func is_of_kind(e: HistoryEvent, kind: StringName) -> bool:
 			return kind == &"thought"
 		HistoryEvent.EventType.GREATNESS:
 			return kind == &"rank"
+		HistoryEvent.EventType.DEED:
+			return kind == &"deeds"
 		HistoryEvent.EventType.IDEOLOGY_SHIFT:
 			if p.has("to_tier") or p.has("to_character"):
 				return kind == &"rank"
@@ -222,7 +225,7 @@ static func concerns_person(e: HistoryEvent, person_id: StringName) -> bool:
 		return true
 	var id := String(person_id)
 	for key: String in ["loser_id", "previous_leader_id", "person", "claimant_leader_id", "last_person",
-			"instigator_person", "target_person", "victim_person_id", "winner_ruler_id"]:
+			"instigator_person", "target_person", "victim_person_id", "winner_ruler_id", "avenged"]:
 		var named: Variant = e.payload.get(key, "")
 		if named is String and named == id:
 			return true

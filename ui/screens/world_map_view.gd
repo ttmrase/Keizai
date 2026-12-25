@@ -905,6 +905,11 @@ func _draw_town(s: SettlementState, font: Font, zoom: float, is_capital: bool) -
 		Glyph.draw(_canvas, &"drought", centre + Vector2(-scale * 0.66, -scale * 0.5),
 			scale * 0.4, Palette.DANGER)
 
+	# What stands here under a name of its own, at the foot of the walls.
+	if not s.landmarks.is_empty():
+		Glyph.draw(_canvas, Glyph.thing_glyph(s.landmarks.back()["thing"]),
+			centre + Vector2(-scale * 0.74, scale * 0.18), scale * 0.56, Palette.TEXT)
+
 	# The name on a dark tab, so it reads over coast and border alike.
 	var label_size := maxi(Palette.FONT_CAPTION + 1, int(20 * zoom))
 	var width := font.get_string_size(s.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, label_size).x
@@ -981,6 +986,8 @@ func _ping_kind(e: HistoryEvent) -> Dictionary:
 			if bool(e.payload.get("honour", false)):
 				return {"label": "叙勲" if not bool(e.payload.get("stripped", false)) else "降格",
 					"colour": Palette.ACCENT, "glyph": &"sparkle"}
+		HistoryEvent.EventType.DEED:
+			return Glyph.deed_look(e.payload)
 		HistoryEvent.EventType.IDEOLOGY_SHIFT:
 			if e.payload.has("settlement") and e.payload.has("from_faith"):
 				return {"label": "改宗", "colour": Palette.RELIGION, "glyph": &"altar"}

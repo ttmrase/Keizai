@@ -248,7 +248,7 @@ func _check_epithets() -> void:
 		var p := GameState.get_person(id)
 		var word := Biography.epithet_word(id)
 		if p.role_history.is_empty() and p.office_history.is_empty():
-			check(word == "", "nobody who held nothing should have an epithet")
+			check(word == "" or not p.deeds.is_empty(), "nobody who held nothing should have an epithet but by a deed")
 			continue
 		held += 1
 		if word == "":
@@ -366,7 +366,9 @@ func _check_an_old_record_can_be_read() -> void:
 
 
 func _check_a_new_name_is_used() -> void:
-	var house := GameState.organizations_of_kind(Organization.OrgKind.HOUSE)[0]
+	# One that founded its 氏, which goes by its name.
+	var house: Organization = GameState.organizations_of_kind(Organization.OrgKind.HOUSE).filter(
+		func(h: Organization) -> bool: return h.uji_id == h.org_id)[0]
 	var head := house.leader_person_id
 	Biography.life_of(head)
 	check(NamingService.rename_organization(house.org_id, "カワラ家"), "the house should take a new name")

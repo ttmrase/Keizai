@@ -459,6 +459,8 @@ func _apply_by_type(e: HistoryEvent) -> void:
 			_apply_intrigue(e)
 		HistoryEvent.EventType.DOCTRINE:
 			_apply_doctrine(e)
+		HistoryEvent.EventType.DEED:
+			_apply_deed(e)
 		_:
 			# IDEOLOGY_SHIFT, CONFLICT_*, RESOURCE_SHOCK and EPOCH_SUMMARY are
 			# chronicle markers for values their owning system already changed.
@@ -1048,6 +1050,47 @@ func _apply_doctrine(e: HistoryEvent) -> void:
 			if d != null:
 				d.state = String(p.get("state", d.state))
 				d.state_tick = e.tick
+
+
+## Somebody's deed, or what befell a place where nobody did one: on the doer's
+## record, on their house's (what it is worth there is HouseRank's to say), and on
+## the place — a landmark standing, a beast dead or still abroad.
+func _apply_deed(e: HistoryEvent) -> void:
+	var p: Dictionary = e.payload
+	var kind := String(p.get("kind", ""))
+	var outcome := String(p.get("outcome", ""))
+	var what := String(p.get("landmark", p.get("beast", "")))
+	var person: NotableIndividual = people.get(e.subject_person_id)
+	var house: Organization = organizations.get(e.subject_org_id)
+	var s: SettlementState = world.settlements.get(StringName(p.get("settlement_id", "")))
+	if person != null:
+		person.deeds.append({"kind": kind, "tick": e.tick, "place": String(p.get("settlement_id", "")),
+			"outcome": outcome, "what": what, "thing": String(p.get("thing", "")),
+			"capital": bool(p.get("capital", false)), "dead": bool(p.get("dead", false)),
+			"avenged": String(p.get("avenged", "")),
+			"event": String(e.event_id)})
+		if house != null and house.kind == Organization.OrgKind.HOUSE:
+			house.merits.append({"deed": kind, "result": outcome, "tick": e.tick, "event_id": String(e.event_id)})
+	if s == null:
+		return
+	s.last_deeds[String(Deeds.SORT.get(kind, kind))] = e.tick
+	if p.has("landmark"):
+		s.landmarks.append({"name": what, "thing": String(p.get("thing", "")), "tick": e.tick,
+			"person": String(e.subject_person_id), "house": String(e.subject_org_id), "event": String(e.event_id)})
+	if p.has("village"):
+		s.villages_lost.append(String(p["village"]))
+	if p.has("beast"):
+		if bool(p.get("new_beast", false)):
+			s.beasts_seen += 1
+			s.beast = {}
+		if outcome in ["slain", "both"]:
+			s.beast = {}
+			return
+		var fell: Array = s.beast.get("fell", [])
+		if person != null and bool(p.get("dead", false)):
+			fell.append(String(person.person_id))
+		s.beast = {"name": what, "since": int(p.get("beast_since", e.tick)), "last": e.tick,
+			"event": String(e.event_id), "fell": fell, "called": bool(p.get("called", false))}
 
 
 func _close_adoption(d: Doctrine, polity_id: StringName, tick: int) -> void:

@@ -136,6 +136,17 @@ const MERIT := {"general": {"victory": 0.35, "defeat": -0.25},
 	"strategist": {"victory": 0.25, "defeat": -0.12}}
 const MERIT_FADE_YEARS := 150.0
 const BLEMISH_FADE_YEARS := 100.0
+## What its people did when the times came to them (see Deeds; "hunt" by how it
+## went). Small beside an office or a county, and wholly gone in time.
+const DEED := {"slain": 0.15, "both": 0.18, "driven": 0.08, "fell": 0.06, "open": 0.12, "stay": 0.12, "build": 0.15,
+	"hoard": -0.12, "flee": -0.15}
+const DEED_FADE_YEARS := 40.0
+const DEED_GONE_YEARS := 120
+const DEED_CAP := 0.3
+const DEED_LABELS := {"slain": "武勲（魔物討ち）", "both": "武勲（魔物討ち）",
+	"driven": "武勲（魔物を退ける）", "fell": "武勲（魔物に挑む）",
+	"open": "事績（倉を開く）", "stay": "事績（疫病に留まる）", "build": "事績（普請）",
+	"hoard": "悪評（買い占め）", "flee": "悪評（町を捨てる）"}
 
 const ROMAN_COUNT := ["", "一代", "二代", "三代", "四代", "五代", "六代", "七代", "八代", "九代"]
 
@@ -200,7 +211,7 @@ static func standing_from(grounds: Array) -> float:
 
 ## The grounds of a family's standing: [{label, value, kind}], largest first.
 ## kind is one of presence, land, crown, organization, office, history,
-## hereditary, heir, in_law, merit, uji, age, honour, title, blemish.
+## hereditary, heir, in_law, merit, deed, uji, age, honour, title, blemish.
 static func grounds_of(house: Organization, ctx: Dictionary = {}) -> Array:
 	if ctx.is_empty():
 		ctx = context()
@@ -263,6 +274,8 @@ static func grounds_of(house: Organization, ctx: Dictionary = {}) -> Array:
 	var won := 0.0
 	var lost := 0.0
 	for merit in house.merits:
+		if merit.has("deed"):
+			continue
 		var table: Dictionary = MERIT.get(String(merit.get("office", "")), {})
 		var value: float = float(table.get(String(merit.get("result", "")), 0.0))
 		var age := float(tick - int(merit.get("tick", tick))) / SimConfig.TICKS_PER_YEAR
@@ -273,6 +286,9 @@ static func grounds_of(house: Organization, ctx: Dictionary = {}) -> Array:
 			lost += value
 	add.call("merit", "武功", won)
 	add.call("merit", "敗戦の責", lost)
+	var deeds := _deed_ground(house, tick)
+	if not deeds.is_empty():
+		out.append(deeds)
 
 	if Offices.is_uji_chief(house):
 		add.call("uji", "%sの長者" % HouseNaming.uji_label(house.uji_id), UJI_CHIEF_WEIGHT)
@@ -292,6 +308,29 @@ static func grounds_of(house: Organization, ctx: Dictionary = {}) -> Array:
 
 	out.sort_custom(func(x, y): return absf(float(x["value"])) > absf(float(y["value"])))
 	return out
+
+
+## The deeds of a house's people as one ground, called by the one that weighs most
+## of those on the side it comes down on.
+static func _deed_ground(house: Organization, tick: int) -> Dictionary:
+	var total := 0.0
+	var best := {}
+	for merit: Dictionary in house.merits:
+		if not merit.has("deed"):
+			continue
+		var years := float(tick - int(merit["tick"])) / SimConfig.TICKS_PER_YEAR
+		var key := String(merit["result"]) if merit["deed"] == "hunt" else String(merit["deed"])
+		if years >= DEED_GONE_YEARS or not DEED.has(key):
+			continue
+		var value := float(DEED[key]) * exp(-years / DEED_FADE_YEARS)
+		total += value
+		var side := value > 0.0
+		if not best.has(side) or absf(value) > absf(float(best[side][0])):
+			best[side] = [value, key]
+	if is_zero_approx(total):
+		return {}
+	return {"kind": "deed", "label": DEED_LABELS[best[total > 0.0][1]], "deed": best[total > 0.0][1],
+		"value": clampf(total, -DEED_CAP, DEED_CAP)}
 
 
 ## Favour above which a family in service is worth a rung, per rung. Almost

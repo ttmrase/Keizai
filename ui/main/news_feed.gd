@@ -225,6 +225,12 @@ static func classify(e: HistoryEvent) -> Dictionary:
 				return item
 		HistoryEvent.EventType.GREATNESS:
 			return _item(e, Weight.NOTABLE, "偉人", Palette.ACCENT, &"laurel", "lineage")
+		HistoryEvent.EventType.DEED:
+			# Everything here but a hunt is a lord's doing, and somebody of no seat
+			# who kills a beast is known by nothing else.
+			var look := Glyph.deed_look(e.payload)
+			return _item(e, Weight.NOTABLE, look["label"], look["colour"], look["glyph"],
+				"map" if e.subject_person_id == &"" or e.payload.has("landmark") else "lineage")
 		HistoryEvent.EventType.OFFICE:
 			match String(e.payload.get("action", "")):
 				"appoint":
@@ -643,6 +649,9 @@ static func is_turning_point(item: Dictionary) -> bool:
 			return true
 		HistoryEvent.EventType.DOCTRINE:
 			return String(e.payload.get("action", "")) in ["born", "adopted", "suppressed"]
+		HistoryEvent.EventType.DEED:
+			return String(e.payload.get("seat", "")) in ["ruler", "head"] \
+				and (bool(e.payload.get("dead", false)) or e.payload.has("landmark"))
 		HistoryEvent.EventType.OFFICE:
 			# The regency becoming a family's by right, not every regent.
 			return String(e.payload.get("action", "")) == "hereditary" \

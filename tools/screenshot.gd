@@ -106,6 +106,11 @@ func _ready() -> void:
 		print("captured to %s" % _out_dir)
 		get_tree().quit(0)
 		return
+	if _only == "deeds":
+		await _capture_deeds(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
 
 	# The title over everything, and the first card of the guide.
 	var title := TitleScreen.new()
@@ -280,6 +285,7 @@ func _ready() -> void:
 	await _capture_sheets(shell)
 	await _capture_war(shell)
 	await _capture_economy(shell)
+	await _capture_deeds(shell)
 	await _capture_worlds(shell, frame, margins)
 
 	print("captured to %s" % _out_dir)
@@ -438,6 +444,120 @@ func _capture_region(map: Control) -> void:
 	map._on_overlay(0)
 	GameState.world.active_disasters.clear()
 	Oracle.might = might
+
+
+## 逸話, wherever one is met: the world is given a hard and then a rich century and
+## a half to have some in, so this is drawn after everything else.
+func _capture_deeds(shell: Control) -> void:
+	# A century told in one breath is not news.
+	var news: NewsFeed = shell._news
+	EventBus.event_recorded.disconnect(news._on_event)
+	EventBus.tick_advanced.disconnect(news._on_tick)
+	GameState.world.active_disasters.clear()
+	GodPowerAPI.set_monster_spawn_rate(2.4)
+	GodPowerAPI.set_wood_supply_rate(2.4)
+	for stretch in 12:
+		if stretch % 5 == 1:
+			GodPowerAPI.trigger_disaster(&"plague", &"", 1.5)
+		if stretch == 7:
+			GodPowerAPI.set_harvest_modifier(0.35)
+		SimClock.advance_n_ticks_instant(40)
+	SimClock.advance_n_ticks_instant(1)
+	EventBus.event_recorded.connect(news._on_event)
+	EventBus.tick_advanced.connect(news._on_tick)
+	news._close_banner(0.0)
+	news._clear()
+	await get_tree().create_timer(5.0).timeout
+	shell.show_tab("chronicle")
+	await _settle()
+	var page: Control = shell._screens["chronicle"]
+	page.open_mode(&"all")
+	page._on_kind(&"deeds")
+	await _settle()
+	await _capture("%s/deeds_chronicle.png" % _out_dir)
+	page._scroll.scroll_vertical = 1400
+	await _settle()
+	await _capture("%s/deeds_chronicle_2.png" % _out_dir)
+	page.open_mode(&"turning")
+	await _settle()
+	await _capture("%s/deeds_turning.png" % _out_dir)
+	page._on_kind(&"deeds")
+
+	# The place with the most to tell, and the map it is on.
+	shell._on_dock("map")
+	await _settle()
+	var map: Control = shell._screens["map"]
+	map._close_detail()
+	map._frame_world()
+	await _settle()
+	await _capture("%s/deeds_map.png" % _out_dir)
+	var place := &""
+	var most := -1
+	for id: StringName in GameState.world.settlements:
+		var s: SettlementState = GameState.world.settlements[id]
+		var tales := s.landmarks.size() * 4 + mini(3, LandRecord.losses_of(id).size()) + (2 if not s.beast.is_empty() else 0)
+		if tales > most:
+			most = tales
+			place = id
+	map._open_town(place, RegionSheet.Height.FULL)
+	await _settle()
+	await _capture("%s/deeds_region.png" % _out_dir)
+	map._detail._scroll.scroll_vertical = 100000
+	await _settle()
+	await _capture("%s/deeds_region_foot.png" % _out_dir)
+	for id: StringName in GameState.world.settlements:
+		if LandRecord.losses_of(id).size() > LandRecord.losses_of(place).size():
+			place = id
+	map._open_town(place, RegionSheet.Height.FULL)
+	await _settle()
+	await _capture("%s/deeds_region_losses.png" % _out_dir)
+	map._detail._scroll.scroll_vertical = 100000
+	await _settle()
+	await _capture("%s/deeds_region_losses_foot.png" % _out_dir)
+	map._close_detail()
+
+	# Whoever killed something, and a house that stands on what its people did.
+	shell._on_dock("lineage")
+	await _settle()
+	var lineage: Control = shell._screens["lineage"]
+	var hunter := &""
+	for e in HistoryLog.buffer:
+		if e.event_type == HistoryEvent.EventType.DEED and String(e.payload.get("outcome", "")) == "slain":
+			hunter = e.subject_person_id
+	var house := &""
+	for h in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if h.is_noble() and not HouseRank._deed_ground(h, SimClock.current_tick).is_empty():
+			house = h.org_id
+	for entry: Array in [["hunter", hunter, &"career"], ["house", house, &"rank"]]:
+		if entry[1] == &"":
+			continue
+		lineage.reveal(entry[1])
+		lineage._detail.set_stage(DetailSheet.Stage.FULL)
+		await _settle()
+		await _settle_portraits(lineage._graph)
+		await _capture("%s/deeds_%s.png" % [_out_dir, entry[0]])
+		for section: Dictionary in lineage._detail._sections:
+			if section["id"] == entry[2]:
+				lineage._detail.set_chip(section["id"])
+				await _settle()
+				await _capture("%s/deeds_%s_%s.png" % [_out_dir, entry[0], entry[2]])
+	lineage._detail.close()
+
+	# The marks, large and at the size of a line.
+	var sheet := ColorRect.new()
+	sheet.color = Palette.PANEL
+	sheet.set_anchors_preset(Control.PRESET_FULL_RECT)
+	sheet.z_index = 200
+	sheet.draw.connect(func():
+		var marks := [&"beast", &"ruin", &"granary", &"granary_shut", &"vigil", &"leaving", &"bridge", &"levee", &"tower"]
+		for i in marks.size():
+			var at := Vector2(120 + 220 * (i % 3), 260 + 240 * int(i / 3.0))
+			Glyph.draw(sheet, marks[i], at, 130, Palette.ACCENT)
+			Glyph.draw(sheet, marks[i], at + Vector2(100, 40), 20, Palette.TEXT))
+	add_child(sheet)
+	await _settle()
+	await _capture("%s/deeds_glyphs.png" % _out_dir)
+	sheet.queue_free()
 
 
 ## A god part-way through its work: an oath kept, another broken, and two

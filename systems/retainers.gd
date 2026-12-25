@@ -225,6 +225,8 @@ static func _settle_loyalty(house: Organization) -> void:
 	target -= Honours.sameness_penalty(house)
 	# And a line that left its liege over a quarrel has not forgotten why.
 	target -= GRUDGE_LOYALTY * minf(1.0, Grudges.toward(house.org_id, liege.org_id))
+	# And how its head bore a plague.
+	target += Deeds.servants_regard(liege, SimClock.current_tick)
 	house.loyalty = move_toward(house.loyalty, clampf(target, 0.0, 1.0), LOYALTY_ADJUST)
 
 

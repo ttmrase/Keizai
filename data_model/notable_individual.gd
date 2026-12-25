@@ -81,6 +81,11 @@ var short_name: String:
 ## intrigue} — 左遷 (put out of a seat), 降格 (a family's standing cut down),
 ## 隠居 (made to stand down as head). Written only by GameState.apply.
 @export var falls: Array = []
+## What this person did when the times came to them — 逸話: {kind, tick, place,
+## outcome, what, thing, capital, dead, avenged, event}, `what` being the beast or
+## the landmark by name and `avenged` a person it had killed.
+## Written only by GameState.apply. See Deeds.
+@export var deeds: Array = []
 
 
 func has_retired_from(org_id: StringName) -> bool:
@@ -184,6 +189,8 @@ func to_dict() -> Dictionary:
 		d["office_history"] = office_history.duplicate(true)
 	if not falls.is_empty():
 		d["falls"] = falls.duplicate(true)
+	if not deeds.is_empty():
+		d["deeds"] = deeds.duplicate(true)
 	return d
 
 
@@ -229,4 +236,10 @@ static func from_dict(d: Dictionary) -> NotableIndividual:
 			copy["tick"] = int(copy.get("tick", 0))
 			fell.append(copy)
 	p.falls = fell
+	# Saved before there were deeds: nobody had done any.
+	for entry in d.get("deeds", []):
+		if entry is Dictionary:
+			var copy: Dictionary = entry.duplicate()
+			copy["tick"] = int(copy.get("tick", 0))
+			p.deeds.append(copy)
 	return p

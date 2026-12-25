@@ -26,6 +26,7 @@ const HALF_SHARE := 0.62
 const FULL_LEAVES := 68.0
 const EVENTS_SHOWN := 5
 const LORDS_SHOWN := 6
+const LOSSES_SHOWN := 4
 ## A town's last readings are held against now to say which way it is going: one
 ## is kept for each reckoning, and the arrow looks this many back.
 const TREND_SAMPLES := 4
@@ -59,6 +60,7 @@ var _stale := true
 ## read when the place is opened and when something has happened there since.
 var _lords: Array[Dictionary] = []
 var _events: Array[HistoryEvent] = []
+var _losses: Array[HistoryEvent] = []
 ## settlement id -> its last few readings, oldest first. Kept only while the
 ## screen is: it says "rising", which nobody asks of a world just opened.
 var _past: Dictionary = {}
@@ -187,6 +189,7 @@ func refresh() -> void:
 	if _stale or _signature.is_empty() or _signature[1] != signature[1]:
 		_lords = LandRecord.lords_of(s.id)
 		_events = LandRecord.events_at(s.id, EVENTS_SHOWN)
+		_losses = LandRecord.losses_of(s.id)
 	_signature = signature
 	_stale = false
 	_counting.clear()
@@ -230,7 +233,8 @@ func _what_it_shows(s: SettlementState) -> Array:
 	var war := CivilWar.war_of(s.controlling_org_id)
 	return [s.id, s.ruling_house_id, person.person_id if person != null else &"", lord.get("title", ""),
 		s.controlling_org_id, s.religion_id, s.dominant_guild_id, s.faction_lean_id, s.starving,
-		running, war.war_id if war != null else &"", _all_lords]
+		running, war.war_id if war != null else &"", _all_lords,
+		s.landmarks.size(), _beast_abroad(s).get("name", "")]
 
 
 # ------------------------------------------------------------------- the grip
@@ -705,6 +709,12 @@ func _fill_now(s: SettlementState) -> void:
 	if s.starving:
 		_now_box.add_child(_now_line(&"drought", "飢饉",
 			"蓄えが尽き、人が減り、不満がたまっている", Palette.DANGER.lightened(0.15)))
+	var beast := _beast_abroad(s)
+	if not beast.is_empty():
+		var fell := (beast["fell"] as Array).size()
+		_now_box.add_child(_now_line(&"beast", String(beast["name"]), "%sから荒らしている%s" % [
+			ChronicleText.year(int(beast["since"])), "。挑んだ%d人が戻らない" % fell if fell > 0 else ""],
+			Palette.DANGER.lightened(0.15)))
 	var war := CivilWar.war_of(s.controlling_org_id)
 	if war != null:
 		var card := _row_card(func(): focus_requested.emit({"tab": "incidents", "war": war.war_id}))
@@ -781,9 +791,54 @@ func _fill_more(s: SettlementState) -> void:
 			_all_lords = true
 			refresh())
 		_more.add_child(rest)
+	_fill_standing(s)
 	var end := Control.new()
 	end.custom_minimum_size = Vector2(0, 16)
 	_more.add_child(end)
+
+
+## The beast nobody has killed yet, while there are monsters enough about for it
+## to be anything but a story.
+static func _beast_abroad(s: SettlementState) -> Dictionary:
+	var beast := Deeds.beast_at(s, SimClock.current_tick)
+	return beast if not beast.is_empty() and Deeds.are_monsters_about(s, SimClock.current_tick) else {}
+
+
+## What stands here under somebody's name, and what monsters did here.
+func _fill_standing(s: SettlementState) -> void:
+	if not s.landmarks.is_empty():
+		_more.add_child(_heading("この地に立つもの"))
+	for l: Dictionary in s.landmarks:
+		var builder := GameState.get_person(StringName(l["person"]))
+		_more.add_child(_standing_row(Glyph.thing_glyph(l["thing"]), Palette.ACCENT, String(l["name"]),
+			"%s　%sが築く" % [ChronicleText.year(int(l["tick"])),
+				builder.full_name if builder != null else "名の伝わらぬ者"],
+			{"tab": "lineage", "person": StringName(l["person"])} if builder != null else {}))
+	if not _losses.is_empty():
+		_more.add_child(_heading("魔物の害"))
+	for e in _losses.slice(0, LOSSES_SHOWN):
+		var village: bool = e.payload.has("village")
+		_more.add_child(_standing_row(&"ruin" if village else &"beast", Palette.DANGER.lightened(0.15),
+			"失われた%s" % e.payload["village"] if village else "町が囲まれる",
+			"%s　%s" % [ChronicleText.year(e.tick), e.payload["beast"]],
+			{"tab": "chronicle", "event": e.event_id, "settlement": settlement_id}))
+	if _losses.size() > LOSSES_SHOWN:
+		_more.add_child(_line("ほかに%d度、魔物の害があった。" % (_losses.size() - LOSSES_SHOWN),
+			Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+
+
+func _standing_row(glyph: StringName, colour: Color, title: String, note: String, focus: Dictionary) -> Control:
+	var card := _row_card(func(): focus_requested.emit(focus)) if not focus.is_empty() else _row_card(Callable())
+	var row: HBoxContainer = card.get_meta(&"row")
+	var icon := GlyphIcon.make(glyph, colour, 34)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(icon)
+	var words := _words(row)
+	words.add_child(_line(title, Palette.FONT_BODY, Palette.TEXT))
+	words.add_child(_line(note, Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	if not focus.is_empty():
+		row.add_child(_arrow())
+	return card
 
 
 func _tie(label: String, org: Organization) -> Control:

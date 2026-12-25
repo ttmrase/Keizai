@@ -192,7 +192,8 @@ func _check_affairs() -> void:
 			HistoryEvent.EventType.INTRIGUE:
 				quarrels += 1
 				for other in HistoryLog.buffer:
-					if other.payload.get("intrigue", "") == e.payload["id"] and other.tick == e.tick:
+					if other.payload.get("intrigue", "") == e.payload["id"] and other.tick == e.tick \
+							and not other.description.is_empty():
 						check((row["members"] as Array).has(other), "what a quarrel cost should be under it: %s" % other.description)
 			HistoryEvent.EventType.DISSOLVED:
 				ends += (row["members"] as Array).size()

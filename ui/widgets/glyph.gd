@@ -256,6 +256,73 @@ static func draw(ci: CanvasItem, glyph: StringName, centre: Vector2, size: float
 			for x: float in [-0.5, 0.5]:
 				_fill(ci, centre, r, [Vector2(x - 0.07, 0.3), Vector2(x - 0.07, 0.05),
 					Vector2(x + 0.07, 0.05), Vector2(x + 0.07, 0.3)], colour.darkened(0.55))
+		&"beast":
+			# A horned head seen from the front.
+			for flip: float in [1.0, -1.0]:
+				_fill(ci, centre, r, [Vector2(0.3 * flip, -0.35), Vector2(0.95 * flip, -0.95),
+					Vector2(0.72 * flip, -0.1)], colour)
+			_fill(ci, centre, r, [Vector2(-0.62, -0.38), Vector2(0.62, -0.38), Vector2(0.72, 0.05),
+				Vector2(0.34, 0.4), Vector2(0.28, 0.85), Vector2(-0.28, 0.85), Vector2(-0.34, 0.4),
+				Vector2(-0.72, 0.05)], colour)
+			for flip: float in [1.0, -1.0]:
+				_fill(ci, centre, r, [Vector2(0.14 * flip, 0.08), Vector2(0.5 * flip, -0.16),
+					Vector2(0.42 * flip, 0.14)], colour.darkened(0.7))
+				_line(ci, centre, r, Vector2(0.12 * flip, 0.5), Vector2(0.12 * flip, 0.85),
+					colour.darkened(0.6), w * 0.6)
+		&"ruin":
+			# A roof broken open, and nobody under it.
+			_poly_line(ci, centre, r, [Vector2(-0.95, 0.05), Vector2(-0.3, -0.6), Vector2(-0.12, -0.2),
+				Vector2(0.08, -0.42)], colour, w)
+			_poly_line(ci, centre, r, [Vector2(0.42, -0.1), Vector2(0.95, 0.25)], colour, w)
+			_line(ci, centre, r, Vector2(-0.68, -0.1), Vector2(-0.68, 0.82), colour, w)
+			_line(ci, centre, r, Vector2(0.66, 0.2), Vector2(0.66, 0.82), colour, w)
+			_line(ci, centre, r, Vector2(-0.95, 0.85), Vector2(0.95, 0.85), colour, w)
+			for stone: Vector2 in [Vector2(-0.2, 0.66), Vector2(0.14, 0.7), Vector2(0.32, 0.5)]:
+				ci.draw_circle(_p(centre, r, stone), r * 0.12, colour)
+		&"granary", &"granary_shut":
+			# A storehouse with its door open and light in it, or barred.
+			_fill(ci, centre, r, [Vector2(-0.95, -0.25), Vector2(0, -0.92), Vector2(0.95, -0.25)], colour)
+			_poly_line(ci, centre, r, [Vector2(-0.72, -0.2), Vector2(-0.72, 0.85), Vector2(0.72, 0.85),
+				Vector2(0.72, -0.2)], colour, w)
+			if glyph == &"granary":
+				_fill(ci, centre, r, [Vector2(-0.3, 0.85), Vector2(-0.3, 0.05), Vector2(0.3, 0.05),
+					Vector2(0.3, 0.85)], colour)
+			else:
+				_line(ci, centre, r, Vector2(-0.42, 0.1), Vector2(0.42, 0.68), colour, w)
+				_line(ci, centre, r, Vector2(0.42, 0.1), Vector2(-0.42, 0.68), colour, w)
+		&"vigil":
+			# A lamp under a roof.
+			_poly_line(ci, centre, r, [Vector2(-0.9, -0.1), Vector2(0, -0.85), Vector2(0.9, -0.1)], colour, w)
+			_line(ci, centre, r, Vector2(-0.66, -0.05), Vector2(-0.66, 0.85), colour, w)
+			_line(ci, centre, r, Vector2(0.66, -0.05), Vector2(0.66, 0.85), colour, w)
+			_fill(ci, centre, r, [Vector2(0, -0.2), Vector2(0.24, 0.24), Vector2(0.14, 0.52),
+				Vector2(-0.14, 0.52), Vector2(-0.24, 0.24)], colour)
+			_line(ci, centre, r, Vector2(-0.3, 0.72), Vector2(0.3, 0.72), colour, w)
+		&"leaving":
+			# An arched gate, and somebody walking away from it under a bundle.
+			_line(ci, centre, r, Vector2(-0.95, 0.85), Vector2(-0.95, -0.3), colour, w)
+			_line(ci, centre, r, Vector2(-0.25, 0.85), Vector2(-0.25, -0.3), colour, w)
+			ci.draw_arc(_p(centre, r, Vector2(-0.6, -0.3)), r * 0.35, PI, TAU, 12, colour, w)
+			ci.draw_circle(_p(centre, r, Vector2(0.56, -0.5)), r * 0.19, colour)
+			ci.draw_circle(_p(centre, r, Vector2(0.2, -0.16)), r * 0.2, colour)
+			_line(ci, centre, r, Vector2(0.52, -0.3), Vector2(0.44, 0.3), colour, w * 1.5)
+			_line(ci, centre, r, Vector2(0.44, 0.3), Vector2(0.14, 0.85), colour, w)
+			_line(ci, centre, r, Vector2(0.44, 0.3), Vector2(0.78, 0.85), colour, w)
+			_line(ci, centre, r, Vector2(0.52, -0.12), Vector2(0.9, 0.18), colour, w)
+		&"bridge":
+			_line(ci, centre, r, Vector2(-0.95, -0.25), Vector2(0.95, -0.25), colour, w * 1.4)
+			for x: float in [-0.48, 0.48]:
+				ci.draw_arc(_p(centre, r, Vector2(x, 0.55)), r * 0.42, PI, TAU, 14, colour, w)
+			for x: float in [-0.93, 0.0, 0.93]:
+				_line(ci, centre, r, Vector2(x, -0.25), Vector2(x, 0.62), colour, w)
+			_line(ci, centre, r, Vector2(-0.95, 0.88), Vector2(0.95, 0.88), Color(colour, colour.a * 0.6), w * 0.7)
+		&"levee":
+			# A bank with the water held behind it.
+			_fill(ci, centre, r, [Vector2(-0.35, -0.45), Vector2(0.05, -0.45), Vector2(0.95, 0.8),
+				Vector2(-0.35, 0.8)], colour)
+			for y: float in [-0.2, 0.15, 0.5]:
+				_poly_line(ci, centre, r, [Vector2(-0.98, y), Vector2(-0.82, y - 0.12), Vector2(-0.66, y),
+					Vector2(-0.5, y - 0.12)], colour, w * 0.8)
 		_:
 			ci.draw_circle(centre, r * 0.5, colour)
 
@@ -302,6 +369,36 @@ const DISASTER_GLYPHS := {
 	&"mineral_strike": &"gem",
 	&"blessed_grove": &"pine",
 }
+
+## How a deed is shown wherever one is: its mark, its colour and the word for it.
+static func deed_look(payload: Dictionary) -> Dictionary:
+	match String(payload.get("kind", "")):
+		"hunt":
+			if String(payload.get("outcome", "")) == "fell":
+				return {"glyph": &"beast", "colour": Palette.DANGER, "label": "魔物に倒れる"}
+			if String(payload.get("outcome", "")) == "driven":
+				return {"glyph": &"beast", "colour": Palette.ACCENT, "label": "魔物を退ける"}
+			return {"glyph": &"beast", "colour": Palette.ACCENT, "label": "魔物討ち"}
+		"harm":
+			return {"glyph": &"ruin", "colour": Palette.DANGER, "label": "魔物の害"}
+		"open":
+			return {"glyph": &"granary", "colour": Palette.GOOD, "label": "倉を開く"}
+		"hoard":
+			return {"glyph": &"granary_shut", "colour": Palette.HOUSE, "label": "買い占め"}
+		"stay":
+			return {"glyph": &"vigil", "colour": Palette.GOOD, "label": "疫病に留まる"}
+		"flee":
+			return {"glyph": &"leaving", "colour": Palette.HOUSE,
+				"label": "都を捨てる" if bool(payload.get("capital", false)) else "町を捨てる"}
+		"build":
+			return {"glyph": thing_glyph(String(payload.get("thing", ""))), "colour": Palette.ACCENT,
+				"label": "普請"}
+	return {"glyph": &"scroll", "colour": Palette.TEXT_MUTED, "label": "逸話"}
+
+
+static func thing_glyph(thing: String) -> StringName:
+	return {"bridge": &"bridge", "levee": &"levee"}.get(thing, &"tower")
+
 
 ## And to each kind of land.
 const INDUSTRY_GLYPHS := {

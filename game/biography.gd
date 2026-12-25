@@ -105,6 +105,12 @@ static func moments_of(p: NotableIndividual) -> Array[Dictionary]:
 				for how: String in ["executed", "killed_in_battle", "assassinated"]:
 					if e.subject_person_id == p.person_id and bool(e.payload.get(how, false)):
 						out.append({"kind": "slain", "tick": e.tick, "event": e, "how": how})
+	# From their own record rather than the event, which may have been folded away.
+	for d: Dictionary in p.deeds:
+		out.append({"kind": "deed", "tick": int(d["tick"]), "deed": String(d["kind"]),
+			"outcome": String(d["outcome"]), "what": String(d["what"]), "thing": String(d["thing"]),
+			"place": _place(d["place"]), "capital": bool(d["capital"]), "dead": bool(d["dead"]),
+			"avenged": StringName(d.get("avenged", ""))})
 	_note_offices(p, out)
 	_note_seat_ends(p, out)
 	for entry in Greatness.entries_of(p.person_id):
@@ -119,7 +125,7 @@ static func moments_of(p: NotableIndividual) -> Array[Dictionary]:
 
 ## Within one season, what comes before what.
 const _ORDER: Array[String] = ["uprising", "seat_end", "lost", "coup", "marriage", "founded", "moved", "seat",
-	"robbed", "rising", "war_begun", "merit", "war_won", "intrigue", "office", "doctrine",
+	"robbed", "rising", "deed", "war_begun", "merit", "war_won", "intrigue", "office", "doctrine",
 	"excommunication", "fate", "slain", "succeeded", "ended", "great"]
 
 
@@ -364,8 +370,8 @@ static func _is_house(org_id: StringName) -> bool:
 # ==================================================================== epithets
 
 ## What somebody is called by those who come after — "返り討ちのカマズ" — or empty,
-## which is nearly everybody. Only for people who held a seat, and never for a
-## child.
+## which is nearly everybody. Only for people who held a seat or did a deed worth
+## telling, and never for a child.
 ##
 ## An epithet is the first thing somebody did that earns one, and nothing that
 ## happened can be undone, so once earned it stays. It rests only on events that
@@ -380,7 +386,7 @@ static func epithet_of(id: StringName) -> String:
 static func epithet_word(id: StringName) -> String:
 	_settle()
 	var p := GameState.get_person(id)
-	if p == null or (p.role_history.is_empty() and p.office_history.is_empty()):
+	if p == null or (p.role_history.is_empty() and p.office_history.is_empty() and p.deeds.is_empty()):
 		return ""
 	if p.age_years(SimClock.current_tick) < SimConfig.ADULT_AGE_YEARS:
 		return ""
@@ -438,6 +444,14 @@ static func epithet_claims(p: NotableIndividual) -> Array:
 					.get(m["ground"], "国を覆した")), tick])
 			"war_won":
 				out.append(["戦を制した", tick])
+			"deed":
+				if m["deed"] == "hunt":
+					out.append([{"fell": "魔物に散った", "driven": "魔物を退けた"}.get(m["outcome"], "魔物殺しの"), tick])
+				elif m["deed"] == "build":
+					out.append([{"bridge": "橋を架けた", "levee": "堤を築いた", "tower": "塔を建てた"}[m["thing"]], tick])
+				else:
+					out.append([{"open": "倉を開いた", "hoard": "倉を閉ざした", "stay": "病に背を向けぬ",
+						"flee": "都を捨てた" if m["capital"] else "民を捨てた"}[m["deed"]], tick])
 			"merit":
 				if m["result"] == "victory" and m["office"] == "general":
 					out.append(["勝ち戦の", tick])
@@ -649,6 +663,8 @@ static func _weight(p: NotableIndividual, m: Dictionary, moments: Array[Dictiona
 			return 7.5
 		"merit":
 			return 7.0 if m["office"] == "general" else 5.0
+		"deed":
+			return 7.1 if m["deed"] in ["hunt", "build"] else 6.5
 		"doctrine":
 			return 7.0 if m["first"] else 5.5
 		"founded":
@@ -816,6 +832,8 @@ static func _tone(m: Dictionary) -> int:
 			return 1 if m["result"] == "victory" else (-1 if m["result"] == "defeat" else 0)
 		"intrigue":
 			return 1 if m["won"] else -1
+		"deed":
+			return -1 if m["dead"] or m["deed"] in ["hoard", "flee"] else 1
 		"seat_end", "lost", "uprising", "excommunication", "war_begun":
 			return -1
 	return 0
@@ -1162,7 +1180,34 @@ static func _say(t: Telling, m: Dictionary) -> String:
 				"{faith}は{house}を破門[した|し]"], "excommunication", m["tick"]), {"faith": faith.display_name if faith != null else "信仰", "house": (func() -> String: return _org(t, m["org"]))})
 		"fate":
 			return _say_fate(t, m)
+		"deed":
+			return _say_deed(t, m)
 	return ""
+
+
+static func _say_deed(t: Telling, m: Dictionary) -> String:
+	var key: String = m["outcome"] if m["deed"] == "hunt" else m["deed"]
+	var shapes: Array = {
+		"slain": ["{what}を[討ち取った|討ち取り]", "{what}に挑み、これを[仕留めた|仕留め]", "人々を脅かしていた{what}を[倒した|倒し]"],
+		"both": ["{what}を討ったが、みずからも[倒れた|倒れ]", "{what}と[相討ちになった|相討ちになり]"],
+		"driven": ["{what}に手傷を負わせて[退けた|退け]", "町に迫る{what}を[追い返した|追い返し]"],
+		"fell": ["{what}に挑んだが、[及ばなかった|及ばず]", "{what}を追って[敗れた|敗れ]"],
+		"open": ["飢える{place}の民に倉を[開いた|開き]", "{place}の窮乏に、蓄えを残らず[分け与えた|分け与え]",
+			"食に窮した{place}で、自らの倉の戸を[開け放った|開け放ち]"],
+		"hoard": ["飢える{place}で穀を[買い占めた|買い占め]", "{place}の窮乏をよそに倉を[閉ざした|閉ざし]",
+			"{place}の民が食に窮するなか、穀の値を[吊り上げた|吊り上げ]"],
+		"stay": ["疫病の{place}に[踏みとどまった|踏みとどまり]", "疫病の{place}を離れず、病む民を[見舞った|見舞い]"],
+		"flee": ["疫病の{place}を捨てて[逃れた|逃れ]", "疫病を恐れ、{place}の民を残して[去った|去り]"],
+		"build": ["{place}に{what}を[築いた|築き]", "{place}に、いまも名の残る{what}を[築いた|築き]"],
+	}.get(key, [])
+	if shapes.is_empty():
+		return ""
+	var what: String = m["what"]
+	var lost := GameState.get_person(m["avenged"])
+	if lost != null:
+		what = "%s%sの仇、%s" % [ChronicleText.kin(lost, t.p), lost.given_name, what]
+	return _fill(_pick(t, shapes, "deed_" + key, m["tick"]),
+		{"what": what, "place": ("都" if m["capital"] else "") + m["place"]})
 
 
 static func _say_marriage(t: Telling, m: Dictionary) -> String:
@@ -1184,6 +1229,10 @@ static func _say_marriage(t: Telling, m: Dictionary) -> String:
 		words["tie"] = tie + "の" if tie == "いとこ" else "同じ家の"
 		return _fill(_pick(t, ["{tie}{spouse}を{a}に[迎えた|迎え]", "{tie}{spouse}と夫婦に[なった|なり]",
 			"{tie}{spouse}と[結ばれた|結ばれ]"], "marriage", tick), words)
+	if GameState.get_organization(theirs) == null:
+		# Born to nobody's house, and brought no name with them.
+		return _fill(_pick(t, ["{spouse}を{a}に[迎えた|迎え]", "{spouse}と[結ばれた|結ばれ]", "{spouse}と夫婦に[なった|なり]"],
+			"marriage", tick), words.merged({"spouse": spouse.full_name}, true))
 	return _fill(_pick(t, ["{house}から{spouse}を{a}に[迎えた|迎え]", "{house}の{spouse}と[結ばれた|結ばれ]",
 		"{house}の{spouse}と夫婦に[なった|なり]", "{house}の{spouse}を{a}と[した|し]"], "marriage", tick), words)
 
@@ -1607,7 +1656,9 @@ static func _ending(t: Telling) -> String:
 				"{times}{year}没。{seat}として{years}年、{age}歳の生涯であった。",
 				"{year}、{times}{seat}のまま{age}歳で世を去った。"], "end", p.death_tick), words)
 		return _fill(_pick(t, ["その座にあること幾ばくもなく、{times}{year}に{age}歳で没した。",
-			"{times}{year}、{title}のまま{age}歳で世を去った。", "だが{times}{year}、{age}歳で没した。"],
+			"{times}{year}、{title}のまま{age}歳で世を去った。",
+			# Who died of what they did a sentence ago dies because of it, not in spite.
+			("" if String(facts.get("cause", "")) in ["beast", "vigil"] else "だが") + "{times}{year}、{age}歳で没した。"],
 			"end", p.death_tick), words)
 	return _fill(_pick(t, ["{times}{year}、{age}歳で没した。", "{times}{year}に世を去った。{age}歳であった。",
 		"{times}{year}没。{age}歳であった。", "{year}、{times}{age}歳の生涯を閉じた。"], "end", p.death_tick), words)
@@ -1729,7 +1780,7 @@ static func _plain_life(p: NotableIndividual) -> String:
 	if line == "":
 		var house := GameState.get_organization(p.birth_house_org_id if p.birth_house_org_id != &"" else p.house_org_id)
 		first = "%sに生まれ、%s" % [year, "国の興る前から%sにあった。" % house.formal_name() if house != null else "国の興りを見た。"]
-	elif match_text == "" and move_text == "" and died:
+	elif match_text == "" and move_text == "" and died and p.deeds.is_empty():
 		return _tell_plain_end(t, line, year)
 	else:
 		first = _pick(t, ["%s。%sの生まれ。" % [line, year], "%sの生まれで、%sにあたる。" % [year, line],
@@ -1738,6 +1789,22 @@ static func _plain_life(p: NotableIndividual) -> String:
 	if match_text != "":
 		second = _closed(match_text, kids != "") + (_closed(kids, false) if kids != "" else "")
 	var third := _near_to(t, children)
+	# The one thing they did, which is worth more than whose spouse they were. In
+	# its place among the rest, if the rest leaves it one.
+	var before_all := ""
+	for m in moments:
+		if m["kind"] != "deed":
+			continue
+		var done := "%s、%s" % [ChronicleText.year(m["tick"]), _closed(_say(t, m), false)]
+		var earliest: int = mini(int(wed.get("tick", 1 << 40)), int(removal.get("tick", 1 << 40)))
+		if int(m["tick"]) < earliest:
+			before_all = done
+			third = ""
+		elif not moved_first and not removal.is_empty() and int(m["tick"]) < int(removal["tick"]):
+			second += done
+			third = ""
+		else:
+			third = done
 	var last := ""
 	if died:
 		last = _pick(t, ["%d歳で没した。", "%d歳で世を去った。", "没したのは%d歳のときである。"], "plain_end", p.death_tick) % age
@@ -1745,11 +1812,11 @@ static func _plain_life(p: NotableIndividual) -> String:
 	else:
 		last = "まだ生まれて間もない。" if age < 1 \
 			else _pick(t, ["いま%d歳になる。", "いまも存命で、%d歳。"], "plain_end", p.birth_tick) % age
-	second = move_text + second if moved_first else second + move_text
+	second = before_all + (move_text + second if moved_first else second + move_text)
 	# The match goes before the end does, if somebody's names are that long; but not
 	# if it is what says how they came by theirs.
 	var out := first + second + third + last
-	if out.length() <= PLAIN_LENGTH or third == "":
+	if out.length() <= PLAIN_LENGTH or third == "" or not p.deeds.is_empty():
 		return out
 	return first + (second if move_text != "" else third) + last
 
@@ -1886,6 +1953,12 @@ static func moments_of_house(id: StringName) -> Array[Dictionary]:
 						"loser": StringName(p.get("loser_id", ""))})
 			HistoryEvent.EventType.OFFICE:
 				_note_house_office(id, e, out)
+			HistoryEvent.EventType.DEED:
+				if e.subject_org_id == id and e.subject_person_id != &"":
+					out.append({"kind": "deed", "tick": e.tick, "event": e, "person": e.subject_person_id,
+						"deed": String(p.get("kind", "")), "outcome": String(p.get("outcome", "")),
+						"what": String(p.get("landmark", p.get("beast", ""))),
+						"place": _place(p.get("settlement_id", ""))})
 			HistoryEvent.EventType.INTRIGUE:
 				var outcome := String(p.get("outcome", ""))
 				if String(p.get("action", "")) == "resolve" and outcome in ["won", "backfired"]:
@@ -1983,6 +2056,8 @@ static func _annal(p: NotableIndividual, m: Dictionary) -> String:
 		"merit":
 			return "%sの%sとして戦に臨み、%s" % [_name(m["polity"]), Offices.label_of(m["office"],
 				GameState.get_organization(m["polity"])), {"victory": "勝つ", "defeat": "敗れる"}.get(m["result"], "引き分ける")]
+		"deed":
+			return "事績：%s" % _deed_line(m)
 		"war_begun":
 			return "%sとの戦がはじまる" % _name(m["foe"])
 		"war_won":
@@ -2001,6 +2076,24 @@ static func _annal(p: NotableIndividual, m: Dictionary) -> String:
 		"slain":
 			return {"executed": "戦に敗れて捕らえられ、処刑される", "killed_in_battle": "戦場に倒れる",
 				"assassinated": "凶刃に倒れる"}[m["how"]]
+	return ""
+
+
+## A deed in a line, for the 経歴 of whoever did it and of their house.
+static func _deed_line(m: Dictionary) -> String:
+	match String(m["deed"]):
+		"hunt":
+			return {"slain": "%sを討ち取る", "both": "%sと相討ちになる", "driven": "%sを退ける"}.get(m["outcome"], "%sに挑み、倒れる") % m["what"]
+		"open":
+			return "%sの民に倉を開く" % m["place"]
+		"hoard":
+			return "%sで穀を買い占める" % m["place"]
+		"stay":
+			return "疫病の%sに留まる" % m["place"]
+		"flee":
+			return "疫病の%sを捨てる" % m["place"]
+		"build":
+			return "%sに%sを築く" % [m["place"], m["what"]]
 	return ""
 
 
@@ -2046,6 +2139,8 @@ static func annals_of_house(id: StringName) -> Array[Dictionary]:
 				text = "破門される"
 			"accused":
 				text = "%s殺害の嫌疑を受ける" % _person(m["victim"])
+			"deed":
+				text = "%sが%s" % [_person(m["person"]), _deed_line(m)]
 			"ended":
 				text = "絶える"
 		if text != "":

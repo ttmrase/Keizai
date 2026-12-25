@@ -102,7 +102,16 @@ static func _cause_of(p: NotableIndividual, tick: int, age: int, burdens: Dictio
 	return ""
 
 
-static func _record_death(p: NotableIndividual, tick: int, age: int, cause := "") -> void:
+## Somebody who does not come back from what they set out to do (see Deeds): the
+## one death here that no die of age decides. `cause` is "beast" or "vigil". Never
+## under a calamity called down on one place, for the reason above
+## (_mortality_modifier).
+static func fall_in_a_deed(p: NotableIndividual, tick: int, cause: String, deed_event: StringName) -> void:
+	_record_death(p, tick, p.age_years(tick), cause, deed_event)
+
+
+static func _record_death(p: NotableIndividual, tick: int, age: int, cause := "",
+		origin: StringName = &"") -> void:
 	var payload := {"age": age, "service": Retainers.serves(p)}
 	if cause != "":
 		payload["cause"] = cause
@@ -113,7 +122,7 @@ static func _record_death(p: NotableIndividual, tick: int, age: int, cause := ""
 		payload,
 		&"",
 		p.person_id,
-		p.birth_event_id)
+		origin if origin != &"" else p.birth_event_id)
 
 
 # ------------------------------------------------------------------ marriage

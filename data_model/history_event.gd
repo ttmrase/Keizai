@@ -48,6 +48,10 @@ enum EventType {
 	## A doctrine — 思想: born, revised, taken up or let go by a state, put on a
 	## faction's banner, driven out, blessed or condemned, faded. Appended last.
 	DOCTRINE,
+	## A deed — 逸話: what somebody did when monsters, hunger, plague or plenty came
+	## to the place they answer for, or what befell it when nobody did anything.
+	## See Deeds. Appended last.
+	DEED,
 }
 
 const TYPE_NAMES := {
@@ -72,6 +76,7 @@ const TYPE_NAMES := {
 	EventType.OFFICE: "OFFICE",
 	EventType.INTRIGUE: "INTRIGUE",
 	EventType.DOCTRINE: "DOCTRINE",
+	EventType.DEED: "DEED",
 }
 
 @export var event_id: StringName = &""

@@ -159,7 +159,8 @@ const STANDING_LABELS := {
 ## royal line fails (跡目家), first in line first.
 @export var heir_houses: Array[StringName] = []
 ## HOUSE: what its people won and lost commanding in wars:
-## {war_id, office, result, tick}. Written only by apply.
+## {war_id, office, result, tick}. And the deeds they did: {deed, result, tick,
+## event_id}, see Deeds. Written only by apply.
 @export var merits: Array = []
 ## HOUSE: the marks against its name — attainder, a fall from office, a lost
 ## war's command: {kind, tick, weight, event_id}. Written only by apply.

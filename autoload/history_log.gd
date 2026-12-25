@@ -97,6 +97,11 @@ func _is_lineage_critical(e: HistoryEvent) -> bool:
 	if e.event_type == HistoryEvent.EventType.BIRTH or e.event_type == HistoryEvent.EventType.DEATH:
 		var p: NotableIndividual = GameState.get_person(e.subject_person_id)
 		return p == null or p.ever_held_office() or p.is_founder_generation
+	if e.event_type == HistoryEvent.EventType.DEED:
+		# As with a birth. The deed itself stays on the person's own record, and a
+		# landmark on the place's, whatever becomes of the entry.
+		var doer: NotableIndividual = GameState.get_person(e.subject_person_id)
+		return doer != null and doer.ever_held_office()
 	if e.event_type == HistoryEvent.EventType.IDEOLOGY_SHIFT:
 		# A change to a discrete institutional fact — what a regime rests on, who
 		# owns an office, what form the country takes — is permanent. A house

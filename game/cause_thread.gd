@@ -117,6 +117,11 @@ static func causes(e: HistoryEvent) -> Array[Dictionary]:
 			# The first of all thoughts has none before it, only its times.
 			if not out.is_empty():
 				return out
+		HistoryEvent.EventType.DEED:
+			var source := HistoryLog.find_event(e.origin_event_id)
+			if source == null or source.event_type == HistoryEvent.EventType.BIRTH:
+				_add(out, _accession(e.subject_person_id, e.subject_org_id, e.tick), "その座に就く", true)
+				return out
 		HistoryEvent.EventType.IDEOLOGY_SHIFT, HistoryEvent.EventType.MARRIAGE, HistoryEvent.EventType.BIRTH:
 			return out
 	_add(out, HistoryLog.find_event(e.origin_event_id), _origin_word(e), true)
@@ -141,6 +146,10 @@ static func _origin_word(e: HistoryEvent) -> String:
 			return "先代の死"
 		HistoryEvent.EventType.INTRIGUE:
 			return "この政争"
+		HistoryEvent.EventType.DISASTER_OCCURRED:
+			return "この災い"
+		HistoryEvent.EventType.DEED:
+			return "この魔物"
 	return "そのもと"
 
 

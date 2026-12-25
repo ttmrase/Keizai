@@ -112,7 +112,8 @@ static func _take_in(e: HistoryEvent) -> void:
 ## somebody or something with.
 const PERSON_KEYS := {"previous_leader_id": true, "loser_id": true, "instigator_person": true,
 	"target_person": true, "winner_ruler_id": true, "claimant_leader_id": true,
-	"victim_person_id": true, "last_person": true, "person": true, "teacher": true}
+	"victim_person_id": true, "last_person": true, "person": true, "teacher": true,
+	"avenged": true}
 ## And those that name a house or another body, alone or in a list.
 const BODY_KEYS := {"house": true, "from_house_id": true, "to_house_id": true, "granted_by": true,
 	"instigator": true, "target": true, "defector_house_id": true, "accused_house_id": true,

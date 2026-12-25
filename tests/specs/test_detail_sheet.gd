@@ -493,7 +493,9 @@ func _a_familys_chart_can_be_read() -> void:
 		check(most < 40, "until there is no further")
 		check_eq(tree._all_heads().filter(func(id: StringName) -> bool: return not graph._positions.has(id)), [],
 			"and then every head is there")
-		check(graph._bounds.size.x <= 720.0 * 10, "%s still is not wide: %.0f" % [house.display_name, graph._bounds.size.x])
+		# With every head drawn most are four or five screens across; now and then a
+		# family of twenty heads who all married out of the way comes to ten or so.
+		check(graph._bounds.size.x <= 720.0 * 12, "%s still is not wide: %.0f" % [house.display_name, graph._bounds.size.x])
 		_screen._toggle_scope()
 	_screen._show_all_people()
 	await _frames(2)

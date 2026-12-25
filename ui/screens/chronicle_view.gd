@@ -1169,6 +1169,8 @@ func _look_of(e: HistoryEvent) -> Dictionary:
 			return {"glyph": &"swords", "colour": Palette.DANGER, "ink": Palette.TEXT}
 		HistoryEvent.EventType.GREATNESS:
 			return {"glyph": &"laurel", "colour": Palette.ACCENT, "ink": Palette.TEXT}
+		HistoryEvent.EventType.DEED:
+			return Glyph.deed_look(e.payload).merged({"ink": Palette.TEXT})
 		HistoryEvent.EventType.OFFICE:
 			return {"glyph": &"seal", "colour": Palette.POLITY, "ink": Palette.TEXT_MUTED}
 		HistoryEvent.EventType.DOCTRINE:

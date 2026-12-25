@@ -7,7 +7,9 @@ extends Node
 ##   godot --headless --path . res://tools/Census.tscn -- --seeds=1,2,3 --years=1500 --mode=quiet
 ##
 ## --mode=quiet leaves the world alone; --mode=eventful pushes it the way the
-## test harness's eventful_world does, repeatedly.
+## test harness's eventful_world does, repeatedly. --mode=monsters keeps monsters at
+## 2.2 throughout, --mode=famine the harvest at 0.35, --mode=plenty ore and timber at
+## 2.4, --mode=plague sends a plague every thirty years. --deeds writes every deed out.
 ##
 ## Two more columns, only when asked for:
 ##   --centuries  ms/tick of each century, to see whether an old world costs more
@@ -31,6 +33,7 @@ var _size := "medium"
 var _dials := {}
 var _from := 0
 var _economy_lines: Array[String] = []
+var _deeds := false
 var _century_ms: Array[float] = []
 var _century_ticks: Array[int] = []
 
@@ -57,6 +60,8 @@ func _ready() -> void:
 			_from = int(arg.split("=")[1])
 		elif arg.begins_with("--harvest=") or arg.begins_with("--monsters="):
 			_dials[arg.split("=")[0].trim_prefix("--")] = float(arg.split("=")[1])
+		elif arg == "--deeds":
+			_deeds = true
 	ContentRegistry.ensure_loaded()
 	var total_ms := 0
 	var total_ticks := 0
@@ -99,6 +104,21 @@ func _run(ticks: int) -> void:
 	_century_ticks.clear()
 	_economy_lines.clear()
 	_forget_economy()
+	match _mode:
+		"monsters":
+			GodPowerAPI.set_monster_spawn_rate(2.2)
+		"famine":
+			GodPowerAPI.set_harvest_modifier(0.35)
+		"plenty":
+			GodPowerAPI.set_ore_supply_rate(2.4)
+			GodPowerAPI.set_wood_supply_rate(2.4)
+		"plague":
+			var round_ticks := 30 * SimConfig.TICKS_PER_YEAR
+			while ticks > 0:
+				GodPowerAPI.trigger_disaster(&"plague", &"", 1.0)
+				_advance(mini(round_ticks, ticks))
+				ticks -= round_ticks
+			return
 	if _mode != "eventful":
 		_advance(ticks)
 		return
@@ -257,6 +277,7 @@ func _report(world_seed: int, ms: int, ticks: int) -> void:
 		if GameState.people[id].ever_held_office():
 			officers += 1
 	print("  偉人 %d人 / 役職経験者 %d人" % [greats.size(), officers])
+	_report_deeds()
 	_report_epithets()
 	for line in greats:
 		print(line)
@@ -361,6 +382,26 @@ func _report_rank() -> void:
 				holder.full_name if holder != null else "?"])
 		print("  %s 要職: %s 家職:%s 跡目:%d家" % [polity.formal_name(), ", ".join(seats),
 			polity.hereditary_offices.keys(), polity.heir_houses.size()])
+
+
+## How many of each kind of deed, and who by.
+func _report_deeds() -> void:
+	var kinds := {}
+	var seats := {}
+	var dead := 0
+	var total := 0
+	for e in HistoryLog.buffer:
+		if e.event_type != HistoryEvent.EventType.DEED:
+			continue
+		total += 1
+		var kind := String(e.payload["kind"])
+		kinds[kind] = int(kinds.get(kind, 0)) + 1
+		var seat := String(e.payload.get("seat", "-"))
+		seats[seat] = int(seats.get(seat, 0)) + 1
+		dead += int(bool(e.payload.get("dead", false)))
+		if _deeds:
+			print("  %s %s" % [ChronicleText.year(e.tick), e.description])
+	print("  逸話 %d件 %s 命を落とした者%d 座 %s" % [total, kinds, dead, seats])
 
 
 ## How many of those who ever held a seat are known by an epithet, which is

@@ -475,6 +475,14 @@ func _the_desk() -> void:
 	# A world with no uprising behind it, or one could not be foretold.
 	SimTestHarness.fresh_world(909)
 	SimTestHarness.advance(200)
+	SimClock.set_time_scale(0.0)
+	# The offers below are of an uprising, which must neither be at the door already
+	# nor have happened so lately that it cannot again: whether it is, or has,
+	# depends on what this seed's world has come to.
+	for s: SettlementState in GameState.world.settlements.values():
+		s.unrest = 0.1
+	for kind: StringName in Incidents.KIND_LABELS:
+		Incidents._ledger().last_fired_tick.erase(Incidents._key(kind))
 	_clear()
 	_speak(ProphecyBook.INCIDENT, 45, true, "uprising", 0.0, 50)
 	var shell: Control = load("res://ui/main/ObservationShell.tscn").instantiate()

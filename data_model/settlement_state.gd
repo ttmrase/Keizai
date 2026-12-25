@@ -33,6 +33,19 @@ extends Resource
 ## Set by the resource step each tick so rules/UI can react to famine without
 ## recomputing the food balance themselves.
 @export var starving: bool = false
+## What stands here under a name of its own: {name, thing, tick, person, house,
+## event}, oldest first. Written only by GameState.apply, as are the four below;
+## see Deeds.
+@export var landmarks: Array = []
+## The beast still out there, if one has been heard of and not killed: {name,
+## since, last, event, fell, called}, `fell` being those who went after it and died,
+## `called` whether it was last heard of under a call on this place alone.
+@export var beast: Dictionary = {}
+@export var beasts_seen: int = 0
+## The villages round it that monsters emptied, by name.
+@export var villages_lost: Array[String] = []
+## Sort of tale -> the tick of the last one here.
+@export var last_deeds: Dictionary = {}
 ## The ground under the place (see Terrain), dealt when the world is made and
 ## never changed: what it yields against the ordinary, and how many people it
 ## carries. A world saved before places differed keeps the ground it had, which
@@ -140,6 +153,11 @@ func to_dict() -> Dictionary:
 		"reach": reach,
 		"relief": relief,
 		"grown": grown,
+		"landmarks": landmarks.duplicate(true),
+		"beast": beast.duplicate(true),
+		"beasts_seen": beasts_seen,
+		"villages_lost": villages_lost.duplicate(),
+		"last_deeds": last_deeds.duplicate(),
 	}
 
 
@@ -169,4 +187,17 @@ static func from_dict(d: Dictionary) -> SettlementState:
 	s.reach = float(d.get("reach", 1.0))
 	s.relief = float(d.get("relief", 0.0))
 	s.grown = float(d.get("grown", 1.0))
+	for entry: Variant in d.get("landmarks", []):
+		var copy: Dictionary = (entry as Dictionary).duplicate()
+		copy["tick"] = int(copy.get("tick", 0))
+		s.landmarks.append(copy)
+	s.beast = (d.get("beast", {}) as Dictionary).duplicate(true)
+	for key: String in ["since", "last"]:
+		if s.beast.has(key):
+			s.beast[key] = int(s.beast[key])
+	s.beasts_seen = int(d.get("beasts_seen", 0))
+	for village: Variant in d.get("villages_lost", []):
+		s.villages_lost.append(String(village))
+	for sort: String in d.get("last_deeds", {}):
+		s.last_deeds[sort] = int(d["last_deeds"][sort])
 	return s

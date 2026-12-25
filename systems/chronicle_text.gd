@@ -70,6 +70,15 @@ static func variant(count: int, tick: int, subject: StringName, salt := "") -> i
 	return absi(hash("%d:%d:%s:%s" % [GameState.world.seed, tick, subject, salt])) % count
 
 
+## The same for a second pick in one sentence. Two calls of variant() that differ only
+## in their salt differ by a constant in their low bits, so with counts of two, four
+## or eight the one settles the other; this one is stirred once more.
+static func variant_apart(count: int, tick: int, subject: StringName, salt: String) -> int:
+	if count <= 1:
+		return 0
+	return absi(hash(hash("%d:%d:%s:%s" % [GameState.world.seed, tick, subject, salt]))) % count
+
+
 static func _tell(shapes: Array[String], words: Dictionary, tick: int, subject: StringName,
 		salt := "") -> String:
 	return shapes[variant(shapes.size(), tick, subject, salt)].format(words)
@@ -533,6 +542,9 @@ const _DEATH_CAUSES := {
 	"famine": ["不作のさなか、", "実りの細るなか、"],
 	"monsters": ["魔物の災いが続くなか、", "魔物の脅威のさなか、"],
 	"unrest": ["世の乱れのなか、", "世情の荒れるなか、"],
+	# These two are somebody's own doing (see Deeds).
+	"beast": ["魔物に挑み、", "魔物と戦った傷がもとで、"],
+	"vigil": ["疫病の町を離れず、", "病む民のもとに留まり、"],
 }
 
 
@@ -688,6 +700,10 @@ static func _ground_phrase(house: Organization, ground: Dictionary) -> String:
 					return "%sの長を出す家として" % org.formal_name()
 		"merit":
 			return "戦の功によって"
+		"deed":
+			return {"slain": "魔物を討った名によって", "both": "魔物を討った名によって",
+				"driven": "魔物を退けた名によって",
+				"open": "倉を開いた徳によって", "stay": "疫病の町に留まった徳によって"}.get(ground["deed"], "")
 		"honour":
 			return "賜った栄誉を支えに"
 		"uji":
@@ -1305,12 +1321,243 @@ static func faith_stance(faith: Organization, d: Doctrine, blessed: bool) -> Str
 		d.name, "祝福した" if blessed else "異端と断じた"]
 
 
+# ===================================================================== deeds
+
+## What each trait looks like in a deed, before a name (「武勇で知られた」) and as
+## the end of a sentence of its own (「武勇で知られた人」) alike. Said only where it
+## has something to do with what was done.
+const _DEED_TRAITS := {
+	&"martial": ["武勇で知られた", "剣に優れた", "武を好む"],
+	&"just": ["公正で知られた", "筋を曲げぬ"],
+	&"pious": ["信心深い", "祈りを欠かさぬ"],
+	&"greedy": ["欲の深い", "財に執着する"],
+	&"cautious": ["用心深い", "危うきを避ける"],
+	&"scholarly": ["学識で知られた", "書を好む"],
+}
+const _SHOWS_IN := {&"martial": ["hunt"], &"just": ["open", "stay"], &"pious": ["open", "stay"],
+	&"greedy": ["hoard", "flee"], &"cautious": ["flee"], &"scholarly": ["build"]}
+
+
+static func trait_shows(tag: StringName, kind: String) -> bool:
+	return _SHOWS_IN.has(tag) and (_SHOWS_IN[tag] as Array).has(kind)
+
+
+const _BEAST_LOOKS := ["赤", "黒", "白", "灰", "青", "錆", "霜", "夜"]
+const _BEAST_PARTS := ["牙", "爪", "角", "鱗", "翼", "目", "尾", "鬣"]
+
+
+## 「ウド森の赤牙」. The nth beast of a place: a walk through all sixty-four that
+## comes to each once, begun at a different one in every place.
+static func beast_name(s: SettlementState, nth: int) -> String:
+	var at := (variant(64, 0, s.id, "beast") + nth * 27) % 64
+	return "%sの%s%s" % [s.display_name, _BEAST_LOOKS[at % 8], _BEAST_PARTS[int(at / 8.0)]]
+
+
+## The beast without its place, for a line that has said where.
+static func beast_short(beast: String) -> String:
+	return beast.substr(beast.rfind("の") + 1)
+
+
+const _VILLAGES := ["川下の村", "峠の村", "北の外れの村", "沢沿いの村", "丘向こうの村", "古井戸の村", "街道端の村",
+	"森際の村"]
+
+
+## One of the nameless places round a town, of those still lived in; empty if none is.
+static func village_near(s: SettlementState, tick: int) -> String:
+	var left := _VILLAGES.filter(func(name: String) -> bool: return not s.villages_lost.has(name))
+	return "" if left.is_empty() else left[variant_apart(left.size(), tick, s.id, "village")]
+
+
+const THINGS := {"bridge": "橋", "levee": "堤", "tower": "塔"}
+
+
+## 「カマズ橋」, by its builder; by its place where there is one of that name already.
+static func landmark_name(s: SettlementState, builder: NotableIndividual, thing: String, tick: int) -> String:
+	var taken := {}
+	for id: StringName in GameState.world.settlements:
+		for l: Dictionary in (GameState.world.settlements[id] as SettlementState).landmarks:
+			taken[l["name"]] = true
+	var by_name := "%s%s%s" % [builder.given_name, "の" if thing == "tower" else "", THINGS[thing]]
+	var by_place := "%s%s%s" % [s.display_name, ["大", "新"][variant(2, tick, s.id, "landmark")], THINGS[thing]]
+	for name: String in [by_name, by_place]:
+		if not taken.has(name):
+			return name
+	return EventNames.again(by_place)
+
+
+## Whoever did it, as the reader is to know them: by the state, the house or the
+## guild they led then, or as one of their house. A trait goes next to the person:
+## in front of it all it would be the state's or the family's.
+static func _doer(p: NotableIndividual, nature := "") -> String:
+	var seat: Organization = null
+	for t in p.open_tenures():
+		var org := GameState.get_organization(t.org_id)
+		if org != null and (seat == null or _seat_order(org) < _seat_order(seat)):
+			seat = org
+	if seat == null:
+		var house := GameState.get_organization(p.house_org_id)
+		# Somebody who has to be told from a namesake has the house in their name.
+		return nature + ("%sの%s" % [house.formal_name(), p.given_name]
+			if house != null and given(p) == p.given_name else p.full_name)
+	if seat.kind == Organization.OrgKind.POLITICAL_SYSTEM:
+		return "%sの%s%s" % [seat.formal_name(), nature, ruler(seat, p)]
+	if seat.kind == Organization.OrgKind.HOUSE:
+		return "%sの%s%s%s" % [seat.formal_name(), nature, seat.leadership_title, given(p)]
+	return "%sの%s%s%s" % [seat.formal_name(), nature, seat.leadership_title, named(p)]
+
+
+## What somebody did when the times came to them, or what came of nobody doing
+## anything. `facts` is the payload the event is to carry (see Deeds).
+static func deed(facts: Dictionary, s: SettlementState, p: NotableIndividual, tick: int) -> String:
+	var kind := String(facts["kind"])
+	var house := GameState.get_organization(s.ruling_house_id)
+	var words := {"place": s.display_name, "beast": String(facts.get("beast", "")),
+		"house": house.formal_name() if house != null else "領主のない地"}
+	words["short"] = beast_short(words["beast"])
+	var years := _years_between(int(facts.get("beast_since", tick)), tick)
+	words["years"] = years
+	var lead := _landmark_near(facts, s, tick) if facts.has("beast") else ""
+	if lead != "":
+		words["beast"] = words["short"]      # said in full a moment ago
+	if p == null:
+		return lead + _harm_told(facts, words, years, house, tick, s.id)
+	words["who"] = _doer(p)
+	words["age"] = int(facts["age"])
+	var ways: Array = _DEED_TRAITS.get(StringName(facts.get("trait", "")), [""])
+	var nature: String = ways[variant(ways.size(), tick, p.person_id, "trait")]
+	words["lord"] = _doer(p, nature)
+	# Or as a sentence of its own; somebody whose nature has no part in it leaves
+	# it out.
+	words["nature"] = "%s人であった。" % nature if nature != "" else ""
+	var shapes: Array[String] = []
+	match kind:
+		"hunt":
+			return lead + _hunt_told(facts, words, years, p, tick)
+		"open":
+			words["trouble"] = "飢饉" if facts.get("trouble") == "famine" else "干魃"
+			shapes = ["{place}が{trouble}に苦しむなか、{lord}が自らの倉を開いた。",
+				"{who}は{place}の民に倉の穀を分け与えた。{nature}{trouble}の年のことである。",
+				"{trouble}の{place}で、{lord}は蓄えを惜しまず、倉の戸を開け放った。",
+				"{place}の人々は、{trouble}を{who}の倉で食いつないだ。{nature}",
+				"{lord}が{place}に炊き出しの列をつくらせた。倉は空になったが、{trouble}の民は生きのびた。"]
+		"hoard":
+			words["trouble"] = "飢饉" if facts.get("trouble") == "famine" else "干魃"
+			shapes = ["{place}が{trouble}に苦しむなか、{lord}は穀を買い占め、値を吊り上げた。",
+				"{lord}は{trouble}の{place}で倉の戸を閉ざした。門前に立つ民は追い払われた。",
+				"{trouble}の{place}で穀の値が跳ね上がった。買い占めたのは{lord}である。",
+				"{who}は{place}の穀を残らず買い集め、{trouble}のあいだ高く売った。{nature}",
+				"{place}の民が{trouble}にあえぐ横で、{lord}の倉だけが満ちていた。"]
+		"stay":
+			shapes = ["疫病の広がる{place}を、{lord}は離れなかった。",
+				"{who}は疫病の{place}にとどまり、病む者の家々を見舞った。{nature}",
+				"疫病が{place}に及んでも、{lord}は門を閉ざさず、薬と水を配らせた。",
+				"逃げる者が相次ぐ疫病の{place}で、{lord}は最後まで館に残った。",
+				"{place}の病人のために、{lord}は自らの館を明け渡した。疫病の年のことである。"]
+		"flee":
+			words["town"] = ("都" if bool(facts.get("capital", false)) else "") + s.display_name
+			shapes = ["疫病が広がると、{lord}は{town}を捨てて去った。",
+				"{who}は疫病を恐れ、夜のうちに{town}を抜け出した。{nature}",
+				"{town}に疫病が及ぶや、{lord}は館を閉ざし、民を残して立ち退いた。",
+				"疫病の{town}に領主の姿はなかった。{lord}はすでに遠くへ逃れていた。",
+				"{lord}は病む{town}を見捨てた。戻ったのは、疫病が去ってからである。"]
+		"build":
+			words["what"] = String(facts["landmark"])
+			words["stuff"] = {"ore": "石", "wood": "材"}[facts["material"]]
+			words["rose"] = {"bridge": "架かった", "levee": "築かれた", "tower": "立ち上がった"}[facts["thing"]]
+			var use: Array = {"bridge": ["川の両岸が結ばれ、荷も人も絶えず行き交うようになった。", "渡し舟を待つことは、もうなくなった。"],
+				"levee": ["春ごとの大水は、もう畑に届かない。", "川べりの低地が、よい畑に変わった。"],
+				"tower": ["晴れた日には、隣の地からもその姿が見える。", "夜ごと灯がともり、旅人の目印となった。"]}[facts["thing"]]
+			words["use"] = use[variant(use.size(), tick, s.id, "use")]
+			shapes = ["{lord}が、{place}に{what}を築いた。{use}",
+				"{place}に{what}が成った。{lord}が図面を引き、富を投じたものである。",
+				"{who}は{place}の豊かな{stuff}を用いて{what}を築いた。{nature}{use}",
+				"{lord}の指図のもと、{place}に{what}が{rose}。{use}",
+				"栄える{place}に、{what}が姿を現した。築いたのは{lord}である。"]
+	return _tell(shapes, words, tick, p.person_id, "deed")
+
+
+static func _hunt_told(facts: Dictionary, words: Dictionary, years: int, p: NotableIndividual,
+		tick: int) -> String:
+	var shapes: Array[String] = []
+	match String(facts["outcome"]):
+		"slain":
+			shapes = ["{lord}が{beast}を討ち取った。{age}歳であった。",
+				"{beast}が、{who}の手で討たれた。{nature}{age}歳のときのことである。",
+				"{place}の山野を荒らしていた{short}を、{lord}が追いつめて倒した。{age}歳の手柄である。",
+				"{who}は{age}歳で{beast}に挑み、これを仕留めた。町に静かな夜が戻った。",
+				"{who}が{beast}の首を持ち帰った。{age}歳のときのことである。{nature}"]
+			if years >= 3:
+				shapes = ["{years}年にわたって{place}を脅かした{short}が、ついに討たれた。討ったのは{lord}、{age}歳である。",
+					"{lord}が{beast}を討ち取り、{years}年の災いを終わらせた。{age}歳であった。",
+					"{beast}は{years}年のあいだ野を荒らしたすえ、{age}歳の{who}に討たれた。{nature}",
+					"誰にも倒せなかった{beast}を、{years}年ののち、{lord}が{age}歳で仕留めた。"]
+		"both":
+			shapes = ["{lord}は、{beast}と相討ちになった。",
+				"{who}は{beast}を仕留めたが、深手を負い、戻らなかった。{nature}",
+				"{beast}は討たれた。{lord}が討ち、ともに倒れたのである。",
+				"{who}が命と引き換えに{beast}を討った。町に静かな夜が戻った。{nature}"]
+		"driven":
+			shapes = ["{lord}が{beast}を野の奥へ追い返した。{age}歳であった。",
+				"{who}は{beast}に深手を負わせ、町から退けた。{nature}とどめは刺せなかった。",
+				"{beast}を、{lord}が食い止めた。討つには至らなかったが、町の門は破られなかった。",
+				"押し寄せた{beast}と渡りあい、{who}がこれを追い払った。{age}歳のときのことである。{nature}"]
+		_:
+			shapes = ["{lord}は{beast}に挑み、戻らなかった。",
+				"{beast}を追った{who}が討たれた。{nature}{short}はなお、その地を離れない。",
+				"{lord}が{beast}の前に倒れた。町の人々は、夜の戸をいっそう固く閉ざした。",
+				"{who}は{beast}を討とうとして果たせず、命を落とした。{nature}"]
+	var avenged := ""
+	if facts.has("avenged"):
+		var lost := GameState.get_person(StringName(facts["avenged"]))
+		avenged = "先に%sに倒れた%sの仇であった。" % [words["short"], _kin_and_name(lost, p, lost.given_name)]
+	return _tell(shapes, words, tick, p.person_id, "deed") + avenged
+
+
+static func _harm_told(facts: Dictionary, words: Dictionary, years: int, house: Organization, tick: int,
+		place: StringName) -> String:
+	var shapes: Array[String] = []
+	if String(facts["loss"]) == "village":
+		words["village"] = String(facts["village"])
+		shapes = ["{beast}が{village}を襲い、一夜で滅ぼした。",
+			"{place}の{village}が、{short}の群れに呑まれて絶えた。",
+			"{place}で{village}が捨てられた。{short}を恐れ、残った者も町へ逃れたのである。",
+			"{beast}に襲われた{village}から、煙の上がることは二度となかった。"]
+	else:
+		shapes = ["{short}の率いる群れが{place}を取り囲み、幾日も門を開けられなかった。",
+			"{place}が{short}の群れに囲まれた。蓄えを食いつぶし、囲みの解けたときには多くが倒れていた。",
+			"{beast}が、群れを連れて町の門まで押し寄せた。{place}は冬の備えを失った。",
+			"{short}が{place}への道を塞いだ。荷は届かず、町は孤立した。"]
+	var ends: Array[String] = ["討って出る者はなかった。"]
+	if house != null:
+		ends = ["{house}に、討って出る者はなかった。", "領主の{house}は、手をこまねいて見ているほかなかった。"]
+		# Not said of a house that has somebody, if past the age for it or back from
+		# a hunt of their own.
+		if not GameState.house_members(house.org_id).any(func(p: NotableIndividual) -> bool:
+				return p.has_tag(&"martial") and p.is_adult(tick)):
+			ends.append("{house}には、剣を取れる者がいなかった。")
+	if years >= 3:
+		ends = ["{short}が現れて、もう{years}年になる。"]
+	return _tell(shapes, words, tick, place, "deed") + ends[variant_apart(ends.size(), tick, place, "nobody")].format(words)
+
+
+## What stands there, brought into a later story about half the time: a landmark
+## nothing comes back to is only a line in a list.
+static func _landmark_near(facts: Dictionary, s: SettlementState, tick: int) -> String:
+	if s.landmarks.is_empty() or variant_apart(2, tick, s.id, "near") == 0:
+		return ""
+	var l: Dictionary = s.landmarks[variant_apart(s.landmarks.size(), tick, s.id, "which")]
+	var shapes := ["{what}の近くまで、{beast}が下りてきていた。", "{what}のあたりに{beast}が出るようになっていた。",
+		"{beast}の足跡が、{what}のそばに残されていた。"]
+	return String(shapes[variant_apart(shapes.size(), tick, s.id, "lead")]).format(
+		{"beast": String(facts["beast"]), "what": String(l["name"])})
+
+
 # =================================================================== records
 
 const _TYPE_LABELS := {
 	"FOUNDING": "創立", "SCHISM": "分派", "SUCCESSION": "継承", "BIRTH": "誕生", "DEATH": "死去",
 	"MARRIAGE": "婚姻", "POWER_TRANSFER": "力の移り変わり", "IDEOLOGY_SHIFT": "家格や気風の移り変わり",
-	"DISASTER_OCCURRED": "天変", "RESOURCE_SHOCK": "物資の異変", "DISSOLVED": "断絶",
+	"DEED": "逸話", "DISASTER_OCCURRED": "天変", "RESOURCE_SHOCK": "物資の異変", "DISSOLVED": "断絶",
 }
 
 
