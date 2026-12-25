@@ -184,7 +184,7 @@ func _ready() -> void:
 			"branch" if kind == HistoryEvent.EventType.SCHISM else "person"])
 
 	# The news reaching the reader: a headline in the bar, then a rupture.
-	shell.show_tab("map")
+	shell._on_dock("map")
 	await _settle()
 	var news: NewsFeed = shell._news
 	GodPowerAPI.trigger_disaster(&"plague", &"", 1.0)
@@ -349,6 +349,7 @@ func _ready() -> void:
 	await _settle()
 	await _capture("%s/map_detail.png" % _out_dir)
 
+	await _capture_shell(shell)
 	await _capture_uji(shell)
 	await _capture_greats(shell)
 	await _capture_offices_quarrels_doctrines(shell)
@@ -357,6 +358,75 @@ func _ready() -> void:
 
 	print("captured to %s" % _out_dir)
 	get_tree().quit(0)
+
+
+## The frame around the screens: the clock running ahead and what it stops on,
+## the choice of what to stop for, the way back after following something, and
+## the last question before leaving.
+func _capture_shell(shell: Control) -> void:
+	shell._on_dock("map")
+	shell._screens["map"].go_back()
+	shell.show_seek_options()
+	for i in 12:
+		await get_tree().process_frame
+	await _capture("%s/seek_options.png" % _out_dir)
+	shell.go_back()
+	for i in 12:
+		await get_tree().process_frame
+	for item: Dictionary in _lately():
+		SimClock.begin_seek(&"turning")
+		SimClock.running = false          # held still, to be looked at
+		SimClock.seek_from_tick -= 150
+		SimClock.seek_limit_tick -= 150
+		shell._seek.show_headline(item)
+		for i in 6:
+			await get_tree().process_frame
+		await _capture("%s/seek_overlay.png" % _out_dir)
+		SimClock.running = true
+		shell._news._queue(item)
+		SimClock.end_seek("found")
+		for i in 24:
+			await get_tree().process_frame
+		await _capture("%s/seek_found.png" % _out_dir)
+		shell.go_back()
+		await _settle()
+		SimClock.begin_seek(&"turning")
+		SimClock.seek_from_tick -= SimClock.SEEK_MAX_TICKS
+		SimClock.end_seek("limit")
+		for i in 24:
+			await get_tree().process_frame
+		await _capture("%s/seek_quiet.png" % _out_dir)
+		shell.go_back()
+		for i in 12:
+			await get_tree().process_frame
+	shell.show_tab("chronicle")
+	await _settle()
+	for e: HistoryEvent in HistoryLog.buffer.slice(-200):
+		if e.event_type == HistoryEvent.EventType.DEATH:
+			shell.reveal(NewsFeed.subject_of(e))
+			break
+	for i in 10:
+		await get_tree().process_frame
+	await _capture("%s/return_chip.png" % _out_dir)
+	shell.step_back()
+	for i in 10:
+		await get_tree().process_frame
+	shell._on_dock("map")
+	await _settle()
+	shell.go_back()
+	await _settle()
+	await _capture("%s/exit_prompt.png" % _out_dir)
+	shell.go_back()
+	await _settle()
+
+
+## One turning point out of this world's own record, or nothing.
+func _lately() -> Array:
+	for i in range(HistoryLog.buffer.size() - 1, -1, -1):
+		var item := NewsFeed.classify(HistoryLog.buffer[i])
+		if NewsFeed.is_turning_point(item) and int(item["weight"]) != NewsFeed.Weight.MAJOR:
+			return [item]
+	return []
 
 
 ## 氏: the families screen narrowed to one, and the chronicle followed by it.
@@ -455,6 +525,7 @@ func _capture_offices_quarrels_doctrines(shell: Control) -> void:
 		lineage.reveal(subject.person_id)
 		await _settle()
 		await _capture("%s/lineage_person_record.png" % _out_dir)
+		shell._on_dock("lineage")
 	lineage._show_institutions()
 	await _settle()
 

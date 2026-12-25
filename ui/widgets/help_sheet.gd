@@ -7,7 +7,7 @@ extends RefCounted
 ## society is a lot. What was missing was a legend. This is one per screen, in
 ## the same place on all of them, plus the three-step loop the whole game turns
 ## on — so that "what am I looking at?" and "what do I do?" each have an answer
-## one tap away.
+## one tap away. The three are pages of one sheet, opened on the screen's own.
 
 const LOOP := [
 	{"glyph": &"sparkle", "title": "① 未来を告げる",
@@ -24,6 +24,10 @@ const ALWAYS := [
 		"text": "神威（災厄を下す力）と、いま告げている神託の数。タップすると神の力へ。"},
 	{"glyph": &"play", "title": "時の速さ",
 		"text": "止める・一倍・二倍・四倍。大事件が起きると時は自動で止まる（設定で切れる）。"},
+	{"glyph": &"crown", "title": "次の転機",
+		"text": "右下のボタンを押すと、国の長の交代・新しい思想・大事件などが起きる季節まで一気に進み、そこで止まる。画面に触れればいつでも止まる。長押しすると、何が起きるまで進めるかを選べる。"},
+	{"glyph": &"tree", "title": "来た道を戻る",
+		"text": "見出しや名前を辿って別の画面へ移ると、上に「‹ 〜へ戻る」が出る。端末の戻るボタンでも、開いたものを閉じ、来た道を一つずつ戻れる。"},
 	{"glyph": &"wheat", "title": "五つの棒",
 		"text": "魔物・不満・収穫・鉱石・木材のいまの水準。矢印は増えているか減っているか。"},
 	{"glyph": &"scroll", "title": "下の一行",
@@ -129,55 +133,51 @@ const PAGES := {
 static func open(host: Control, tab: String, margins: Vector4 = Vector4.ZERO) -> Sheet:
 	var page: Dictionary = PAGES.get(tab, PAGES["map"])
 	var sheet := Sheet.open(host, page["title"], "", margins)
-	for row in page["rows"]:
-		sheet.body.add_child(_row(row, Palette.ACCENT))
-	sheet.body.add_child(_heading("いつも出ているもの"))
-	for row in ALWAYS:
-		sheet.body.add_child(_row(row, Palette.TEXT_MUTED))
-	sheet.body.add_child(_heading("この遊びの流れ"))
-	for row in LOOP:
-		sheet.body.add_child(_row(row, Palette.TEXT_MUTED))
+	var pills := HBoxContainer.new()
+	pills.add_theme_constant_override("separation", 8)
+	var pages: Array[Control] = []
+	for entry: Array in [["この画面", page["rows"]], ["どの画面でも", ALWAYS], ["遊びの流れ", LOOP]]:
+		var rows := VBoxContainer.new()
+		rows.add_theme_constant_override("separation", 18)
+		for row: Dictionary in entry[1]:
+			rows.add_child(_row(row))
+		sheet.body.add_child(rows)
+		pages.append(rows)
+		var pill := Button.new()
+		pill.text = entry[0]
+		pill.toggle_mode = true
+		pill.focus_mode = Control.FOCUS_NONE
+		pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pill.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
+		pill.add_theme_font_size_override("font_size", Palette.FONT_BODY)
+		pill.pressed.connect(_turn_to.bind(pages.size() - 1, pages, pills, sheet))
+		pills.add_child(pill)
+	# Above the scrolling part, where it stays however far down the reader is.
+	sheet.pin(pills)
+	_turn_to(0, pages, pills, sheet)
 	return sheet
 
 
-static func _heading(text: String) -> Control:
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
-	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 6)
-	box.add_child(gap)
-	var rule := ColorRect.new()
-	rule.color = Color(Palette.ACCENT, 0.25)
-	rule.custom_minimum_size = Vector2(0, 1)
-	box.add_child(rule)
-	var label := Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", 18)
-	label.add_theme_color_override("font_color", Palette.ACCENT)
-	box.add_child(label)
-	return box
+static func _turn_to(index: int, pages: Array[Control], pills: HBoxContainer, sheet: Sheet) -> void:
+	for i in pages.size():
+		pages[i].visible = i == index
+		Palette.style_pill(pills.get_child(i), i == index)
+	sheet.scroll_to_top()
 
 
-static func _row(entry: Dictionary, colour: Color) -> Control:
+static func _row(entry: Dictionary) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
-	var icon := GlyphIcon.make(entry["glyph"], colour, 28)
+	var icon := GlyphIcon.make(entry["glyph"], Palette.ACCENT, 32)
 	icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	icon.custom_minimum_size = Vector2(30, 34)
+	icon.custom_minimum_size = Vector2(34, 34)
 	row.add_child(icon)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_theme_constant_override("separation", 1)
+	words.add_theme_constant_override("separation", 2)
 	row.add_child(words)
-	var title := Label.new()
-	title.text = entry["title"]
-	title.add_theme_font_size_override("font_size", 18)
-	title.add_theme_color_override("font_color", Palette.TEXT)
-	words.add_child(title)
-	var text := Label.new()
-	text.text = entry["text"]
+	words.add_child(Palette.label(entry["title"], Palette.FONT_TITLE - 2, Palette.ACCENT))
+	var text := Palette.label(entry["text"], Palette.FONT_BODY, Palette.TEXT)
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	text.add_theme_font_size_override("font_size", 15)
-	text.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 	words.add_child(text)
 	return row

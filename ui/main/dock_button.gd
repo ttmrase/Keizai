@@ -37,7 +37,7 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(1, 1, 1, 0.03))
 	Glyph.draw(self, glyph, Vector2(size.x * 0.5, size.y * 0.36), 26, tint)
 	var font := get_theme_default_font()
-	var font_size := 15
+	var font_size := Palette.FONT_CAPTION
 	var width := font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	draw_string(font, Vector2((size.x - width) * 0.5, size.y * 0.86), caption,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, tint)

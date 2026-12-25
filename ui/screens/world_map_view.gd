@@ -90,6 +90,16 @@ func on_shown() -> void:
 	_refresh()
 
 
+## The back button: closes the town's record.
+func go_back(keep_record: bool = false) -> bool:
+	if keep_record or not _detail.visible:
+		return false
+	_selected_id = &""
+	_detail.visible = false
+	_refresh()
+	return true
+
+
 func _on_world_changed() -> void:
 	_pings.clear()
 	_selected_id = &""

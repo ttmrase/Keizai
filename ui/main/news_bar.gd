@@ -14,8 +14,12 @@ extends Control
 ## until something else happens, so a glance always says what happened last.
 
 signal followed(item: Dictionary)
+## 「次の転機まで」 was tapped.
+signal skip_requested
+## It was held down: the reader wants to choose what to stop for.
+signal skip_options_requested
 
-const HEIGHT := 46
+const HEIGHT := 64
 ## How long a headline holds the bar before the next one waiting may take it.
 const HOLD := 2.6
 ## After this long with nothing new, the headline fades back.
@@ -32,6 +36,7 @@ var _icon: GlyphIcon
 var _label: Label
 var _text: Label
 var _more: Label
+var _skip: SkipButton
 
 
 func _ready() -> void:
@@ -40,22 +45,30 @@ func _ready() -> void:
 	_row = HBoxContainer.new()
 	_row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_row.offset_left = 14
-	_row.offset_right = -12
+	_row.offset_right = -SkipButton.WIDTH - 8
 	_row.add_theme_constant_override("separation", 9)
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_row)
-	_icon = GlyphIcon.make(&"scroll", Palette.TEXT_DIM, 22)
+	_icon = GlyphIcon.make(&"scroll", Palette.TEXT_DIM, 24)
 	_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_row.add_child(_icon)
-	_label = _make_label(15, Palette.TEXT_MUTED)
+	_label = _make_label(Palette.FONT_CAPTION, Palette.TEXT_MUTED)
 	_row.add_child(_label)
-	_text = _make_label(16, Palette.TEXT)
+	_text = _make_label(Palette.FONT_BODY, Palette.TEXT)
 	_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_text.clip_text = true
 	_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_row.add_child(_text)
-	_more = _make_label(13, Palette.TEXT_DIM)
+	_more = _make_label(Palette.FONT_CAPTION, Palette.TEXT_DIM)
 	_row.add_child(_more)
+	# At the end nearest the thumb, and outside the row, so the headline can
+	# slide without it. A control of its own: a tap on it is never the bar's.
+	_skip = SkipButton.new()
+	add_child(_skip)
+	_skip.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_skip.offset_left = -SkipButton.WIDTH
+	_skip.chosen.connect(func(): skip_requested.emit())
+	_skip.held.connect(func(): skip_options_requested.emit())
 	gui_input.connect(_on_input)
 	EventBus.world_reset.connect(_reset)
 	EventBus.game_loaded.connect(_reset)

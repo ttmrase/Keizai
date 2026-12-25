@@ -9,6 +9,7 @@ config/name="Keizai"
 config/description="A god-game where you shape the environment and watch a civilization organize itself around it."
 run/main_scene="res://main/Main.tscn"
 run/max_fps=30
+config/quit_on_go_back=false
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
 

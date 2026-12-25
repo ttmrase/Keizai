@@ -12,23 +12,103 @@ var time_scale: float = 0.0        # 0 = paused
 var current_tick: int = 0
 var running: bool = false
 
+## Running ahead to the next thing worth stopping for (see begin_seek).
+var seeking: bool = false
+## What the seek under way is looking for. The clock does not know what the
+## names mean; whoever listens to the events does, and calls end_seek.
+var seek_target: StringName = &""
+## The tick the seek under way began at.
+var seek_from_tick: int = 0
+## The tick it gives up at.
+var seek_limit_tick: int = 0
+
 var _accumulator: float = 0.0
+## Asked for in the middle of a tick, and answered once that tick is whole.
+var _seek_stop: String = ""
+var _in_tick: bool = false
 
 const SPEED_STEPS: Array[float] = [0.0, 1.0, 2.0, 4.0]
+## Wall time one frame may spend on ticks. A tick cannot be split, so a frame
+## always runs at least the one that is due and stops at the first that ends
+## past this; what is still owed waits for the next frame, and input is read in
+## between.
+const FRAME_BUDGET_USEC := 12000
+## A century: the longest a seek runs before saying that nothing happened.
+const SEEK_MAX_TICKS := 100 * SimConfig.TICKS_PER_YEAR
 
 
 func _process(delta: float) -> void:
-	if not running or time_scale <= 0.0:
+	if not running:
 		return
-	_accumulator += delta * time_scale
-	var steps := 0
-	while _accumulator >= seconds_per_tick and steps < SimConfig.MAX_TICKS_PER_FRAME:
+	if seeking:
+		_seek_on()
+		return
+	if time_scale <= 0.0:
+		return
+	# Too far behind to catch up, the backlog is dropped rather than compounded.
+	_accumulator = minf(_accumulator + delta * time_scale,
+		seconds_per_tick * SimConfig.MAX_TICKS_PER_FRAME)
+	var until := Time.get_ticks_usec() + FRAME_BUDGET_USEC
+	while _accumulator >= seconds_per_tick:
 		_accumulator -= seconds_per_tick
 		_advance_one_tick()
-		steps += 1
-	if steps >= SimConfig.MAX_TICKS_PER_FRAME:
-		# Too far behind to catch up; drop the backlog rather than compounding it.
-		_accumulator = 0.0
+		if Time.get_ticks_usec() >= until:
+			break
+
+
+# ------------------------------------------------------------ running ahead
+
+## Runs the world as fast as the frame budget allows until somebody calls
+## end_seek — because what `target` names has happened, or because the reader
+## touched the screen — or until `max_ticks` have passed. The same ticks in the
+## same order as any other play; only the waiting between them is left out.
+##
+## The ordinary clock is stopped first and stays stopped afterwards, so the
+## world waits at the season the seek ended on.
+func begin_seek(target: StringName, max_ticks: int = SEEK_MAX_TICKS) -> void:
+	if not running or max_ticks <= 0:
+		return
+	if seeking:
+		seek_target = target
+		return
+	set_time_scale(0.0)
+	seeking = true
+	seek_target = target
+	seek_from_tick = current_tick
+	seek_limit_tick = current_tick + max_ticks
+	_seek_stop = ""
+	EventBus.seek_changed.emit(true, "")
+
+
+## Ends the seek under way. Called from inside a tick (the news that ends a
+## seek arrives while the season is still being worked out), it takes effect
+## when that tick is complete: no seek ever leaves half a season behind.
+## `reason` is "found", "limit", "cancelled", "app_paused" or "reset".
+func end_seek(reason: String) -> void:
+	if not seeking:
+		return
+	if _in_tick:
+		if _seek_stop.is_empty():
+			_seek_stop = reason
+		return
+	seeking = false
+	_seek_stop = ""
+	_accumulator = 0.0
+	EventBus.seek_changed.emit(false, reason)
+
+
+func _seek_on() -> void:
+	var until := Time.get_ticks_usec() + FRAME_BUDGET_USEC
+	while seeking:
+		_in_tick = true
+		_advance_one_tick()
+		_in_tick = false
+		if not _seek_stop.is_empty():
+			end_seek(_seek_stop)
+		elif current_tick >= seek_limit_tick:
+			end_seek("limit")
+		if Time.get_ticks_usec() >= until:
+			break
 
 
 func _advance_one_tick() -> void:
@@ -90,6 +170,8 @@ func advance_n_ticks_instant(n: int) -> void:
 
 
 func set_time_scale(scale: float) -> void:
+	# Taking hold of the clock is an answer to a seek like any other touch.
+	end_seek("cancelled")
 	time_scale = maxf(0.0, scale)
 	_accumulator = 0.0
 	EventBus.speed_changed.emit(time_scale)
@@ -104,12 +186,14 @@ func is_paused() -> bool:
 
 
 func start(at_tick: int = 0) -> void:
+	end_seek("reset")
 	current_tick = at_tick
 	_accumulator = 0.0
 	running = true
 
 
 func stop() -> void:
+	end_seek("reset")
 	running = false
 	time_scale = 0.0
 
@@ -131,6 +215,9 @@ func _notification(what: int) -> void:
 		# Android can kill a backgrounded app without any graceful-quit signal, so
 		# the pause notification is the last reliable moment to persist progress.
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST:
+			# A world left running ahead would be saved mid-flight and come back
+			# still running; it is stopped where it stands first.
+			end_seek("app_paused")
 			if running:
 				SaveManager.autosave()
 		NOTIFICATION_APPLICATION_RESUMED:

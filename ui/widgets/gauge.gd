@@ -43,20 +43,20 @@ func _draw() -> void:
 	var font := get_theme_default_font()
 	var x := 0.0
 	if _glyph != &"":
-		Glyph.draw(self, _glyph, Vector2(8, 9), 17, _color.lerp(Palette.TEXT, 0.25))
-		x = 20.0
-	draw_string(font, Vector2(x, 15), _label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14,
+		Glyph.draw(self, _glyph, Vector2(9, 11), 19, _color.lerp(Palette.TEXT, 0.25))
+		x = 24.0
+	draw_string(font, Vector2(x, 17), _label, HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_CAPTION,
 		Palette.TEXT_MUTED)
 	if _trend != 0:
-		var tip := Vector2(size.x - 7, 9)
+		var tip := Vector2(size.x - 8, 11)
 		var up := _trend > 0
 		var arrow := PackedVector2Array([
-			tip + Vector2(0, -5 if up else 5),
-			tip + Vector2(5, 2 if up else -2),
-			tip + Vector2(-5, 2 if up else -2)])
+			tip + Vector2(0, -6 if up else 6),
+			tip + Vector2(7, 4 if up else -4),
+			tip + Vector2(-7, 4 if up else -4)])
 		draw_colored_polygon(arrow, _color.lerp(Palette.TEXT, 0.2))
 
-	var bar_top := 22.0
-	var bar_height := 5.0
+	var bar_top := 26.0
+	var bar_height := 7.0
 	draw_rect(Rect2(0, bar_top, size.x, bar_height), Palette.PANEL_RAISED)
 	draw_rect(Rect2(0, bar_top, size.x * _value, bar_height), _color)

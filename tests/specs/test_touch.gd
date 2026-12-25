@@ -39,6 +39,7 @@ func run_in_tree(host: Node) -> void:
 	await _power_rows(shell)
 	await _chronicle(shell)
 	await _map(shell)
+	await _skip_button(shell)
 
 	shell.queue_free()
 	await _frames(2)
@@ -211,6 +212,34 @@ func _map(shell: Control) -> void:
 
 	await _tap(at)
 	check_eq(taps[0], 1, "a tap on the map should count once")
+
+
+# ---------------------------------------------------------------- the skip button
+
+## A tap runs on, a held finger asks what to run to, and neither is ever taken
+## for a tap on the headline beside it.
+func _skip_button(shell: Control) -> void:
+	var tab: String = shell.current_tab()
+	var button: Control = shell._news_bar._skip
+	shell._news_bar._current = {"weight": NewsFeed.Weight.NOTABLE, "label": "分家",
+		"colour": Palette.HOUSE, "glyph": &"tree", "tab": "power", "subject": &"", "year": 1, "text": "見出し"}
+	var at := _centre(button)
+	_send_button(at, true)
+	_send_button(at, false)
+	check(SimClock.seeking, "a tap on the skip button should run the clock on")
+	check_eq(shell.current_tab(), tab, "and should not follow the headline")
+	SimClock.end_seek("cancelled")
+	await _frames(2)
+
+	await _press(at)
+	await _wait_ms(int(SkipButton.HOLD_SECONDS * 1000.0) + 150)
+	await _release(at)
+	check(not SimClock.seeking, "a held finger should not run the clock")
+	var sheets := _host.get_tree().get_nodes_in_group(Sheet.GROUP)
+	check_eq(sheets.size(), 1, "it should ask what to run to")
+	if not sheets.is_empty():
+		(sheets[0] as Sheet).close()
+	await _wait_ms(250)
 
 
 # ------------------------------------------------------------------- gestures

@@ -91,6 +91,14 @@ func on_shown() -> void:
 	_rebuild()
 
 
+## The back button: closes the list of families.
+func go_back(_keep_record: bool = false) -> bool:
+	if not _picker.visible:
+		return false
+	_picker.visible = false
+	return true
+
+
 # --------------------------------------------------------- one family's news
 
 func _on_house_button() -> void:

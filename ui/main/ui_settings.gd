@@ -34,3 +34,12 @@ static func auto_pause() -> bool:
 
 static func set_auto_pause(on: bool) -> void:
 	set_value("auto_pause", on)
+
+
+## What 「次の転機まで」 stops for: an id out of NewsFeed.SEEK_TARGETS.
+static func seek_target() -> StringName:
+	return StringName(String(get_value("seek_target", "turning")))
+
+
+static func set_seek_target(id: StringName) -> void:
+	set_value("seek_target", String(id))

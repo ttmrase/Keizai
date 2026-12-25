@@ -7,8 +7,14 @@ extends Control
 
 signal closed
 
+## Every sheet that is open and not on its way out, so that the back button can
+## find the one on top without each screen having to say it has one.
+const GROUP := &"open_sheets"
+
 var body: VBoxContainer
 var _panel: PanelContainer
+var _rows: VBoxContainer
+var _scroll: ScrollContainer
 
 
 ## `margins` (left, top, right, bottom) is for a host that runs under the
@@ -24,6 +30,7 @@ static func open(host: Control, title: String, subtitle: String = "",
 func _build(title: String, subtitle: String, margins: Vector4) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	add_to_group(GROUP)
 	var veil := ColorRect.new()
 	veil.color = Color(0.02, 0.015, 0.01, 0.7)
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -53,28 +60,30 @@ func _build(title: String, subtitle: String, margins: Vector4) -> void:
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 10)
 	_panel.add_child(rows)
+	_rows = rows
 	var head := HBoxContainer.new()
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_theme_constant_override("separation", -2)
+	words.add_theme_constant_override("separation", 0)
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
 	var heading := Label.new()
 	heading.text = title
-	heading.add_theme_font_size_override("font_size", 24)
+	heading.add_theme_font_size_override("font_size", Palette.FONT_HEAD)
 	heading.add_theme_color_override("font_color", Palette.ACCENT)
 	words.add_child(heading)
 	if not subtitle.is_empty():
 		var sub := Label.new()
 		sub.text = subtitle
 		sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		sub.add_theme_font_size_override("font_size", 14)
+		sub.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
 		sub.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 		words.add_child(sub)
 	head.add_child(words)
 	var close_button := Button.new()
 	close_button.text = "閉じる"
-	close_button.focus_mode = Control.FOCUS_NONE
-	close_button.custom_minimum_size = Vector2(96, 44)
-	close_button.add_theme_font_size_override("font_size", 16)
+	Palette.style_action(close_button, false)
+	close_button.custom_minimum_size = Vector2(112, Palette.TOUCH_MIN)
+	close_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	close_button.pressed.connect(close)
 	head.add_child(close_button)
 	rows.add_child(head)
@@ -83,6 +92,7 @@ func _build(title: String, subtitle: String, margins: Vector4) -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rows.add_child(scroll)
+	_scroll = scroll
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 10)
@@ -103,12 +113,31 @@ func _build(title: String, subtitle: String, margins: Vector4) -> void:
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
+## Puts something between the title and the scrolling body, where it stays put.
+func pin(control: Control) -> void:
+	_rows.add_child(control)
+	_rows.move_child(control, _scroll.get_index())
+
+
+## For a sheet with little to say: rises only so far, leaving `share` of the
+## screen above it.
+func keep_low(share: float) -> void:
+	_panel.anchor_top = share
+
+
+func scroll_to_top() -> void:
+	_scroll.scroll_vertical = 0
+
+
 func clear() -> void:
 	for child in body.get_children():
 		child.queue_free()
 
 
 func close() -> void:
+	if not is_in_group(GROUP):
+		return
+	remove_from_group(GROUP)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var tween := create_tween()
 	tween.tween_property(self, "modulate:a", 0.0, 0.15)

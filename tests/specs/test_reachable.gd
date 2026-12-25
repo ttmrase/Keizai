@@ -97,6 +97,48 @@ func run_in_tree(host: Node) -> void:
 	await _wait(0.4)
 	await _sweep("after the help sheet is closed")
 
+	# With the way back showing after something was followed, on every screen.
+	for tab in _shell.TABS:
+		_shell._on_dock("map" if tab["id"] != "map" else "god")
+		_shell.reveal({"tab": tab["id"]})
+		await _frames(5)
+		check(_reaches(_shell._back_chip), "the way back should be reachable on %s" % tab["label"])
+		await _sweep("on %s with a way back" % tab["label"])
+	_shell._on_dock("map")
+
+	# While the clock runs ahead a touch anywhere is the overlay's, except on the
+	# row that chooses what to run to.
+	SimClock.begin_seek(&"turning")
+	SimClock.running = false
+	await _frames(3)
+	for point: Vector2 in [Vector2(view.x * 0.5, view.y * 0.4), _shell._dock.get_global_rect().position]:
+		check_eq(_hit_at(point), _shell._seek, "the overlay should answer a touch at %s" % point)
+	check(_reaches(_shell._seek._pills.get_child(1)), "its choices should be reachable")
+	SimClock.running = true
+	SimClock.end_seek("limit")
+	_shell._news.dismiss()
+	var guard := 0
+	while _shell._seek.settling() and guard < 600:
+		await _frames(1)
+		guard += 1
+	await _wait(0.3)
+	await _sweep("after running ahead")
+
+	# Leaving, asked about: both answers can be given.
+	_shell.go_back()
+	await _frames(3)
+	for button in _buttons(_shell._exit.get_child(0)):
+		check(_reaches(button), "'%s' should be reachable" % button.text)
+	_shell.go_back()
+	await _frames(3)
+
+	# What the shell puts under a finger is big enough for one.
+	for button in _buttons(_shell._status) + _buttons(_shell._news_bar) + _buttons(_shell._dock):
+		check(button.size.y >= Palette.TOUCH_MIN, "'%s' should be at least %d tall, is %d"
+			% [_name_of(button), Palette.TOUCH_MIN, int(button.size.y)])
+	check(_shell._status.get_node("Rows/Top").get_combined_minimum_size().x <= 720.0 - 24.0,
+		"the status strip should fit the narrowest screen")
+
 	# After the title has lifted.
 	var title := TitleScreen.new()
 	frame.add_child(title)

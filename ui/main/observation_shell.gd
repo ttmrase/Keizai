@@ -25,12 +25,25 @@ const TABS := [
 
 ## A rupture this close is worth a mark on its tab.
 const BADGE_PRESSURE := 0.75
+## How many follows can be walked back. Nobody retraces more; a list that only
+## grew would be a slow leak in a game left running.
+const TRAIL_MAX := 12
+## The keys of a focus that name a thing rather than a screen (see `reveal`).
+const SUBJECT_KEYS: Array[String] = ["person", "org", "doctrine", "settlement", "war", "event"]
 
 var _screens: Dictionary = {}
 var _current_id: String = ""
 var _news: NewsFeed
 var _fx: FxLayer
 var _help: Sheet
+var _seek: SeekOverlay
+var _back_chip: ReturnChip
+var _exit: ExitPrompt
+## Where the reader was before each thing they followed, oldest first. Each is a
+## focus as `reveal` takes it, or only `{tab}` when the screen could not say more.
+var _trail: Array[Dictionary] = []
+## What the last follow arrived at, while the reader is still looking at it.
+var _arrived: Dictionary = {}
 
 @onready var _root: Control = $Root
 @onready var _status: Control = $Root/StatusBar
@@ -47,16 +60,29 @@ func _ready() -> void:
 		get_tree().node_added.connect(Touch.let_swipes_through)
 	_build_dock()
 	_status.speed_changed.connect(_on_speed_changed)
-	_status.oracle_requested.connect(show_tab.bind("god"))
+	_status.oracle_requested.connect(func(): reveal({"tab": "god"}))
 	_status.help_requested.connect(show_help)
 	# Ruptures take the screen wherever the reader is; headlines go to the bar
 	# above the dock, which covers nothing.
 	_news = NewsFeed.new()
 	_screen_host.add_child(_news)
-	_news.open_tab.connect(show_tab)
-	_news.reveal_requested.connect(reveal)
+	_news.follow_requested.connect(reveal)
 	_news.headline.connect(_news_bar.push)
 	_news_bar.followed.connect(_news.follow)
+	_back_chip = ReturnChip.new()
+	_root.add_child(_back_chip)
+	_root.move_child(_back_chip, _screen_host.get_index())
+	_back_chip.pressed.connect(step_back)
+	_seek = SeekOverlay.new()
+	add_child(_seek)
+	_seek.target_chosen.connect(begin_seek)
+	_news.passed.connect(_seek.show_headline)
+	_news.seek_again.connect(begin_seek)
+	_news_bar.skip_requested.connect(begin_seek)
+	_news_bar.skip_options_requested.connect(show_seek_options)
+	EventBus.seek_changed.connect(_on_seek_changed)
+	EventBus.world_reset.connect(_forget_trail)
+	EventBus.game_loaded.connect(_forget_trail)
 	_build_fx()
 	show_tab("map")
 
@@ -73,10 +99,12 @@ func _build_fx() -> void:
 			_fx.burst(Palette.ACCENT, &"sun")
 			_fx.rise("神威 +%d" % int(p["reward"]), Palette.ACCENT, _status.might_anchor()))
 	Oracle.feat_unlocked.connect(func(_feat: Dictionary):
+		if SimClock.seeking:
+			return
 		_fx.burst(Palette.ACCENT, &"scroll", _news_bar.global_position - global_position
 			+ Vector2(32, NewsBar.HEIGHT * 0.5), 0.3))
 	_news.chapter_closed.connect(func(chapter: Dictionary):
-		if is_visible_in_tree():
+		if is_visible_in_tree() and not SimClock.seeking:
 			_fx.caption("第%d章　%d〜%d年　閉幕" % [chapter["number"], chapter["start_year"],
 				chapter["end_year"]], chapter["title"]))
 	EventBus.world_reset.connect(func():
@@ -87,6 +115,10 @@ func _build_fx() -> void:
 			_fx.wash(item["colour"], 0.38, 0.9)
 			_fx.quake(0.4, 8.0))
 	EventBus.event_recorded.connect(func(e: HistoryEvent):
+		# Running ahead, the card at the end says what happened; a century of
+		# washes and captions fired at once would say nothing.
+		if SimClock.seeking:
+			return
 		# Somebody enters the histories: a light, their name across the screen,
 		# and the clock left running.
 		if e.event_type == HistoryEvent.EventType.GREATNESS and is_visible_in_tree():
@@ -109,7 +141,7 @@ func _build_fx() -> void:
 
 ## 「この画面の読み方」for whichever screen is open.
 func show_help() -> void:
-	if _help != null and is_instance_valid(_help):
+	if _help != null and is_instance_valid(_help) and _help.is_in_group(Sheet.GROUP):
 		_help.close()
 		return
 	_help = HelpSheet.open(self, _current_id)
@@ -126,8 +158,8 @@ func _build_dock() -> void:
 		button.glyph = tab["glyph"]
 		button.caption = tab["label"]
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size = Vector2(0, 66)
-		button.pressed.connect(show_tab.bind(tab["id"]))
+		button.custom_minimum_size = Vector2(0, 68)
+		button.pressed.connect(_on_dock.bind(tab["id"]))
 		_dock.add_child(button)
 	EventBus.power_recalculated.connect(_on_recalculated)
 	Oracle.prophecies_changed.connect(_sync_oracle_badge)
@@ -140,6 +172,12 @@ func _on_recalculated(tick: int) -> void:
 	# The power screen's memory of who has been rising is kept here, where it
 	# is fed whichever screen happens to be open.
 	PowerHistory.sample(tick)
+	# The marks on the dock cannot be seen while the clock runs ahead.
+	if not SimClock.seeking:
+		_sync_badges()
+
+
+func _sync_badges() -> void:
 	var close := false
 	for entry in Incidents.pressures():
 		if float(entry["pressure"]) >= BADGE_PRESSURE:
@@ -177,7 +215,7 @@ func show_tab(id: String) -> void:
 				if screen.has_signal("reveal_requested"):
 					screen.reveal_requested.connect(reveal)
 				if screen.has_signal("tab_requested"):
-					screen.tab_requested.connect(show_tab)
+					screen.tab_requested.connect(func(tab_id: String): reveal({"tab": tab_id}))
 				_screen_host.add_child(screen)
 				_screens[id] = screen
 				break
@@ -192,15 +230,350 @@ func show_tab(id: String) -> void:
 	_sync_dock()
 
 
-## Opens the family tree on a person or organization — wherever a screen or a
-## headline names somebody, this is how the reader follows them. The tree is
-## given a frame to take its size first, because it centres on what it opens.
-func reveal(id: StringName) -> void:
-	show_tab("lineage")
+# ------------------------------------------------- following, and coming back
+
+## Goes to whatever a headline, a portent or a button names, and remembers where
+## the reader was. `target` is a focus, or the bare id of a person, organization
+## or doctrine, which is opened in the family tree.
+##
+## A focus is a Dictionary with a screen and any of the things a screen might
+## show; every key is optional:
+##   tab         String      an id out of TABS; "lineage" if it is missing
+##   org         StringName  a house, guild, faction, state or faith
+##   person      StringName
+##   doctrine    StringName
+##   settlement  StringName  a town on the map
+##   event       StringName  the HistoryEvent it is about
+##   war         StringName  a WarState's war_id
+##
+## The screen gets it through two methods, neither of which it has to have:
+##   focus_on(focus: Dictionary) -> void     show this. Called a frame after the
+##       screen is shown, when it has its size. Keys it does not know, and ids
+##       that no longer exist, are to be ignored rather than complained of.
+##   current_focus() -> Dictionary           what it is showing now, in the same
+##       keys (`tab` is filled in here), so that coming back restores it. {} if
+##       nothing in particular.
+## And one for the back button:
+##   go_back(keep_record: bool) -> bool      close the topmost thing of its own
+##       that is open (a list, a picker, a detail panel); false if there was
+##       none. With `keep_record`, the record of what `current_focus` names is
+##       what the reader followed something to, and is not to be closed: the
+##       shell steps back from it instead. Anything lying over it still is.
+func reveal(target: Variant) -> void:
+	var focus := _as_focus(target)
+	var from := _here()
+	# From a screen to itself is only a step if it leads from one thing to
+	# another; otherwise the way back would lead to where the reader stands.
+	if focus["tab"] != _current_id or (_names_something(from) and _names_something(focus)
+			and not _same_subject(from, focus)):
+		_trail.append(from)
+		if _trail.size() > TRAIL_MAX:
+			_trail.pop_front()
+	_arrived = focus
+	await _go(focus)
+
+
+## Back to where the last follow was made from. False if nothing was followed.
+func step_back() -> bool:
+	if _trail.is_empty():
+		return false
+	var focus: Dictionary = _trail.pop_back()
+	_arrived = focus
+	_go(focus)
+	return true
+
+
+func _go(focus: Dictionary) -> void:
+	show_tab(focus["tab"])
+	# Once the screen has changed: how the way back is named depends on whether
+	# it leads off the screen now open.
+	_sync_back_chip()
+	if focus.size() <= 1:
+		return
+	# The screen is given a frame to take its size first, because it centres on
+	# what it opens.
 	await get_tree().process_frame
-	var lineage: Control = _screens.get("lineage")
-	if lineage != null and lineage.has_method("reveal"):
-		lineage.reveal(id)
+	var screen: Control = _screens.get(focus["tab"])
+	if screen == null or _current_id != focus["tab"]:
+		return
+	if screen.has_method("focus_on"):
+		screen.focus_on(focus)
+	elif screen.has_method("reveal"):
+		var id := _who_or_what(focus)
+		if id != &"":
+			screen.reveal(id)
+
+
+func _as_focus(target: Variant) -> Dictionary:
+	if target is Dictionary:
+		var focus: Dictionary = (target as Dictionary).duplicate()
+		if String(focus.get("tab", "")).is_empty():
+			focus["tab"] = "lineage"
+		return focus
+	var id := StringName(target)
+	var key := "org"
+	if Doctrines.get_doctrine(id) != null:
+		key = "doctrine"
+	elif GameState.get_person(id) != null:
+		key = "person"
+	return {"tab": "lineage", key: id}
+
+
+## Where the reader is standing, as a focus to come back to.
+func _here() -> Dictionary:
+	var out := {}
+	var screen: Control = _screens.get(_current_id)
+	if screen != null and screen.has_method("current_focus"):
+		out = screen.current_focus()
+	out["tab"] = _current_id
+	return out
+
+
+## The one id the family tree can open, for a screen that takes no focus.
+static func _who_or_what(focus: Dictionary) -> StringName:
+	for key: String in ["person", "org", "doctrine"]:
+		if focus.has(key):
+			return StringName(focus[key])
+	return &""
+
+
+static func _names_something(focus: Dictionary) -> bool:
+	return SUBJECT_KEYS.any(func(key: String): return focus.has(key))
+
+
+## Whether two focuses are about the same thing. A headline knows more of its
+## event than a screen says of itself (the war, and also the battle and the
+## town), so they are held against each other by the keys both have; with none in
+## common they are about different things.
+static func _same_subject(a: Dictionary, b: Dictionary) -> bool:
+	var shared := false
+	for key: String in SUBJECT_KEYS:
+		if a.has(key) and b.has(key):
+			if String(a[key]) != String(b[key]):
+				return false
+			shared = true
+	return shared
+
+
+func _sync_back_chip() -> void:
+	_back_chip.visible = not _trail.is_empty()
+	if _trail.is_empty():
+		return
+	var to: Dictionary = _trail.back()
+	# Back to another screen, its name says where; back to something else on this
+	# one, that thing's does.
+	var name_there := ""
+	if to["tab"] == _current_id:
+		var id := _who_or_what(to)
+		var person := GameState.get_person(id)
+		var org := GameState.get_organization(id)
+		var doctrine := Doctrines.get_doctrine(id)
+		if person != null:
+			name_there = person.full_name
+		elif org != null:
+			name_there = org.short_name()
+		elif doctrine != null:
+			name_there = doctrine.name
+		elif GameState.world.settlements.has(to.get("settlement", &"")):
+			name_there = GameState.world.settlements[to["settlement"]].display_name
+		else:
+			name_there = "ひとつ前"
+	if name_there.is_empty():
+		for tab in TABS:
+			if tab["id"] == to["tab"]:
+				name_there = tab["label"]
+	_back_chip.place = name_there
+
+
+func _forget_trail() -> void:
+	_trail.clear()
+	_arrived = {}
+	_sync_back_chip()
+
+
+## Choosing a tab is setting out afresh, not following something, so there is
+## nothing to come back to.
+func _on_dock(id: String) -> void:
+	_forget_trail()
+	show_tab(id)
+
+
+# -------------------------------------------------------------- the back button
+
+func _notification(what: int) -> void:
+	# Deferred: the tree is being walked while this is delivered, and nothing
+	# may be added to it until it has been.
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		go_back.call_deferred()
+
+
+## Escape is the back button of a keyboard.
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event.is_action_pressed(&"ui_cancel"):
+		get_viewport().set_input_as_handled()
+		go_back()
+
+
+## One press of the back button undoes one thing, the nearest first: whatever is
+## open over the screen, then the last step the reader followed, then the screen
+## itself for the map, and only from there is leaving asked about.
+##
+## It also answers for the title, which lies over this shell and has no way back
+## of its own: there a sheet is closed, and otherwise leaving is asked about.
+func go_back() -> void:
+	if SimClock.seeking:
+		SimClock.end_seek("cancelled")
+		return
+	# Meant for a seek that ended by itself a moment before.
+	if _seek.settling():
+		return
+	if is_instance_valid(_exit) and not _exit.is_queued_for_deletion():
+		_exit.answer(false)
+		return
+	if _close_dialog() or _close_sheet(false):
+		return
+	if not is_visible_in_tree():
+		_ask_to_leave()
+		return
+	if _news.dismiss() or _close_sheet(true):
+		return
+	var screen: Control = _screens.get(_current_id)
+	# The record a follow opened is closed by going back, not before it: one press
+	# for one step. A list opened over it since is still the nearer thing.
+	var untouched := not _trail.is_empty() and _same_subject(_here(), _arrived)
+	if screen != null and screen.has_method("go_back") and screen.go_back(untouched):
+		return
+	if step_back():
+		return
+	if _current_id != "map":
+		show_tab("map")
+		return
+	_ask_to_leave()
+
+
+## The naming and confirmation boxes are windows of their own.
+func _close_dialog() -> bool:
+	for node in get_tree().root.find_children("*", "AcceptDialog", true, false):
+		var dialog := node as AcceptDialog
+		if dialog.visible:
+			dialog.hide()
+			return true
+	return false
+
+
+## Closes the sheet on top: one opened by a screen lies under a news card, one
+## opened over the whole shell (or the title) above it.
+func _close_sheet(in_screen: bool) -> bool:
+	var top: Sheet = null
+	for node in get_tree().get_nodes_in_group(Sheet.GROUP):
+		var sheet := node as Sheet
+		if sheet.is_visible_in_tree() and _screen_host.is_ancestor_of(sheet) == in_screen:
+			top = sheet
+	if top == null:
+		return false
+	top.close()
+	return true
+
+
+func _ask_to_leave() -> void:
+	# Under the title no time has passed, and what is behind it may be a world
+	# that only stands in for one that could not be read: leave the save alone.
+	var saves := is_visible_in_tree() and SimClock.running
+	_exit = ExitPrompt.open(self, saves)
+	_exit.answered.connect(func(leave: bool):
+		if not leave:
+			return
+		if saves:
+			SaveManager.autosave()
+		get_tree().quit())
+
+
+# --------------------------------------------------------------- running ahead
+
+## 「次の転機まで」. Without a target, the one the reader chose last.
+func begin_seek(target: StringName = &"") -> void:
+	if target != &"":
+		UiSettings.set_seek_target(target)
+	else:
+		target = UiSettings.seek_target()
+	target = NewsFeed.seek_target_in_effect(target)
+	if SimClock.seeking:
+		SimClock.seek_target = target
+		_seek.sync_target()
+		return
+	SimClock.begin_seek(target)
+
+
+## What to stop for, asked for by holding the button down.
+func show_seek_options() -> void:
+	var sheet := Sheet.open(self, "どこまで進めるか", "選ぶとすぐに進み始め、次からも同じ行き先になる。")
+	sheet.keep_low(0.56)
+	move_child(_fx, get_child_count() - 1)
+	for target: Dictionary in NewsFeed.SEEK_TARGETS:
+		sheet.body.add_child(_seek_option(target, sheet))
+
+
+func _seek_option(target: Dictionary, sheet: Sheet) -> Control:
+	var chosen: bool = target["id"] == UiSettings.seek_target()
+	var idle: bool = target["id"] == &"oracle" and Oracle.prophecies.is_empty()
+	var card := Button.new()
+	card.focus_mode = Control.FOCUS_NONE
+	card.disabled = idle
+	card.custom_minimum_size = Vector2(0, 116)
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var box := StyleBoxFlat.new()
+		box.bg_color = Palette.PANEL_RAISED if state != "pressed" else Palette.LINE
+		box.border_color = Palette.ACCENT if chosen else Palette.LINE
+		box.set_border_width_all(2 if chosen else 1)
+		box.set_corner_radius_all(12)
+		card.add_theme_stylebox_override(state, box)
+	var row := HBoxContainer.new()
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 18
+	row.offset_right = -18
+	row.add_theme_constant_override("separation", 16)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.modulate.a = 0.5 if idle else 1.0
+	card.add_child(row)
+	var icon := GlyphIcon.make(target["glyph"], Palette.ACCENT, 34)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(icon)
+	var words := VBoxContainer.new()
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(words)
+	words.add_child(Palette.label(target["label"], Palette.FONT_TITLE, Palette.TEXT))
+	var hint := Palette.label("まだ未来を告げていない。神託を下すと選べる。" if idle else target["hint"],
+		Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	words.add_child(hint)
+	for child: Control in words.get_children():
+		child.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.pressed.connect(func():
+		sheet.close()
+		begin_seek(target["id"]))
+	return card
+
+
+## The world is not drawn while it runs ahead: every screen here refreshes only
+## while it can be seen, so hiding them is what keeps them from rebuilding for
+## seasons nobody will look at. The open one is brought up to date at the end.
+func _on_seek_changed(active: bool, reason: String) -> void:
+	if active:
+		for node in get_tree().get_nodes_in_group(Sheet.GROUP):
+			if is_ancestor_of(node):
+				(node as Sheet).close()
+		_root.visible = false
+		_seek.begin()
+		return
+	# Ended by the world rather than by a hand: one may be on its way.
+	_seek.finish(reason in ["found", "limit"])
+	_root.visible = true
+	_sync_badges()
+	var active_screen: Control = _screens.get(_current_id)
+	if active_screen != null and active_screen.has_method("on_shown"):
+		active_screen.on_shown()
 
 
 func _sync_dock() -> void:

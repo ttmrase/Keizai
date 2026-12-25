@@ -110,8 +110,12 @@ func _draw() -> void:
 				var font := get_theme_default_font()
 				var at: Vector2 = effect["origin"] + Vector2(0, -54.0 * _ease_out(u))
 				var alpha := 1.0 - u * u
-				draw_string(font, at + Vector2(1, 2), effect["text"], HORIZONTAL_ALIGNMENT_LEFT,
-					-1, 26, Color(0, 0, 0, 0.6 * alpha))
+				# On a dark tab of its own: it rises over whatever is there.
+				var width := font.get_string_size(effect["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+				var tab := StyleBoxFlat.new()
+				tab.bg_color = Color(0.03, 0.025, 0.02, 0.8 * alpha)
+				tab.set_corner_radius_all(10)
+				draw_style_box(tab, Rect2(at + Vector2(-12, -29), Vector2(width + 24, 40)))
 				draw_string(font, at, effect["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 26,
 					Color(effect["colour"], alpha))
 
@@ -171,9 +175,9 @@ func _draw_caption(effect: Dictionary, u: float) -> void:
 	var open := _ease_out(minf(u / 0.25, 1.0))
 	var kicker: String = effect["kicker"]
 	var title: String = effect["title"]
-	var kicker_width := font.get_string_size(kicker, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+	var kicker_width := font.get_string_size(kicker, HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_TITLE - 2).x
 	draw_string(font, Vector2((size.x - kicker_width) * 0.5, band.position.y + 40), kicker,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(colour, alpha))
+		HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_TITLE - 2, Color(colour, alpha))
 	var title_size := 40
 	var title_width := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
 	if title_width > size.x - 48.0:

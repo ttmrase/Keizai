@@ -7,6 +7,7 @@ extends Button
 
 ## A real gain (a prophecy paying out, not the yearly trickle) lights the chip.
 const GAIN_WORTH_SHOWING := 5.0
+const DRAWN_HEIGHT := 50.0
 
 var _last := -1.0
 var _glow := 0.0
@@ -15,7 +16,7 @@ var _glow := 0.0
 func _ready() -> void:
 	flat = true
 	focus_mode = Control.FOCUS_NONE
-	custom_minimum_size = Vector2(98, 44)
+	custom_minimum_size = Vector2(98, Palette.TOUCH_MIN)
 	_last = Oracle.might
 	set_process(false)
 	Oracle.might_changed.connect(_on_might)
@@ -40,7 +41,8 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	var rect := Rect2(Vector2(2, 2), size - Vector2(4, 4))
+	# Drawn shorter than the area that answers a finger.
+	var rect := Rect2(2, (size.y - DRAWN_HEIGHT) * 0.5, size.x - 4, DRAWN_HEIGHT)
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color(Palette.ACCENT, (0.16 if button_pressed or is_hovered() else 0.1)
 		+ 0.45 * _glow)
@@ -50,19 +52,17 @@ func _draw() -> void:
 	box.set_border_width_all(1)
 	box.set_corner_radius_all(int(rect.size.y * 0.5))
 	draw_style_box(box, rect)
-	Glyph.draw(self, &"sparkle", Vector2(rect.position.x + 20, rect.get_center().y - 5), 18,
+	Glyph.draw(self, &"sparkle", Vector2(rect.position.x + 20, rect.get_center().y - 6), 20,
 		Palette.ACCENT)
 	var font := get_theme_default_font()
 	var value := "∞" if Oracle.free_mode() else "%d" % int(Oracle.might)
 	draw_string(font, Vector2(rect.position.x + 34, rect.get_center().y + 2), value,
-		HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 40, 19, Palette.ACCENT)
+		HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 40, 22, Palette.ACCENT)
 	# One pip per prophecy slot: lit while a prophecy is waiting.
 	for i in Oracle.MAX_ACTIVE:
 		var lit := i < Oracle.prophecies.size()
-		var centre := Vector2(rect.position.x + 14 + i * 9, rect.end.y - 8)
+		var centre := Vector2(rect.get_center().x + (i - (Oracle.MAX_ACTIVE - 1) * 0.5) * 14, rect.end.y - 11)
 		if lit:
-			draw_circle(centre, 3.2, Palette.ACCENT)
+			draw_circle(centre, 3.8, Palette.ACCENT)
 		else:
-			draw_arc(centre, 3.0, 0, TAU, 12, Color(Palette.ACCENT, 0.45), 1.0)
-	draw_string(font, Vector2(rect.position.x + 42, rect.end.y - 3), "神威",
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Palette.TEXT_MUTED)
+			draw_arc(centre, 3.6, 0, TAU, 12, Color(Palette.ACCENT, 0.45), 1.0)

@@ -125,6 +125,28 @@ func on_shown() -> void:
 	_rebuild()
 
 
+## Who is open in the chart, so the shell can bring the reader back to them.
+func current_focus() -> Dictionary:
+	var id: StringName = _graph.selected_id
+	if _mode == Mode.GREATS or id == &"" or not _detail.visible:
+		return {}
+	return {"person" if GameState.get_person(id) != null else
+		("org" if GameState.get_organization(id) != null else "doctrine"): id}
+
+
+## The back button: closes the search results, then the record.
+func go_back(keep_record: bool = false) -> bool:
+	if _results.visible:
+		_results.visible = false
+		return true
+	if _detail.visible and not keep_record:
+		_graph.selected_id = &""
+		_graph.queue_redraw()
+		_detail.visible = false
+		return true
+	return false
+
+
 func _show_greats() -> void:
 	_mode = Mode.GREATS
 	_sync_modes()

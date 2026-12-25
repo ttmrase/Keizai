@@ -33,6 +33,16 @@ const VELLUM := Color("3a3326")
 const VELLUM_LIGHT := Color("54493a")
 const INK := Color("1a1610")
 
+## Sizes, in screen units. The screen is 720 units wide on a phone of about 360
+## dp, so two units are one dp: 16 is the smallest thing that can be read at
+## arm's length, and a finger needs 64 to land. A mark may be drawn smaller than
+## it is touched — the area that answers is what must not shrink.
+const FONT_CAPTION := 16
+const FONT_BODY := 18
+const FONT_TITLE := 22
+const FONT_HEAD := 26
+const TOUCH_MIN := 64
+
 
 static func for_kind(kind: int) -> Color:
 	match kind:
@@ -95,3 +105,33 @@ static func style_pill(button: Button, active: bool) -> void:
 	button.add_theme_color_override("font_focus_color", ink)
 	button.add_theme_color_override("font_pressed_color", INK)
 	button.add_theme_color_override("font_hover_pressed_color", INK)
+
+
+## A button that answers a question — on a banner, a sheet, a prompt: gold for
+## the answer most readers want, raised panel for the others.
+static func style_action(button: Button, primary: bool) -> void:
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, TOUCH_MIN)
+	button.add_theme_font_size_override("font_size", FONT_BODY + 1)
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var box := StyleBoxFlat.new()
+		box.bg_color = ACCENT if primary else PANEL_RAISED
+		if state == "pressed":
+			box.bg_color = box.bg_color.darkened(0.2)
+		box.set_corner_radius_all(10)
+		box.content_margin_left = 14
+		box.content_margin_right = 14
+		button.add_theme_stylebox_override(state, box)
+	var ink := INK if primary else TEXT
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		button.add_theme_color_override(state, ink)
+
+
+## A line of text in the size and colour asked for: the three lines every label
+## built in code otherwise repeats.
+static func label(text: String, font_size: int, colour: Color) -> Label:
+	var out := Label.new()
+	out.text = text
+	out.add_theme_font_size_override("font_size", font_size)
+	out.add_theme_color_override("font_color", colour)
+	return out

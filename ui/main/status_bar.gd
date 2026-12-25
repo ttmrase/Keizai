@@ -29,14 +29,15 @@ func _ready() -> void:
 	# The date sits over a line naming the realm, so the two read as one.
 	var when := VBoxContainer.new()
 	when.add_theme_constant_override("separation", -4)
+	when.alignment = BoxContainer.ALIGNMENT_CENTER
 	when.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var top: HBoxContainer = _date.get_parent()
 	top.add_child(when)
 	top.move_child(when, 0)
 	_date.reparent(when)
-	_date.add_theme_font_size_override("font_size", 24)
+	_date.add_theme_font_size_override("font_size", Palette.FONT_HEAD)
 	_realm = Label.new()
-	_realm.add_theme_font_size_override("font_size", 13)
+	_realm.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
 	_realm.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 	_realm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_realm.clip_text = true
@@ -50,7 +51,7 @@ func _ready() -> void:
 	help.pressed.connect(func(): help_requested.emit())
 	top.add_child(help)
 	top.move_child(help, 2)
-	top.add_theme_constant_override("separation", 6)
+	top.add_theme_constant_override("separation", 2)
 
 	_speed_row.add_theme_constant_override("separation", 0)
 	for i in SPEEDS.size():
@@ -58,23 +59,26 @@ func _ready() -> void:
 		button.arrows = i
 		button.first = i == 0
 		button.last = i == SPEEDS.size() - 1
-		button.custom_minimum_size = Vector2(54, 44)
+		button.custom_minimum_size = Vector2(58, Palette.TOUCH_MIN)
 		button.pressed.connect(_on_speed_pressed.bind(i))
 		_speed_row.add_child(button)
 		_speed_buttons.append(button)
 
 	EventBus.tick_advanced.connect(_on_tick)
-	EventBus.speed_changed.connect(_sync_speed_buttons)
+	EventBus.speed_changed.connect(_on_clock_changed)
+	# Not kept up while the clock runs ahead: nobody can see it then.
+	EventBus.seek_changed.connect(func(active: bool, _reason: String): if not active: _refresh())
 	EventBus.game_loaded.connect(_on_world_changed)
 	EventBus.world_reset.connect(_on_world_changed)
 	_sync_speed_buttons(SimClock.time_scale)
 	_refresh()
 
 
-## Where the might is shown, in the shell's coordinates: gains rise from here.
+## Below the might, in the shell's coordinates: gains rise from here and come to
+## rest against its lower edge.
 func might_anchor() -> Vector2:
 	return _might.global_position - get_parent().get_parent().global_position \
-		+ Vector2(4, _might.size.y + 74)
+		+ Vector2(-8, _might.size.y + 88)
 
 
 func _on_world_changed() -> void:
@@ -98,8 +102,15 @@ func _sync_speed_buttons(scale: float) -> void:
 
 func _on_tick(tick: int) -> void:
 	# The strip only needs to keep up with the eye, not with the simulation.
-	if tick % 4 == 0:
+	if tick % 4 == 0 and not SimClock.seeking:
 		_refresh()
+
+
+## Stopping the clock is how a reader looks closely, so what they stop on is
+## brought up to the season rather than left at the last year's reading.
+func _on_clock_changed(scale: float) -> void:
+	_sync_speed_buttons(scale)
+	_refresh()
 
 
 func _refresh() -> void:
@@ -107,7 +118,7 @@ func _refresh() -> void:
 	_date.text = "%d年" % SimClock.year()
 	var realm := HouseRank.dominant_realm()
 	var form := PolityFormEvaluator.form_of(realm) if realm != null else null
-	_realm.text = "%s　・　人口 %s" % [
+	_realm.text = "%s・人口%s" % [
 		form.display_name if form != null else (realm.display_name if realm != null else "国なき世"),
 		_compact(w.global_population)]
 	# A country at war says so before anything else; a divided one at peace says
@@ -115,11 +126,11 @@ func _refresh() -> void:
 	var polities := GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM).size()
 	if not CivilWar.wars().is_empty():
 		var war: WarState = CivilWar.wars()[0]
-		_realm.text = "交戦中 %d年目　・　%s" % [war.years(SimClock.current_tick) + 1, _realm.text]
+		_realm.text = "交戦%d年目・%s" % [war.years(SimClock.current_tick) + 1, _realm.text]
 		_realm.add_theme_color_override("font_color", Palette.DANGER.lightened(0.25))
 	else:
 		if polities > 1:
-			_realm.text = "%d国分立　・　%s" % [polities, _realm.text]
+			_realm.text = "%d国分立・%s" % [polities, _realm.text]
 		_realm.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 
 	_set_gauge(0, "魔物", &"claw", w.global_monster_threat_level,

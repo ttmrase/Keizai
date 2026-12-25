@@ -64,6 +64,17 @@ func on_shown() -> void:
 	_frame()
 
 
+## The back button: closes the family's record.
+func go_back(keep_record: bool = false) -> bool:
+	if keep_record or not _detail.visible:
+		return false
+	_selected_id = &""
+	_settle_lit()
+	_detail.visible = false
+	_canvas.queue_redraw()
+	return true
+
+
 func _on_recalculated(_tick: int) -> void:
 	if is_visible_in_tree():
 		_refresh()
