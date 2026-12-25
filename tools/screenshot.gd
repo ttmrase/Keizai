@@ -11,6 +11,8 @@ extends Node
 ##   xvfb-run -a --server-args="-screen 0 720x1600x24" godot --path . \
 ##     --resolution 720x1600 res://tools/Screenshot.tscn -- --phone --out=/tmp/shots
 ##
+## --only=lineage draws the 系譜 tab and nothing else, for working on it.
+##
 ## --cache keeps the fast-forwarded world between runs, so looking at a change
 ## to a screen does not mean waiting for six centuries again.
 
@@ -27,6 +29,7 @@ var _ticks := 1600
 var _seed := 20260908
 var _phone := false
 var _cache := false
+var _only := ""
 
 
 func _ready() -> void:
@@ -37,6 +40,8 @@ func _ready() -> void:
 			_ticks = int(arg.split("=")[1])
 		elif arg.begins_with("--seed="):
 			_seed = int(arg.split("=")[1])
+		elif arg.begins_with("--only="):
+			_only = arg.split("=")[1]
 		elif arg == "--phone":
 			_phone = true
 		elif arg == "--cache":
@@ -76,6 +81,16 @@ func _ready() -> void:
 		frame.add_child(bars)
 	await get_tree().process_frame
 	await get_tree().process_frame
+
+	if _only == "lineage":
+		await _capture_lineage(shell)
+		await _capture_uji(shell)
+		await _capture_portraits(shell)
+		await _capture_greats(shell)
+		await _capture_offices_quarrels_doctrines(shell)
+		await _capture_sheets(shell)
+		get_tree().quit(0)
+		return
 
 	# The title over everything, and the first card of the guide.
 	var title := TitleScreen.new()
@@ -246,67 +261,7 @@ func _ready() -> void:
 		chronicle._on_house_button()          # back to the whole world
 		await _settle()
 
-	# The lineage screen is worth two shots: institutions and people.
-	shell.show_tab("lineage")
-	await _settle()
-	var lineage: Control = shell._screens["lineage"]
-	lineage._show_people()
-	await _settle_portraits(lineage._graph)
-	await _capture("%s/lineage_people.png" % _out_dir)
-
-	# Families are their own screen now, so it gets its own shot.
-	lineage._show_houses()
-	await _settle()
-	await _capture("%s/lineage_houses_opening.png" % _out_dir)
-	# Opened on a family that broke away from another, so the sheet shows why.
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		if house.founding_tick > 0 and house.parent_org_id != &"":
-			lineage._graph.selected_id = house.org_id
-			lineage._show_detail(house.org_id)
-			lineage._graph.center_on_node(house.org_id)
-			break
-	await _settle()
-	await _capture("%s/lineage_houses.png" % _out_dir)
-
-	# That same family on its own: who carries the name, and who married into it.
-	lineage._open_house_tree()
-	lineage._toggle_scope()          # everyone, not just the heads
-	await _settle_portraits(lineage._graph)
-	await _capture("%s/lineage_house_tree.png" % _out_dir)
-	lineage._toggle_scope()
-
-	lineage._show_all_people()
-	await _settle()
-
-	# The whole family at once: every house on one chart, joined by marriage.
-	lineage._graph.clear_focus()
-	lineage._update_focus_note()
-	await _settle_portraits(lineage._graph)
-	await _capture("%s/lineage_all_people.png" % _out_dir)
-
-	# And one focused on a single figure, which is how it is normally read.
-	var subject := &""
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		if p.ever_held_office() and not p.children_ids.is_empty():
-			subject = id
-			break
-	if subject != &"":
-		lineage._graph.focus_on(subject)
-		lineage._show_detail(subject)
-		lineage._update_focus_note()
-		await _settle_portraits(lineage._graph)
-		await _capture("%s/lineage_focus.png" % _out_dir)
-
-	# And the chart a long press opens: one line of descent, with each generation
-	# of it shown beside its own brothers and sisters.
-	var kin_subject := _somebody_with_relatives()
-	if kin_subject != &"":
-		lineage._on_node_long_pressed(kin_subject)
-		await _settle_portraits(lineage._graph)
-		await _capture("%s/lineage_kin.png" % _out_dir)
-	lineage._graph.clear_focus()
-	lineage._update_focus_note()
+	await _capture_lineage(shell)
 
 	# The relations field, with a house picked out so the sheet is showing.
 	shell.show_tab("relations")
@@ -356,6 +311,7 @@ func _ready() -> void:
 	await _capture_greats(shell)
 	await _capture_offices_quarrels_doctrines(shell)
 	await _capture_sagas(shell)
+	await _capture_sheets(shell)
 	await _capture_war(shell)
 	await _capture_worlds(shell, frame, margins)
 
@@ -432,6 +388,122 @@ func _lately() -> Array:
 	return []
 
 
+## 系譜: the charts as they open, a family's own and a person's own.
+func _capture_lineage(shell: Control) -> void:
+	shell.show_tab("lineage")
+	await _settle()
+	var lineage: Control = shell._screens["lineage"]
+	var graph: LineageGraphView = lineage._graph
+	lineage._show_institutions()
+	await _settle()
+	await _capture("%s/lineage.png" % _out_dir)
+	lineage._open_picker()
+	await _settle()
+	await _capture("%s/lineage_kinds.png" % _out_dir)
+	lineage._close_results()
+	lineage._show_all_people()
+	await _settle_portraits(graph)
+	await _capture("%s/lineage_people.png" % _out_dir)
+	lineage._offer_names()
+	await _settle()
+	await _capture("%s/lineage_names.png" % _out_dir)
+	lineage._run_search("ア")
+	await _settle()
+	await _capture("%s/lineage_search.png" % _out_dir)
+	lineage._run_search("だれでもない")
+	await _settle()
+	await _capture("%s/lineage_search_none.png" % _out_dir)
+	lineage._close_results()
+
+	lineage._show_houses()
+	await _settle()
+	await _capture("%s/lineage_houses_opening.png" % _out_dir)
+	# Opened on a family that broke away from another, so the sheet shows why.
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if house.founding_tick > 0 and house.parent_org_id != &"" and house.is_noble():
+			graph.selected_id = house.org_id
+			lineage._show_detail(house.org_id)
+			graph.center_on_node(house.org_id)
+			break
+	await _settle()
+	await _capture("%s/lineage_houses.png" % _out_dir)
+
+	# That same family on its own: who carries the name, and who married into it.
+	lineage._open_house_tree()
+	lineage._toggle_scope()          # with their households, not just the heads
+	await _settle_portraits(graph)
+	await _capture("%s/lineage_house_tree.png" % _out_dir)
+	while lineage._reach_button.visible:
+		lineage._reach_button.pressed.emit()
+	await _settle_portraits(graph)
+	await _capture("%s/lineage_house_tree_back.png" % _out_dir)
+	lineage._toggle_scope()
+	lineage._show_all_people()
+	await _settle()
+
+	# The chart a long press opens, and the same taken further back.
+	var kin_subject := _somebody_with_relatives()
+	if kin_subject != &"":
+		lineage._on_node_long_pressed(kin_subject)
+		await _settle_portraits(graph)
+		await _capture("%s/lineage_kin.png" % _out_dir)
+		lineage._detail.close()
+		graph.set_zoom_about(0.45, graph.size * Vector2(0.5, 0.5))
+		await _settle_portraits(graph)
+		await _capture("%s/lineage_kin_far.png" % _out_dir)
+		graph.set_zoom_about(0.8, graph.size * Vector2(0.5, 0.5))
+		lineage._reach_button.pressed.emit()
+		await get_tree().create_timer(0.4).timeout
+		await _settle_portraits(graph)
+		await _capture("%s/lineage_kin_back.png" % _out_dir)
+	graph.clear_focus()
+	lineage._update_focus_note()
+
+
+## The sheet at each height, for a ruler, an ordinary person, a house, a state
+## and a doctrine.
+func _capture_sheets(shell: Control) -> void:
+	shell._on_dock("lineage")
+	await _settle()
+	var lineage: Control = shell._screens["lineage"]
+	var realm := HouseRank.dominant_realm()
+	var plain := &""
+	var called := &""
+	var house: Organization = null
+	for id: StringName in GameState.people:
+		var p := GameState.get_person(id)
+		if p.role_history.is_empty() and p.office_history.is_empty() and p.children_ids.size() >= 2 and p.birth_tick > 400:
+			plain = id
+		if Biography.epithet_word(id) == "返り討ちの" or (called == &"" and Biography.epithet_word(id) != ""):
+			called = id
+	for h in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if h.is_noble() and (house == null or h.power_score > house.power_score):
+			house = h
+	var subjects := {"ruler": realm.leader_person_id, "plain": plain, "called": called, "house": house.org_id,
+		"state": realm.org_id}
+	if not Doctrines.all().is_empty():
+		subjects["doctrine"] = Doctrines.all()[0].doctrine_id
+	for name: String in subjects:
+		if subjects[name] == &"":
+			continue
+		lineage.reveal(subjects[name])
+		var sheet: DetailSheet = lineage._detail
+		for stage: int in [DetailSheet.Stage.PEEK, DetailSheet.Stage.HALF, DetailSheet.Stage.FULL]:
+			sheet.set_stage(stage)
+			await get_tree().create_timer(0.35).timeout
+			await _settle_portraits(lineage._graph)
+			await _capture("%s/sheet_%s_%d.png" % [_out_dir, name, stage])
+		for section: Dictionary in sheet._sections.slice(1):
+			sheet.set_chip(section["id"])
+			await _settle()
+			await _capture("%s/sheet_%s_%s.png" % [_out_dir, name, section["id"]])
+		sheet.set_chip(sheet._sections[0]["id"])
+		sheet.set_stage(DetailSheet.Stage.PEEK)
+	lineage._detail.close()
+	lineage._show_institutions()
+	await _settle()
+
+
 ## 氏: the families screen narrowed to one, and the chronicle followed by it.
 func _capture_uji(shell: Control) -> void:
 	shell.show_tab("lineage")
@@ -475,8 +547,8 @@ func _capture_uji(shell: Control) -> void:
 	await _settle()
 
 
-## 肖像: the family chart close enough to look somebody in the face, everybody
-## at once at three distances, and somebody picked out of the crowd.
+## 肖像: the family chart close enough to look somebody in the face, and somebody
+## picked out of it.
 func _capture_portraits(shell: Control) -> void:
 	shell.show_tab("lineage")
 	await _settle()
@@ -487,19 +559,11 @@ func _capture_portraits(shell: Control) -> void:
 	graph.set_zoom_about(1.7, graph.size * Vector2(0.5, 0.56))
 	await _settle_portraits(graph)
 	await _capture("%s/portraits_close.png" % _out_dir)
-	lineage._toggle_scope()          # everyone, not just the heads
-	await _settle_portraits(graph)
-	await _capture("%s/portraits_everyone.png" % _out_dir)
-	for zoom: float in [0.6, 0.35, 0.2]:
-		graph.set_zoom_about(zoom, graph.size * Vector2(0.5, 0.56))
-		await _settle_portraits(graph)
-		await _capture("%s/portraits_everyone_%d.png" % [_out_dir, int(zoom * 100.0)])
 	graph.frame_opening()
 	graph.canvas_tapped.emit(graph._positions[graph.opening_id] + graph._card * 0.5)
 	await get_tree().create_timer(0.4).timeout
 	await _settle_portraits(graph)
 	await _capture("%s/portraits_chosen.png" % _out_dir)
-	lineage._toggle_scope()
 	await _settle()
 
 
@@ -522,6 +586,12 @@ func _capture_greats(shell: Control) -> void:
 	lineage._show_greats()
 	await _settle()
 	await _capture("%s/lineage_greats.png" % _out_dir)
+	shell.show_help()
+	for i in 20:
+		await get_tree().process_frame
+	await _capture("%s/help_lineage.png" % _out_dir)
+	shell.show_help()
+	await _settle()
 	lineage._show_institutions()
 	await _settle()
 

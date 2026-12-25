@@ -38,7 +38,8 @@ static func step(tick: int) -> void:
 
 static func _step_deaths(tick: int) -> void:
 	var rng := RngService.stream(&"demography")
-	var mortality_mod := _mortality_modifier()
+	var burdens := {}
+	var mortality_mod := _mortality_modifier(burdens)
 	# Snapshot first: recording a death mutates state through HistoryLog.
 	var living := GameState.living_people()
 	for p in living:
@@ -49,30 +50,62 @@ static func _step_deaths(tick: int) -> void:
 		annual *= mortality_mod
 		var per_tick: float = annual / float(SimConfig.TICKS_PER_YEAR)
 		if age >= SimConfig.MAX_AGE_YEARS or rng.randf() < per_tick:
-			_record_death(p, tick, age)
+			_record_death(p, tick, age, _cause_of(p, tick, age, burdens))
 
 
-static func _mortality_modifier() -> float:
+## `burdens`, if given, is filled with what each hardship adds: famine, monsters,
+## unrest, and a calamity by its name.
+static func _mortality_modifier(burdens: Dictionary = {}) -> float:
 	var world: WorldState = GameState.world
 	var mod := 1.0
 	# Famine and monsters kill the famous too, just more slowly than the poor.
 	mod += world.global_unrest * 0.4
 	mod += world.global_monster_threat_level * 0.5
+	burdens["unrest"] = world.global_unrest * 0.4
+	burdens["monsters"] = world.global_monster_threat_level * 0.5
 	if world.global_harvest_modifier < 0.6:
 		mod += (0.6 - world.global_harvest_modifier) * 1.2
+		burdens["famine"] = (0.6 - world.global_harvest_modifier) * 1.2
 	for inst in world.active_disasters:
 		var def := ContentRegistry.get_disaster(inst.definition_id)
 		if def != null and def.effects.has("mortality"):
 			mod += float(def.effects["mortality"]) * inst.magnitude * 0.5
+			var name := String(inst.definition_id)
+			burdens[name] = float(burdens.get(name, 0.0)) \
+				+ float(def.effects["mortality"]) * inst.magnitude * 0.5
 	return clampf(mod, 0.2, MAX_MORTALITY_MODIFIER)
 
 
-static func _record_death(p: NotableIndividual, tick: int, age: int) -> void:
+## Which hardship a death is put down to, or "" for the ordinary run of things.
+##
+## A hardship that makes a season half as deadly again is behind a third of that
+## season's deaths, and which third is settled by a hash of who and when: a draw
+## from the stream here would shift every later one. The old die of being old.
+const OLD_AGE := 60
+
+static func _cause_of(p: NotableIndividual, tick: int, age: int, burdens: Dictionary) -> String:
+	if age >= OLD_AGE:
+		return ""
+	var total := 1.0
+	for name: String in burdens:
+		total += float(burdens[name])
+	var at := float(ChronicleText.variant(10000, tick, p.person_id, "cause")) / 10000.0 * total
+	for name: String in burdens:
+		at -= float(burdens[name])
+		if at < 0.0:
+			return name
+	return ""
+
+
+static func _record_death(p: NotableIndividual, tick: int, age: int, cause := "") -> void:
+	var payload := {"age": age, "service": Retainers.serves(p)}
+	if cause != "":
+		payload["cause"] = cause
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.DEATH,
 		tick,
-		ChronicleText.death(p, age, tick),
-		{"age": age, "service": Retainers.serves(p)},
+		ChronicleText.death(p, age, tick, cause),
+		payload,
 		&"",
 		p.person_id,
 		p.birth_event_id)

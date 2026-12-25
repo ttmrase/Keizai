@@ -18,6 +18,15 @@ extends GenealogySource
 
 var house_id: StringName = &""
 
+## How many of the house's heads the chart goes back, each with whoever they
+## married and their children; 0 for everybody who was ever of it. A great family
+## has seven hundred people and thirty of them to a generation, which is a chart
+## twenty screens wide; the households of its heads are one or two, however far
+## back they are taken.
+var heads_shown := 0
+## How many it opens with, and how many more a press adds.
+const HEADS_AT_ONCE := 4
+
 
 func members() -> Array[StringName]:
 	var out: Array[StringName] = []
@@ -43,7 +52,52 @@ func members() -> Array[StringName]:
 
 
 func all_ids() -> Array[StringName]:
-	return members()
+	if heads_shown <= 0:
+		return members()
+	var inside := {}
+	for id in members():
+		inside[id] = true
+	var out: Array[StringName] = []
+	var seen := {}
+	for head_id in _heads(inside).slice(0, heads_shown):
+		var household: Array[StringName] = [head_id]
+		household.append_array(spouses(head_id))
+		household.append_array(children(head_id))
+		for id in household:
+			if inside.has(id) and not seen.has(id):
+				seen[id] = true
+				out.append(id)
+	return out
+
+
+## Whoever led the house and is still of it, the latest first.
+func _heads(inside: Dictionary) -> Array[StringName]:
+	var out: Array[StringName] = []
+	for entry: Dictionary in GameState.leader_roll(house_id):
+		var id: StringName = (entry["person"] as NotableIndividual).person_id
+		if inside.has(id):
+			# Somebody who came back to the seat stands where they last held it.
+			out.erase(id)
+			out.append(id)
+	out.reverse()
+	return out
+
+
+## The earliest head the chart holds, while it holds only some.
+func earliest_shown() -> StringName:
+	var heads := _all_heads()
+	return heads[mini(heads_shown, heads.size()) - 1] if heads_shown > 0 and not heads.is_empty() else &""
+
+
+func can_reach_back() -> bool:
+	return heads_shown > 0 and _all_heads().size() > heads_shown
+
+
+func _all_heads() -> Array[StringName]:
+	var inside := {}
+	for id in members():
+		inside[id] = true
+	return _heads(inside)
 
 
 ## The heads of this house, in the order they held it. A family of two hundred
@@ -76,12 +130,4 @@ func roots() -> Array[StringName]:
 
 
 func search(query: String) -> Array[StringName]:
-	var needle := query.strip_edges()
-	if needle.is_empty():
-		return []
-	var out: Array[StringName] = []
-	for id in members():
-		var p := GameState.get_person(id)
-		if p != null and p.full_name.contains(needle):
-			out.append(id)
-	return out
+	return _found_among(members(), query)

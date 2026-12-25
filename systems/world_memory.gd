@@ -63,3 +63,14 @@ static func forget() -> void:
 	Portrait._first_titles = {}
 	Portrait._world = null
 	Portrait._world_seed = -1
+	LifeIndex._world = null
+	LifeIndex._log = [] as Array[HistoryEvent]
+	LifeIndex._read = 0
+	LifeIndex._of_person = {}
+	LifeIndex._of_house = {}
+	LifeIndex._renamed = &""
+	LifeIndex._ranks_folded = -(1 << 60)
+	Biography._world = null
+	Biography._at = []
+	Biography._lives = {}
+	Biography._epithets = {}

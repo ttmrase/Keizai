@@ -564,9 +564,12 @@ func _check_a_persons_own_chart_stops_one_step_out() -> void:
 	for uncle_id in grandfather.children_ids:
 		check(rows.has(uncle_id), "aunts and uncles stand beside the father")
 
-	# The rule the whole chart rests on: everyone drawn is on the line, a child
-	# of somebody on it, or married to somebody on it. Nobody is two steps out.
+	# The rule the whole chart rests on: everyone drawn is on the line, up or
+	# down, a child of somebody on it, or married to somebody on it. Nobody is two
+	# steps out.
 	var on_the_line := {}
+	for child_id in GameState.get_person(subject).children_ids:
+		on_the_line[child_id] = true
 	var walk: Array[StringName] = [subject]
 	while not walk.is_empty():
 		var current: StringName = walk.pop_back()

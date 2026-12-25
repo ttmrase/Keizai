@@ -103,20 +103,36 @@ func overline(id: StringName) -> String:
 	return HouseNaming.uji_label(org.uji_id)
 
 
+func title(id: StringName) -> String:
+	var org := GameState.get_organization(id)
+	return org.formal_name() if org != null else String(id)
+
+
+## What fits beside a shield and a fold button: how high it stands and how
+## strong it is. A family holding an office says so by the seal in its corner.
 func sublabel(id: StringName) -> String:
 	var org := GameState.get_organization(id)
 	if org == null:
 		return ""
 	if not org.is_active():
-		return "%s・断絶" % Palette.kind_label(org.kind)
+		return "%s〜%s・絶" % [ChronicleText.year_short(org.founding_tick), ChronicleText.year_short(org.dissolved_tick)]
 	if org.kind == Organization.OrgKind.HOUSE:
-		var seat := ""
-		var held := Offices.held_by(org.org_id)
-		if not held.is_empty():
-			seat = "・" + Offices.label_of(held[0]["key"], held[0]["polity"])
-		return "%s%s・%d名・力%d" % [HouseRank.title_of_house(org), seat, org.member_count,
+		return "%s・力%d" % [HouseRank.title_of_house(org) if HouseRank.title_of_house(org) != "" else "無位",
 			int(org.power_score)]
-	return "%s・%d名・力%d" % [Palette.kind_label(org.kind), org.member_count, int(org.power_score)]
+	return "%d名・力%d" % [org.member_count, int(org.power_score)]
+
+
+func badge(id: StringName) -> StringName:
+	var org := GameState.get_organization(id)
+	return &"seal" if org != null and org.kind == Organization.OrgKind.HOUSE and org.is_active() \
+		and not Offices.held_by(id).is_empty() else &""
+
+
+## The trees of the institutions stand one under another, and each says what it
+## is a tree of.
+func root_heading(id: StringName) -> String:
+	var org := GameState.get_organization(id)
+	return Palette.kind_label(org.kind) if org != null and root_kinds.size() > 1 else ""
 
 
 func colour(id: StringName) -> Color:
@@ -139,109 +155,254 @@ func exists(id: StringName) -> bool:
 	return GameState.get_organization(id) != null
 
 
-func detail(id: StringName) -> String:
+## "子爵・執政補佐の家・21名　力62（全国3位）", or how long it lasted.
+func standing(id: StringName) -> String:
 	var org := GameState.get_organization(id)
 	if org == null:
 		return ""
-	var leader := GameState.get_current_leader(id)
-	var parent := GameState.get_organization(org.parent_org_id)
-	var root := GenealogyValidator.root_ancestor(id)
-
-	var lines: Array[String] = []
-	lines.append("[color=#9a9080]%s[/color]  %s" % [Palette.kind_label(org.kind), org.description])
-	lines.append("[color=#9a9080]指導者[/color]  %s"
-		% (leader.full_name if leader != null else "不在"))
-	lines.append("[color=#9a9080]興り[/color]  %s%s" % [
-		ChronicleText.year(org.founding_tick),
-		"（建国の家）" if HouseNaming.founded_uji(org) else
-			("" if parent == null else "（%sより分派）" % parent.formal_name())])
-	var why := _why_it_branched(org)
-	if not why.is_empty():
-		lines.append(why)
 	if not org.is_active():
-		lines.append("[color=#c85a4a]断絶[/color]  %s"
-			% ChronicleText.year(org.dissolved_tick))
-	# A family's origin is its 氏, shown below; the root of the house tree is
-	# only the first family in it and says nothing about this one.
-	if root != null and org.kind != Organization.OrgKind.HOUSE:
-		lines.append("[color=#9a9080]源流[/color]  %s（%d代前）" % [root.formal_name(), org.branch_depth])
+		var years := int((org.dissolved_tick - org.founding_tick) / SimConfig.TICKS_PER_YEAR)
+		return "%s・%s〜%s・%d年で絶える" % [Palette.kind_label(org.kind), ChronicleText.year_short(org.founding_tick),
+			ChronicleText.year_short(org.dissolved_tick), years]
+	var parts: Array[String] = []
+	if org.kind == Organization.OrgKind.HOUSE:
+		parts.append(HouseRank.title_of_house(org) if HouseRank.title_of_house(org) != "" else "無位の家")
+		var held := Offices.held_by(org.org_id)
+		if not held.is_empty():
+			parts.append(ChronicleText.office(held[0]["key"], held[0]["polity"]))
+	else:
+		parts.append(Palette.kind_label(org.kind))
+	parts.append("%d名" % org.member_count)
+	var stronger := 1
+	for other in GameState.organizations_of_kind(org.kind):
+		if other.power_score > org.power_score:
+			stronger += 1
+	parts.append("力%d（%s%d位）" % [int(org.power_score), "諸家で" if org.kind == Organization.OrgKind.HOUSE else "",
+		stronger])
+	return "・".join(parts)
+
+
+## The faces that belong to a body: whoever leads it, those who hold its
+## offices, and for a family its living members, the eldest first.
+func kin(id: StringName) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var org := GameState.get_organization(id)
+	if org == null:
+		return out
+	var seen := {}
+	var head := GameState.get_current_leader(id)
+	if head != null:
+		out.append({"id": head.person_id, "caption": org.leadership_title})
+		seen[head.person_id] = true
+	for key: String in org.offices:
+		var holder := StringName(org.offices[key].get("person", ""))
+		if GameState.get_person(holder) != null and not seen.has(holder):
+			seen[holder] = true
+			out.append({"id": holder, "caption": ChronicleText.office(key, org)})
+	if org.kind == Organization.OrgKind.HOUSE:
+		var living := GameState.house_members(id)
+		living.sort_custom(func(a: NotableIndividual, b: NotableIndividual) -> bool:
+			return a.birth_tick < b.birth_tick if a.birth_tick != b.birth_tick else String(a.person_id) < String(b.person_id))
+		for p in living:
+			if not seen.has(p.person_id):
+				var tie := ChronicleText.kin(p, head) if head != null else ""
+				out.append({"id": p.person_id, "caption": tie if tie != "" else "%d歳" % p.age_years(SimClock.current_tick)})
+	if out.is_empty():
+		var roll := GameState.leader_roll(id)
+		for i in range(roll.size() - 1, maxi(-1, roll.size() - 9), -1):
+			var p: NotableIndividual = roll[i]["person"]
+			if not seen.has(p.person_id):
+				seen[p.person_id] = true
+				out.append({"id": p.person_id, "caption": (roll[i]["tenure"] as RoleTenure).title})
+	return out.slice(0, 24)
+
+
+func sections(id: StringName) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var org := GameState.get_organization(id)
+	if org == null:
+		return out
+	var house := org.kind == Organization.OrgKind.HOUSE
+	if house:
+		add_section(out, &"life", "伝", func() -> Array: return Biography.of_house(id).map(
+			func(part: Dictionary) -> Dictionary:
+				return {"kind": "prose", "heading": part["heading"], "text": part["text"]}))
+	add_section(out, &"about", "概要", _about_house(org) if house else _about_body(org))
+	add_section(out, &"career", "経歴", func() -> Array: return _career(org))
+	if house:
+		add_section(out, &"rank", "家格の根拠", _rank_blocks(org))
+		add_section(out, &"grudges", "遺恨", _grudge_blocks(org))
+	return out
+
+
+func _body_link(id: StringName, sub: String) -> Dictionary:
+	var org := GameState.get_organization(id)
+	return {"id": id, "text": org.formal_name() if org != null else "絶えた家", "sub": sub}
+
+
+func _about_house(org: Organization) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var parent := GameState.get_organization(org.parent_org_id)
+	out.append(text_block("興り", "%s%s" % [ChronicleText.year(org.founding_tick),
+		"（建国の家）" if HouseNaming.founded_uji(org) else
+			("" if parent == null else "・%sより分派" % parent.formal_name())]))
+	_add_why_it_branched(org, out)
+	var bonds: Array[Dictionary] = []
+	if parent != null and org.founding_tick > 0:
+		bonds.append(_body_link(parent.org_id, "本家"))
+	if org.is_active():
+		var liege := GameState.get_organization(org.liege_house_id)
+		if org.standing == Organization.Standing.RETAINER and liege != null:
+			bonds.append(_body_link(liege.org_id, "仕える先・%s" % Retainers.describe_loyalty(org.loyalty)))
+		for r in Retainers.retainers_of(org.org_id):
+			bonds.append(_body_link(r.org_id, "側近家・%s" % Retainers.describe_loyalty(r.loyalty)))
+	if not bonds.is_empty():
+		out.append(links_block("主家と家臣", bonds))
+	var places: Array[String] = []
+	for settlement_id in org.held_settlement_ids:
+		var s: SettlementState = GameState.world.settlements.get(settlement_id)
+		if s != null:
+			places.append(s.display_name)
+	if not places.is_empty():
+		out.append(text_block("所領", "、".join(places)))
+	var seats: Array[String] = []
+	for seat in GameState.offices_of_house(org.org_id):
+		seats.append("%s%s（%s）" % [(seat["org"] as Organization).formal_name(), seat["title"],
+			(seat["person"] as NotableIndividual).given_name])
+	if not seats.is_empty():
+		out.append(text_block("現任の役", "、".join(seats)))
+	var ways: Array[String] = []
+	if org.character_id != &"":
+		ways.append(HouseCharacter.label(org.character_id))
 	if org.ideology != null:
-		lines.append("[color=#9a9080]志向[/color]  %s"
-			% PoliticalSystemGenerator.ideology_summary(org.ideology))
-	# The doctrine it holds as a creed or a platform, or the one it leans to.
-	var creed_doc := Doctrines.get_doctrine(org.doctrine_id)
-	if creed_doc != null and org.kind == Organization.OrgKind.POLITICAL_SYSTEM:
-		lines.append("[color=#9a9080]国是[/color]  %s" % creed_doc.name)
-	elif creed_doc != null and org.kind == Organization.OrgKind.FACTION:
-		lines.append("[color=#9a9080]綱領[/color]  %s" % creed_doc.name)
-	elif org.kind == Organization.OrgKind.HOUSE and org.is_active():
+		ways.append(PoliticalSystemGenerator.ideology_summary(org.ideology))
+	if not ways.is_empty():
+		out.append(text_block("家風", "・".join(ways)))
+	var faith := GameState.get_organization(org.faith_id)
+	if faith != null:
+		out.append(text_block("信仰", faith.display_name))
+	if org.is_active():
 		var leaning := Doctrines.sympathy_of(org)
 		if leaning != null:
-			lines.append("[color=#9a9080]共感する思想[/color]  %s" % leaning.name)
+			out.append(links_block("共感する思想", [{"id": leaning.doctrine_id, "text": leaning.name,
+				"sub": Doctrines.state_label(leaning.state)}]))
+	_add_uji(org, out)
+	return out
 
+
+## The 氏 and the families of it that are left. The dead ones are most of an old
+## 氏, and are told by number.
+func _add_uji(house: Organization, out: Array[Dictionary]) -> void:
+	if house.uji_id == &"":
+		return
+	out.append(text_block("氏", HouseNaming.uji_summary(house.uji_id)))
+	var living: Array[Dictionary] = []
+	for other in HouseNaming.houses_of_uji(house.uji_id):
+		if other.org_id != house.org_id and other.is_active():
+			living.append(_body_link(other.org_id, "%s%s" % ["宗家・" if other.org_id == house.uji_id else "",
+				HouseRank.title_of_house(other)]))
+	if not living.is_empty():
+		out.append(links_block("同じ氏の家", living))
+
+
+func _about_body(org: Organization) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
 	if org.kind == Organization.OrgKind.POLITICAL_SYSTEM:
 		var form := PolityFormEvaluator.form_of(org)
 		if form != null:
-			lines.append("[color=#9a9080]統治のかたち[/color]  %s — %s"
-				% [form.display_name, form.description])
+			out.append(text_block("統治のかたち", "%s — %s" % [form.display_name, form.description]))
+	elif org.description != "":
+		out.append(text_block("どんな%sか" % Palette.kind_label(org.kind), org.description))
+	if org.ideology != null:
+		out.append(text_block("志向", PoliticalSystemGenerator.ideology_summary(org.ideology)))
+	var creed := Doctrines.get_doctrine(org.doctrine_id)
+	if creed != null:
+		out.append(links_block("国是" if org.kind == Organization.OrgKind.POLITICAL_SYSTEM else "綱領",
+			[{"id": creed.doctrine_id, "text": creed.name, "sub": Doctrines.claims_text(creed)}]))
+	var parent := GameState.get_organization(org.parent_org_id)
+	out.append(text_block("興り", "%s%s" % [ChronicleText.year(org.founding_tick),
+		"" if parent == null else "・%sより分派" % parent.formal_name()]))
+	_add_why_it_branched(org, out)
+	if not org.is_active():
+		out.append(text_block("終わり", ChronicleText.year(org.dissolved_tick)))
+	var line: Array[Dictionary] = []
+	if parent != null:
+		line.append(_body_link(parent.org_id, "分かれる前"))
+	var root := GenealogyValidator.root_ancestor(org.org_id)
+	if root != null and root != parent and root != org:
+		line.append(_body_link(root.org_id, "源流・%d代前" % org.branch_depth))
+	var patron := GameState.get_organization(org.patron_house_id)
+	if patron != null:
+		line.append(_body_link(patron.org_id, "座を握る家"))
+	if not line.is_empty():
+		out.append(links_block("つながり", line))
+	return out
 
-	if org.kind == Organization.OrgKind.HOUSE:
-		var uji_text := uji_lines(org)
-		if not uji_text.is_empty():
-			lines.append(uji_text)
-		var grounds_text := grounds_lines(org)
-		if not grounds_text.is_empty():
-			lines.append(grounds_text)
-		var grudge_text := grudge_lines(org)
-		if not grudge_text.is_empty():
-			lines.append(grudge_text)
-		lines.append("[color=#9a9080]家格[/color]  %s・%s%s" % [
-			org.standing_label(),
-			HouseRank.tier_name(org.rank_tier) if org.is_noble() else "位なし",
-			"　%s" % HouseCharacter.label(org.character_id) if org.character_id != &"" else ""])
-		if org.standing == Organization.Standing.RETAINER:
-			var liege := GameState.get_organization(org.liege_house_id)
-			lines.append("[color=#9a9080]仕える先[/color]  %s（%s）" % [
-				liege.formal_name() if liege != null else "なし",
-				Retainers.describe_loyalty(org.loyalty)])
-		else:
-			var served := Retainers.retainers_of(org.org_id)
-			if not served.is_empty():
-				var names: Array[String] = []
-				for r in served:
-					names.append("%s（%s）" % [r.formal_name(), Retainers.describe_loyalty(r.loyalty)])
-				lines.append("[color=#9a9080]側近家[/color]  %s" % "、".join(names))
-		var faith := GameState.get_organization(org.faith_id)
-		if faith != null:
-			lines.append("[color=#9a9080]信仰[/color]  %s" % faith.display_name)
-		if not org.held_settlement_ids.is_empty():
-			var places: Array[String] = []
-			for settlement_id in org.held_settlement_ids:
-				var s: SettlementState = GameState.world.settlements.get(settlement_id)
-				if s != null:
-					places.append(s.display_name)
-			if not places.is_empty():
-				lines.append("[color=#9a9080]所領[/color]  %s" % "、".join(places))
-		var offices := GameState.offices_of_house(org.org_id)
-		if not offices.is_empty():
-			var seats: Array[String] = []
-			for seat in offices:
-				var held: Organization = seat["org"]
-				var holder: NotableIndividual = seat["person"]
-				seats.append("%s%s（%s）" % [held.formal_name(), seat["title"], holder.given_name])
-			lines.append("[color=#9a9080]現任の役[/color]  %s" % "、".join(seats))
-		var honour := Honours.honour_label(org)
-		if not honour.is_empty():
-			lines.append("[color=#9a9080]王家との間柄[/color]  %s" % honour)
-		var standing := _relations_text(org)
-		if not standing.is_empty():
-			lines.append("[color=#9a9080]他家との関係[/color]  %s" % standing)
 
-	var roll := _leader_roll_text(org)
-	if not roll.is_empty():
-		lines.append("[color=#9a9080]歴代の%s[/color]\n%s" % [org.leadership_title, roll])
+## Everyone who has held the seat, the latest first — nothing is stored for
+## this, the tenures already sit on the people — and then what happened, year by
+## year.
+func _career(org: Organization) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var held: Array[Dictionary] = []
+	var roll := GameState.leader_roll(org.org_id)
+	for i in range(roll.size() - 1, -1, -1):
+		var t: RoleTenure = roll[i]["tenure"]
+		var p: NotableIndividual = roll[i]["person"]
+		var called := Biography.epithet_of(p.person_id)
+		held.append({"id": p.person_id, "text": p.full_name, "sub": "%s〜%s%s" % [ChronicleText.year(t.start_tick),
+			"現在" if t.is_current() else ChronicleText.year(t.end_tick), "　「%s」" % called if called != "" else ""]})
+	var rows := Biography.annals_of_house(org.org_id) if org.kind == Organization.OrgKind.HOUSE \
+		else Biography.annals_of_body(org.org_id)
+	if not rows.is_empty():
+		rows.reverse()
+		out.append({"kind": "rows", "heading": "あゆみ（新しい順）", "rows": rows.slice(0, 60)})
+	if not held.is_empty():
+		out.append(links_block("歴代の%s（%d代）" % [org.leadership_title, held.size()], held))
+	return out
 
-	return "\n".join(lines)
+
+func _rank_blocks(house: Organization) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not house.is_active() or house.standing == Organization.Standing.COMMONER:
+		return out
+	var grounds := HouseRank.grounds_of(house)
+	if grounds.is_empty():
+		return out
+	var held: Array[String] = []
+	for entry in Offices.held_by(house.org_id):
+		held.append("%s（%s）" % [ChronicleText.office(entry["key"], entry["polity"]),
+			entry["person"].given_name if entry["person"] != null else "空席"])
+	var most := 0.0
+	var bars: Array[Dictionary] = []
+	for g: Dictionary in grounds:
+		most = maxf(most, absf(float(g["value"])))
+		bars.append({"label": g["label"], "value": float(g["value"])})
+	bars.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["value"]) > float(b["value"]))
+	out.append({"kind": "bars", "heading": "%s・計%.2f" % [HouseRank.title_of_house(house),
+		HouseRank.standing_from(grounds)], "bars": bars, "most": most})
+	if not held.is_empty():
+		out.append(text_block("要職", "、".join(held)))
+	var honour := Honours.honour_label(house)
+	if not honour.is_empty():
+		out.append(text_block("王家との間柄", honour))
+	return out
+
+
+func _grudge_blocks(house: Organization) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if house.is_active():
+		var text := grudge_lines(house)
+		if text != "":
+			out.append(text_block("", text))
+		var standing_with := _relations(house)
+		if not standing_with.is_empty():
+			out.append(links_block("他家との関係", standing_with))
+	else:
+		var falls := fall_lines(house)
+		if not falls.is_empty():
+			out.append(text_block("", falls))
+	return out
 
 
 ## What a family's rank rests on, ground by ground, with the total: the reason
@@ -389,75 +550,49 @@ static func uji_lines(house: Organization) -> String:
 ## records what kind of quarrel it was and the sentence the chronicle printed at
 ## the time. A family looking at its own cadet branches should be able to see
 ## which one left over an unfit heir and which one over a marriage.
-func _why_it_branched(org: Organization) -> String:
+func _add_why_it_branched(org: Organization, out: Array[Dictionary]) -> void:
 	var story := HousePartition.origin_story(org)
 	if story.is_empty():
 		# Guilds, factions and faiths branch too, and their founding events say
 		# so in the same shape; only the peerage labels are house-flavoured.
 		if org.origin_event_id == &"":
-			return ""
+			return
 		var origin := HistoryLog.find_event(org.origin_event_id)
 		if origin == null or origin.event_type != HistoryEvent.EventType.SCHISM:
-			return ""
+			return
 		story = {
 			"label": HousePartition.branch_reason(origin),
 			"reason": String(origin.payload.get("reason", "")),
 			"text": origin.description,
 		}
-	var lines: Array[String] = ["[color=#9a9080]分かれた理由[/color]  %s" % story["label"]]
+	var text := String(story["label"])
 	if not String(story.get("reason", "")).is_empty():
-		lines[0] += "（%s）" % story["reason"]
+		text += "（%s）" % story["reason"]
 	if not String(story.get("text", "")).is_empty():
-		lines.append("[color=#6a6357]%s[/color]" % story["text"])
-	return "\n".join(lines)
+		text += "\n[color=#9a9080]%s[/color]" % story["text"]
+	out.append(text_block("分かれた理由", text))
 
 
-## Everyone who has held this seat, most recent first. Nothing is stored for
-## this — the tenures already sit on the people, and reading them back is how a
-## body gets a memory of who has run it.
-const ROLL_LIMIT := 12
-
-
-func _leader_roll_text(org: Organization) -> String:
-	var roll := GameState.leader_roll(org.org_id)
-	if roll.size() < 2:
-		return ""
-	var lines: Array[String] = []
-	for i in range(roll.size() - 1, maxi(-1, roll.size() - 1 - ROLL_LIMIT), -1):
-		var entry: Dictionary = roll[i]
-		var t: RoleTenure = entry["tenure"]
-		var person: NotableIndividual = entry["person"]
-		lines.append("　%s〜%s　%s" % [
-			ChronicleText.year(t.start_tick),
-			"現在" if t.is_current() else ChronicleText.year(t.end_tick),
-			person.full_name])
-	if roll.size() > ROLL_LIMIT:
-		lines.append("　…ほか%d名" % (roll.size() - ROLL_LIMIT))
-	return "\n".join(lines)
-
-
-## Who this house gets on with, and who it does not. Only ties strong enough to
-## have a name are worth listing.
-func _relations_text(house: Organization) -> String:
-	var warm: Array[String] = []
-	var cold: Array[String] = []
+## Who this house gets on with, and who it does not, the strongest feelings
+## first. Only ties strong enough to have a name are worth listing.
+func _relations(house: Organization) -> Array[Dictionary]:
+	var others: Array[Organization] = []
 	for other_id in house.house_relations:
 		var other := GameState.get_organization(other_id)
-		if other == null or not other.is_active():
-			continue
-		var value: float = house.house_relations[other_id]
-		if value > 0.2:
-			warm.append("%s（%s）" % [other.formal_name(), HouseRelations.describe(value)])
-		elif value < -0.2:
-			cold.append("%s（%s）" % [other.formal_name(), HouseRelations.describe(value)])
-	var parts: Array[String] = []
-	if not warm.is_empty():
-		parts.append("[color=#7ab87a]%s[/color]" % "、".join(warm))
-	if not cold.is_empty():
-		parts.append("[color=#c85a4a]%s[/color]" % "、".join(cold))
-	return "　".join(parts)
+		if other != null and other.is_active() and absf(house.house_relations[other_id]) > 0.2:
+			others.append(other)
+	others.sort_custom(func(a: Organization, b: Organization) -> bool:
+		var x := absf(house.house_relations[a.org_id])
+		var y := absf(house.house_relations[b.org_id])
+		return x > y if x != y else String(a.org_id) < String(b.org_id))
+	var out: Array[Dictionary] = []
+	for other in others:
+		out.append(_body_link(other.org_id, HouseRelations.describe(house.house_relations[other.org_id])))
+	return out
 
 
+## The living before the ended, and the stronger first. By the name in full, so
+## that a 氏 finds its families.
 func search(query: String) -> Array[StringName]:
 	var out: Array[StringName] = []
 	var needle := query.strip_edges()
@@ -466,8 +601,15 @@ func search(query: String) -> Array[StringName]:
 	for org in GameState.organizations.values():
 		# Only what this view is drawing: finding a house from the institution
 		# screen would jump to a node that is not on it.
-		if not root_kinds.has(org.kind):
-			continue
-		if org.display_name.contains(needle):
+		if root_kinds.has(org.kind) and org.formal_name().contains(needle):
 			out.append(org.org_id)
+	out.sort_custom(func(a: StringName, b: StringName) -> bool:
+		var x := GameState.get_organization(a)
+		var y := GameState.get_organization(b)
+		if x.is_active() != y.is_active():
+			return x.is_active()
+		if x.power_score != y.power_score:
+			return x.power_score > y.power_score
+		return x.dissolved_tick > y.dissolved_tick if x.dissolved_tick != y.dissolved_tick \
+			else String(a) < String(b))
 	return out

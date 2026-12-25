@@ -57,6 +57,9 @@ var _hidden_counts: Dictionary = {}  # id -> descendants folded away
 var _cursor_x := 0.0
 var _bounds := Rect2()
 var _row_base := 0
+## What each tree is a tree of, where several stand in one chart: [words, y].
+var _headings: Array = []
+const HEADING_LIFT := 52.0
 var _deepest_row := 0
 
 
@@ -102,6 +105,7 @@ func rebuild() -> void:
 	_partner_of.clear()
 	_child_anchor.clear()
 	_hidden_counts.clear()
+	_headings.clear()
 	_cursor_x = 0.0
 
 	if source.is_generational():
@@ -120,6 +124,8 @@ func rebuild() -> void:
 	for root_id in row_roots:
 		if stack_vertically:
 			_cursor_x = 0.0
+			if source.root_heading(root_id) != "":
+				_headings.append([source.root_heading(root_id), _row_base * ROW_HEIGHT])
 		_deepest_row = _row_base
 		_place(root_id, _row_base, visited)
 		if stack_vertically:
@@ -135,6 +141,8 @@ func _settle_bounds() -> void:
 		var rect := Rect2(_positions[id], _card)
 		_bounds = rect if first else _bounds.merge(rect)
 		first = false
+	if not _headings.is_empty():
+		_bounds = _bounds.grow_side(SIDE_TOP, HEADING_LIFT)
 	_sort_into_bands()
 	_lit_for = &"?"
 	queue_redraw()
@@ -630,7 +638,12 @@ func _nearest_drawn_ancestor(id: StringName) -> StringName:
 		seen[current] = true
 		if depth > 0 and _in_scope(current):
 			return current
-		for parent_id in source.parents(current):
+		var parents := source.parents(current)
+		if _kin_focus and parents.size() > 1 and parents[1] == source.line_parent(current):
+			# A person's own chart follows the family they were born to, though it
+			# came to them through their mother.
+			parents.reverse()
+		for parent_id in parents:
 			frontier.append([parent_id, depth + 1])
 	return &""
 
@@ -990,6 +1003,7 @@ func focus_on(id: StringName, ancestor_depth: int = 12, descendant_depth: int = 
 
 	_focus_active = true
 	_kin_focus = false
+	_kin_of = &""
 	_row_hint.clear()
 	selected_id = id
 	rebuild()
@@ -999,35 +1013,38 @@ func focus_on(id: StringName, ancestor_depth: int = 12, descendant_depth: int = 
 	center_on_node(id)
 
 
-## How far back a kinship chart goes. It runs to the source of the line, so the
-## limit is only there to stop a record that somehow loops.
-const KIN_ANCESTOR_DEPTH := 24
+## How far a person's own chart reaches: every ancestor for this many generations
+## up, and children's children below. Followed without a limit, both sides of six
+## centuries of marriages are two thousand cards.
+const KIN_UP := 3
+const KIN_DOWN := 2
+## Brothers and sisters are drawn beside the subject and beside the parents.
+const KIN_SIBLINGS := 2
+## And how much further one press goes back along the line itself.
+const KIN_STEP := 4
 const KIN_ZOOM := 0.8
 const KIN_VERTICAL_ANCHOR := 0.46
 
+## Whose chart it is, and how far back along their line it has been taken.
+var _kin_of: StringName = &""
+var _kin_line := KIN_UP
 
-## One person's own chart: their line of descent from the source, and everyone
-## exactly one step off it.
-##
-## The difference from focus_on is what gets expanded. Focus mode opens the
-## subject downward — children, grandchildren, great-grandchildren — and shows
-## the ancestry as a thin thread above. This shows the thread and its immediate
-## family at every level: siblings beside the subject, aunts and uncles beside
-## the parents, great-aunts beside the grandparents, all the way up. What it
-## never does is expand any of them, because a chart that follows every cousin's
-## children is the whole family tree again, which is the thing this is an
-## alternative to.
+
 ## The people a kinship chart shows, and the row each of them belongs on.
 ##
-## Rows here mean remove from the source of the line rather than a band of time:
-## row 0 is the furthest ancestor, and every step down is one generation of this
-## person's own descent. That is what keeps the chart from leaving a whole row
-## empty whenever somebody married across the generations.
+## Everybody within reach: parents, grandparents and theirs; brothers and
+## sisters, aunts and uncles; those they married; children and children's
+## children. Never cousins, because a chart that follows every uncle's children is
+## the whole family tree again. Beyond the great-grandparents it goes on as one
+## line — the family the subject was born to, a couple to a generation — for
+## `line` generations in all.
 ##
-## Where two routes disagree — a family that married back into itself puts the
-## same person at two different removes — the deeper one wins, so the line only
-## ever runs downward.
-static func kin_scope(from: LineageSource, id: StringName) -> Dictionary:
+## Rows mean remove from the top of the chart rather than a band of time, which
+## keeps it from leaving a whole row empty whenever somebody married across the
+## generations. Where two routes disagree — a family that married back into itself
+## puts the same person at two different removes — the higher one wins, so the
+## line only ever runs downward.
+static func kin_scope(from: LineageSource, id: StringName, line := KIN_UP) -> Dictionary:
 	var rows := {}
 	if from == null or not from.exists(id):
 		return rows
@@ -1037,76 +1054,144 @@ static func kin_scope(from: LineageSource, id: StringName) -> Dictionary:
 	while not frontier.is_empty():
 		var current: StringName = frontier.pop_front()
 		var step: int = int(above[current]) + 1
-		if step > KIN_ANCESTOR_DEPTH:
-			continue
 		for parent_id in from.parents(current):
-			if not from.exists(parent_id):
+			if not from.exists(parent_id) or parent_id == id:
+				continue
+			# Past the great-grandparents only the line goes on, and beside each of
+			# it whoever they had the next one with.
+			if step > KIN_UP and (step > line or not _on_the_line(from, id, current)):
 				continue
 			if above.has(parent_id) and int(above[parent_id]) >= step:
 				continue
 			above[parent_id] = step
 			frontier.append(parent_id)
 
-	var source_remove := 0
-	for ancestor_id in above:
-		source_remove = maxi(source_remove, int(above[ancestor_id]))
-
-	for ancestor_id in above:
-		rows[ancestor_id] = source_remove - int(above[ancestor_id])
-	# One step out from the line, and no further. A brother is drawn; his sons
-	# are not, because following them is how a chart of one person turns back
-	# into the family tree it was opened from.
-	for ancestor_id in above:
-		var row: int = int(rows[ancestor_id])
+	var top := 0
+	for ancestor_id: StringName in above:
+		top = maxi(top, int(above[ancestor_id]))
+	for ancestor_id: StringName in above:
+		rows[ancestor_id] = top - int(above[ancestor_id])
+	for ancestor_id: StringName in above:
+		var step: int = above[ancestor_id]
+		if step > KIN_SIBLINGS:
+			continue
+		var row: int = rows[ancestor_id]
 		for child_id in from.children(ancestor_id):
-			if above.has(child_id) or not from.exists(child_id):
-				continue
-			rows[child_id] = maxi(int(rows.get(child_id, row + 1)), row + 1)
-		for spouse_id in from.spouses(ancestor_id):
-			if above.has(spouse_id) or not from.exists(spouse_id):
-				continue
-			rows[spouse_id] = maxi(int(rows.get(spouse_id, row)), row)
+			if not above.has(child_id) and from.exists(child_id):
+				rows[child_id] = maxi(int(rows.get(child_id, row + 1)), row + 1)
+		if step < KIN_SIBLINGS:
+			_seat_spouses(from, ancestor_id, row, above, rows)
+
+	# Downward from the subject: each generation, and whom it married.
+	var generation: Array[StringName] = [id]
+	for step in range(1, KIN_DOWN + 1):
+		var next: Array[StringName] = []
+		for parent_id in generation:
+			for child_id in from.children(parent_id):
+				if above.has(child_id) or not from.exists(child_id) or next.has(child_id):
+					continue
+				rows[child_id] = maxi(int(rows.get(child_id, top + step)), top + step)
+				next.append(child_id)
+				if step < KIN_DOWN:
+					_seat_spouses(from, child_id, top + step, above, rows)
+		generation = next
 	return rows
 
 
-## One person's own chart: their line of descent from the source, and everyone
-## exactly one step off it.
-##
-## The difference from focus_on is what gets expanded. Focus mode opens the
-## subject downward — children, grandchildren, great-grandchildren — and shows
-## the ancestry as a thin thread above. This shows the thread and its immediate
-## family at every level: siblings beside the subject, aunts and uncles beside
-## the parents, great-aunts beside the grandparents, all the way up.
+static func _seat_spouses(from: LineageSource, id: StringName, row: int, above: Dictionary,
+		rows: Dictionary) -> void:
+	for spouse_id in from.spouses(id):
+		if not above.has(spouse_id) and from.exists(spouse_id):
+			rows[spouse_id] = maxi(int(rows.get(spouse_id, row)), row)
+
+
+## Whether somebody is on the one line that runs up from the subject.
+static func _on_the_line(from: LineageSource, id: StringName, wanted: StringName) -> bool:
+	var walk := id
+	var seen := {}
+	while walk != &"" and not seen.has(walk):
+		if walk == wanted:
+			return true
+		seen[walk] = true
+		walk = from.line_parent(walk)
+	return false
+
+
+## One person's own chart.
 func focus_on_kin(id: StringName) -> void:
 	if source == null or not source.exists(id):
 		return
 	if not source.is_generational():
 		focus_on(id)
 		return
-
-	var rows := kin_scope(source, id)
-	if rows.is_empty():
+	if _kin_of != id:
+		_kin_line = KIN_UP
+	_kin_of = id
+	if not _gather_kin():
 		return
-	_visible_ids.clear()
-	_row_hint.clear()
-	for person_id in rows:
-		_visible_ids[person_id] = true
-		_row_hint[person_id] = rows[person_id]
-
 	_focus_active = true
 	_kin_focus = true
 	selected_id = id
 	rebuild()
-	# Opened far enough out to see several generations of the line at once, and
-	# with the subject below the middle, because the half worth reading first is
-	# the one above them.
+	# Opened far enough out to see several generations at once, and with the
+	# subject below the middle, because the half worth reading first is the one
+	# above them.
 	view_zoom = clampf(KIN_ZOOM, min_zoom, max_zoom)
 	center_on_node(id, KIN_VERTICAL_ANCHOR)
+
+
+func _gather_kin() -> bool:
+	var rows := kin_scope(source, _kin_of, _kin_line)
+	if rows.is_empty():
+		return false
+	_visible_ids.clear()
+	_row_hint.clear()
+	for person_id: StringName in rows:
+		_visible_ids[person_id] = true
+		_row_hint[person_id] = rows[person_id]
+	return true
+
+
+## Whether the line goes further back than the chart does.
+func can_reach_back() -> bool:
+	if not is_kin_focus():
+		return false
+	var walk := _kin_of
+	for step in _kin_line + 1:
+		walk = source.line_parent(walk)
+		if walk == &"" or not source.exists(walk):
+			return false
+	return true
+
+
+## A few generations more along the line, and the view moved up to where they are.
+func reach_back() -> void:
+	if not can_reach_back():
+		return
+	var walk := _kin_of
+	for step in _kin_line:
+		walk = source.line_parent(walk)
+	grow_above(walk, func():
+		_kin_line += KIN_STEP
+		_gather_kin())
+
+
+## Lays the chart out again once `more` has made it reach further back than `top`,
+## who stood highest in it until now, and goes up to where the new ones are.
+func grow_above(top: StringName, more: Callable) -> void:
+	var before: Vector2 = to_screen(_positions.get(top, Vector2(0.0, _bounds.position.y)))
+	more.call()
+	rebuild()
+	if _positions.has(top):
+		view_offset += before - to_screen(_positions[top])
+		# Whoever stood at the top goes to the middle, with their forebears over them.
+		_slide_to(Vector2(size.x * 0.5, size.y * 0.55) - before - _card * view_zoom * 0.5)
 
 
 func clear_focus(lay_out := true) -> void:
 	_focus_active = false
 	_kin_focus = false
+	_kin_of = &""
 	_row_hint.clear()
 	_visible_ids.clear()
 	if not lay_out:
@@ -1176,6 +1261,8 @@ func rebuild_in_place() -> void:
 	if not _needs_framing and _laid_out_in == [GameState.world, SimClock.current_tick]:
 		queue_redraw()
 		return
+	if is_kin_focus():
+		_gather_kin()
 	if _needs_framing or _positions.is_empty() or (not _focus_active
 			and _opened_at == Transform2D(0.0, Vector2.ONE * view_zoom, 0.0, view_offset)):
 		rebuild()
@@ -1229,6 +1316,10 @@ func bring_into_view(id: StringName, covered: float = 0.0) -> void:
 		shift.x = free.position.x - rect.position.x
 	elif rect.end.x > free.end.x:
 		shift.x = free.end.x - rect.end.x
+	_slide_to(shift)
+
+
+func _slide_to(shift: Vector2) -> void:
 	if shift == Vector2.ZERO:
 		return
 	_fling = Vector2.ZERO
@@ -1344,6 +1435,9 @@ func _draw_tree() -> void:
 			var b: Vector2 = to_screen(_positions[link[1]] + _card * 0.5)
 			draw_dashed_line(a, b, link[2], maxf(1.0, 2.0 * view_zoom), 8.0 * view_zoom)
 
+	for heading: Array in _headings:
+		_draw_heading(heading[0], float(heading[1]))
+
 	for row in range(first_row, last_row + 1):
 		for id: StringName in by_row[row]:
 			var at: Vector2 = _positions[id]
@@ -1359,6 +1453,20 @@ func _draw_tree() -> void:
 		get_tree().process_frame.connect(queue_redraw, CONNECT_ONE_SHOT)
 
 
+## The name of a tree, over its first card. It keeps to the left edge of the
+## screen, because a wide tree's root may be a long way from what is looked at.
+func _draw_heading(words: String, top: float) -> void:
+	var at := to_screen(Vector2(_bounds.position.x, top - HEADING_LIFT * 0.45))
+	if at.y < -30.0 or at.y > size.y + 30.0:
+		return
+	var points := maxi(SMALLEST_TEXT, int(22.0 * view_zoom))
+	var x := maxf(16.0, at.x)
+	var font := get_theme_default_font()
+	var wide := font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+	draw_string(font, Vector2(x, at.y + points * 0.35), words, HORIZONTAL_ALIGNMENT_LEFT, -1, points, Palette.ACCENT)
+	draw_line(Vector2(x + wide + 14.0, at.y), Vector2(size.x - 16.0, at.y), Color(Palette.ACCENT, 0.3), 1.0)
+
+
 ## The descent lines that belong to whoever is selected: up to the source of
 ## their line, and down to their own children. Everything else steps back.
 var _lit: Dictionary = {}
@@ -1366,19 +1474,21 @@ var _lit_for: StringName = &"?"
 
 
 func _light_the_line() -> void:
-	if _lit_for == selected_id:
+	# With nobody picked out on a person's own chart, it is still their line.
+	var whose := selected_id if selected_id != &"" else (_kin_of if is_kin_focus() else &"")
+	if _lit_for == whose:
 		return
-	_lit_for = selected_id
+	_lit_for = whose
 	_lit.clear()
-	if selected_id == &"":
+	if whose == &"":
 		return
 	var up := {}
 	for i in _edges.size():
 		up[_edges[i][1]] = i
-		if _edges[i][0] == selected_id or (_partner_of.has(selected_id)
-				and _edges[i][0] == _partner_of[selected_id]):
+		if _edges[i][0] == whose or (_partner_of.has(whose)
+				and _edges[i][0] == _partner_of[whose]):
 			_lit[i] = true
-	var walk := selected_id
+	var walk := whose
 	while up.has(walk) and not _lit.has(up[walk]):
 		_lit[up[walk]] = true
 		walk = _edges[up[walk]][0]
@@ -1392,7 +1502,7 @@ func _draw_descent(index: int) -> void:
 	if _lit.has(index):
 		colour = Palette.ACCENT
 		width = maxf(2.0, 3.5 * view_zoom)
-	elif selected_id != &"":
+	elif not _lit.is_empty():
 		colour.a *= 0.45
 	draw_polyline(Transform2D(0.0, Vector2(view_zoom, view_zoom), 0.0, view_offset) * _paths[index],
 		colour, width)
@@ -1508,7 +1618,8 @@ func _draw_node(id: StringName) -> void:
 		if not heading.is_empty():
 			_write(at + Vector2(0, 25.0 * view_zoom), heading,
 				room - (24.0 * view_zoom if mark != &"" else 0.0), small,
-				Palette.ACCENT_SOFT.lightened(0.12 if faded else 0.3))
+				Palette.ACCENT if source.epithet(id) != ""
+					else Palette.ACCENT_SOFT.lightened(0.12 if faded else 0.3))
 		_write(at + Vector2(0, (52.0 + drop) * view_zoom), source.label(id), room,
 			int(22.0 * view_zoom), name_colour)
 		_write(at + Vector2(0, (78.0 + drop) * view_zoom), source.sublabel(id), room, small,

@@ -217,6 +217,7 @@ func _report(world_seed: int, ms: int, ticks: int) -> void:
 		if GameState.people[id].ever_held_office():
 			officers += 1
 	print("  偉人 %d人 / 役職経験者 %d人" % [greats.size(), officers])
+	_report_epithets()
 	for line in greats:
 		print(line)
 	var live := {}
@@ -320,3 +321,22 @@ func _report_rank() -> void:
 				holder.full_name if holder != null else "?"])
 		print("  %s 要職: %s 家職:%s 跡目:%d家" % [polity.formal_name(), ", ".join(seats),
 			polity.hereditary_offices.keys(), polity.heir_houses.size()])
+
+
+## How many of those who ever held a seat are known by an epithet, which is
+## meant to be one in ten or so: a name everybody has says nothing.
+func _report_epithets() -> void:
+	var holders := 0
+	var words := {}
+	var called := 0
+	for id: StringName in GameState.people:
+		var p := GameState.get_person(id)
+		if p.role_history.is_empty() and p.office_history.is_empty():
+			continue
+		holders += 1
+		var word := Biography.epithet_word(id)
+		if word != "":
+			called += 1
+			words[word] = int(words.get(word, 0)) + 1
+	print("  異名 %d人 / 座に就いた者 %d人（%.1f%%） %s" % [called, holders,
+		100.0 * called / maxf(1.0, holders), words])

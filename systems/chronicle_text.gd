@@ -526,9 +526,29 @@ static func _ever_ruled(house_id: StringName) -> bool:
 
 # ==================================================================== deaths
 
+## What a death is put down to when it is put down to the times (the `cause` of a
+## DEATH event), as the start of a sentence.
+const _DEATH_CAUSES := {
+	"plague": ["疫病のさなか、", "疫病の広がるなか、"],
+	"famine": ["不作のさなか、", "実りの細るなか、"],
+	"monsters": ["魔物の災いが続くなか、", "魔物の脅威のさなか、"],
+	"unrest": ["世の乱れのなか、", "世情の荒れるなか、"],
+}
+
+
 ## A death: the seats that empty with it, and for the head of a state how long
 ## they had held it.
-static func death(p: NotableIndividual, age: int, tick: int) -> String:
+static func death(p: NotableIndividual, age: int, tick: int, cause := "") -> String:
+	return death_times(cause, tick, p.person_id) + _death(p, age, tick)
+
+
+## "疫病のさなか、", or nothing for a death the times had no part in.
+static func death_times(cause: String, tick: int, person_id: StringName) -> String:
+	var shapes: Array = _DEATH_CAUSES.get(cause, [""])
+	return shapes[variant(shapes.size(), tick, person_id, "times")]
+
+
+static func _death(p: NotableIndividual, age: int, tick: int) -> String:
 	var seat: Organization = null
 	var tenure: RoleTenure = null
 	for t in p.open_tenures():
