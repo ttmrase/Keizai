@@ -14,6 +14,7 @@ extends Node
 ## --only=lineage draws the 系譜 tab and nothing else, for working on it;
 ## --only=chronicle draws the chronicle and the 年表 and nothing else;
 ## --only=economy the roads, the 交易 colouring and what a town lives by.
+## --only=watch draws those being watched, the farewells and their list.
 ##
 ## --cache keeps the fast-forwarded world between runs, so looking at a change
 ## to a screen does not mean waiting for six centuries again.
@@ -108,6 +109,11 @@ func _ready() -> void:
 		return
 	if _only == "deeds":
 		await _capture_deeds(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
+	if _only == "watch":
+		await _capture_watch(shell)
 		print("captured to %s" % _out_dir)
 		get_tree().quit(0)
 		return
@@ -283,6 +289,7 @@ func _ready() -> void:
 	await _capture_offices_quarrels_doctrines(shell)
 	await _capture_sagas(shell)
 	await _capture_sheets(shell)
+	await _capture_watch(shell)
 	await _capture_war(shell)
 	await _capture_economy(shell)
 	await _capture_deeds(shell)
@@ -689,6 +696,153 @@ func _sheet_up(name: String) -> void:
 	for i in 20:
 		await get_tree().process_frame
 	await _capture("%s/%s.png" % [_out_dir, name])
+
+
+## 見守る: the strip and the rings on the map, the sheet of news, of the watched and
+## of 追憶, the eye on a record, and the farewells — a ruler's, a house's, somebody
+## watched — as banners and as they are read again. With --only=watch, the strip
+## over worlds of six and of twelve regions as well.
+func _capture_watch(shell: Control) -> void:
+	var news: NewsFeed = shell._news
+	shell._on_dock("map")
+	await _wait_frames(8)
+	await _capture("%s/watch_nobody.png" % _out_dir)
+	_watch_some(5)
+	await _wait_frames(8)
+	await _capture("%s/watch_map.png" % _out_dir)
+	Watchlist.unwatch(Watchlist.entries[4]["id"])
+	Watchlist.unwatch(Watchlist.entries[3]["id"])
+	GodPowerAPI.trigger_disaster(&"drought", &"", 1.0)
+	shell._screens["map"]._refresh()
+	await _wait_frames(8)
+	await _capture("%s/watch_map_three.png" % _out_dir)
+	_watch_some(5)
+	for at: StringName in [&"watched", &"news", &"memory"]:
+		var book := WatchSheet.open(shell, at)
+		await _wait_frames(24)
+		await _capture("%s/watch_sheet_%s.png" % [_out_dir, at])
+		book._sheet.close()
+		await _wait_frames(12)
+	for offer in Watching.offers().slice(0, 1):
+		var book := WatchSheet.open(shell, &"watched", offer["id"])
+		await _wait_frames(24)
+		await _capture("%s/watch_sheet_full.png" % _out_dir)
+		book._sheet.close()
+		await _wait_frames(12)
+	# Those already gone, one of each kind, as if the news had just come.
+	var shown := {}
+	for farewell in Farewells.all():
+		var said := Farewells.read(farewell)
+		var kind := "%s%s" % [farewell["kind"], "_fallen" if said["label"] == "治世の総評" else ""]
+		if said["note"] != "":
+			kind += "_return"
+		if shown.has(kind):
+			continue
+		shown[kind] = farewell
+		if farewell["kind"] == Farewells.PERSON:
+			# As it reads to somebody who had been following them.
+			Watchlist.kept.append({"event": farewell["event"], "id": farewell["subject"],
+				"since": int(farewell["tick"]) - 160})
+		var item := NewsFeed._item(HistoryLog.find_event(farewell["event"]), NewsFeed.Weight.NOTABLE,
+			"訃報", Palette.POLITY, &"crown", "lineage")
+		item["farewell"] = farewell
+		item["paused"] = farewell["pauses"]
+		news._show_banner(item)
+		await _wait_frames(24)
+		if farewell["kind"] == Farewells.HOUSE and shown.has("reign"):
+			news._follow_up({"farewell": shown["reign"]})
+			await _wait_frames(4)
+		await _capture("%s/farewell_%s.png" % [_out_dir, kind])
+		news._close_banner(0.0)
+		await _wait_frames(12)
+	if shown.has("reign"):
+		var sheet := FarewellSheet.open(shell, shown["reign"])
+		await _wait_frames(24)
+		await _capture("%s/farewell_again.png" % _out_dir)
+		sheet.close()
+		await _wait_frames(12)
+	# Banners about a person: a great, a fall at court, a new head of state.
+	for wanted: Array in [[HistoryEvent.EventType.GREATNESS, "great"], [HistoryEvent.EventType.INTRIGUE, "fall"],
+			[HistoryEvent.EventType.SUCCESSION, "ruler"], [HistoryEvent.EventType.INCIDENT, "rupture"]]:
+		for i in range(HistoryLog.buffer.size() - 1, -1, -1):
+			var e: HistoryEvent = HistoryLog.buffer[i]
+			var item := NewsFeed.classify(e) if e.event_type == wanted[0] else {"weight": NewsFeed.Weight.NONE}
+			if int(item["weight"]) == NewsFeed.Weight.NONE or NewsFeed.face_of(item) == &"":
+				continue
+			item["sought"] = true
+			news._show_banner(item)
+			await _wait_frames(24)
+			await _capture("%s/banner_%s.png" % [_out_dir, wanted[1]])
+			news._close_banner(0.0)
+			await _wait_frames(12)
+			break
+	news._clear()
+	# The news bar with something of theirs in it, and what the seek can be for.
+	for i in range(HistoryLog.buffer.size() - 1, -1, -1):
+		var item := Watching.mark(HistoryLog.buffer[i], NewsFeed.classify(HistoryLog.buffer[i]))
+		if item.has("watched"):
+			shell._news_bar._waiting.clear()
+			shell._news_bar._current = item
+			shell._news_bar._shown_for = 0.0
+			shell._news_bar._sync()
+			break
+	shell.show_seek_options()
+	await _wait_frames(16)
+	await _capture("%s/watch_seek.png" % _out_dir)
+	shell.go_back()
+	await _wait_frames(12)
+	# The eye on a record, open and shut, and the candle on that of the dead.
+	var reads: Array = [[Watchlist.entries[0]["id"], "house"]]
+	if shown.has("reign"):
+		reads.append([(shown["reign"] as Dictionary)["subject"], "dead"])
+	for read: Array in reads:
+		shell.reveal(read[0])
+		await _wait_frames(16)
+		await _settle_portraits(shell._screens["lineage"]._graph)
+		await _capture("%s/watch_record_%s.png" % [_out_dir, read[1]])
+	shell._on_dock("power")
+	shell._screens["power"]._on_row_pressed(Watchlist.entries[0]["id"])
+	await _wait_frames(6)
+	var toggles: Array[Node] = shell._screens["power"].find_children("*", "Button", true, false).filter(
+		func(b: Node) -> bool: return b is WatchToggle)
+	if not toggles.is_empty():
+		(shell._screens["power"]._list.get_parent() as ScrollContainer).ensure_control_visible(toggles[0])
+		await _wait_frames(4)
+	await _capture("%s/watch_power.png" % _out_dir)
+	shell._on_dock("map")
+	Watchlist.forget()
+	if _only != "watch":
+		Watchlist.changed.emit()
+		await _wait_frames(4)
+		return
+	for plan: Array in [["small", 7312, 260], ["large", 7001, 900]]:
+		WorldGenerator.generate(plan[1], {"size": plan[0], "start": "normal"})
+		SimClock.start(0)
+		SimClock.advance_n_ticks_instant(plan[2])
+		news._close_banner(0.0)
+		news._clear()
+		_watch_some(5)
+		shell._screens["map"]._on_world_changed()
+		shell._fx._effects.clear()
+		await _wait_frames(8)
+		await _capture("%s/watch_map_%s.png" % [_out_dir, plan[0]])
+
+
+## Watches up to `count`: whoever is worth it, then noble houses and rulers.
+func _watch_some(count: int) -> void:
+	for offer in Watching.offers().slice(0, 2):
+		Watchlist.watch(offer["id"])
+	for realm in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		if Watchlist.entries.size() < count and realm.leader_person_id != &"":
+			Watchlist.watch(realm.leader_person_id)
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if Watchlist.entries.size() < count and house.is_noble():
+			Watchlist.watch(house.org_id)
+
+
+func _wait_frames(count: int) -> void:
+	for i in count:
+		await get_tree().process_frame
 
 
 ## The frame around the screens: the clock running ahead and what it stops on,

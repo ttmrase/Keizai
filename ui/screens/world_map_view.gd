@@ -71,6 +71,7 @@ var _caravans: MapCaravans
 ## The legend entry whose regions are picked out from the rest.
 var _lit: StringName = &""
 var _running: CalamityStrip
+var _watch: WatchStrip
 var _whole: Button
 var _hand: RegionHandSheet
 ## The view that shows the whole world: zoom, and offset. The map keeps to it
@@ -100,6 +101,7 @@ func _ready() -> void:
 	_build_chips()
 	_build_portents()
 	_build_running()
+	_build_watch()
 	_build_legend()
 	_build_whole_button()
 	move_child(_detail, -1)
@@ -284,11 +286,12 @@ func _frame_world() -> void:
 	_canvas.queue_redraw()
 
 
-## Below the buttons, the portents and a row of what is running. The row is
-## allowed for whether or not there is one, or the land would jump every time a
-## calamity came or went.
+## Below the buttons, the portents, those watched if there are any, and a row of
+## what is running. The row is allowed for whether or not there is one, or the land
+## would jump every time a calamity came or went.
 func _controls_end() -> float:
-	return _portents.position.y + _portents.size.y + Palette.TOUCH_MIN
+	return _portents.position.y + _portents.size.y + Palette.TOUCH_MIN \
+		+ (Palette.TOUCH_MIN if _watch != null and _watch.is_long() else 0)
 
 
 func _can_frame() -> bool:
@@ -562,11 +565,52 @@ func _build_running() -> void:
 	_running.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_running.offset_left = EDGE
 	_running.offset_right = -EDGE
-	var place := func(): _running.offset_top = _portents.position.y + _portents.size.y
-	_portents.resized.connect(place)
-	place.call()
 	_running.place_chosen.connect(func(id: StringName): _open_town(id))
 	_running.god_requested.connect(func(): tab_requested.emit("god"))
+
+
+## Those the reader is watching, between the portents and what is running. With
+## nobody watched it is one button at the end of the lower row.
+func _build_watch() -> void:
+	_watch = WatchStrip.new()
+	add_child(_watch)
+	_watch.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_watch.offset_left = EDGE
+	_watch.offset_right = -EDGE
+	var place := func():
+		var top := _portents.position.y + _portents.size.y
+		_watch.offset_top = top
+		_watch.offset_bottom = top + Palette.TOUCH_MIN
+		_running.offset_top = top + (Palette.TOUCH_MIN if _watch.is_long() else 0)
+		_running.offset_right = -EDGE - (0.0 if _watch.is_long() else WatchStrip.ALONE_WIDTH + 8.0)
+	_portents.resized.connect(place)
+	_watch.height_changed.connect(func():
+		var whole := _is_whole()
+		place.call()
+		if whole:
+			_frame_world())
+	place.call()
+	_watch.reveal_requested.connect(func(focus: Dictionary): reveal_requested.emit(focus))
+	Watchlist.changed.connect(_canvas.queue_redraw)
+
+
+## The land of those being watched: settlement id -> true. A house is where it rules,
+## for the seat it keeps from its founders can be another's by now; only one with
+## no land of its own is marked at its seat.
+func _watched_seats() -> Dictionary:
+	var out := {}
+	for entry in Watchlist.entries:
+		var person := GameState.get_person(entry["id"])
+		var house := GameState.get_organization(person.house_org_id if person != null else entry["id"])
+		if house != null and house.is_active() and (person == null or person.is_alive()):
+			var landed := false
+			for id: StringName in GameState.world.settlements:
+				if (GameState.world.settlements[id] as SettlementState).ruling_house_id == house.org_id:
+					out[id] = true
+					landed = true
+			if not landed:
+				out[house.dynasty_seat_settlement_id] = true
+	return out
 
 
 func _style_chips() -> void:
@@ -672,9 +716,12 @@ func _draw_map() -> void:
 		others.append(inst)
 	var capitals := _capital_ids()
 	var fields := _battlefields()
+	var watched := _watched_seats()
 	for id in _order:
 		var s: SettlementState = GameState.world.settlements.get(id)
 		if s != null:
+			if watched.has(id):
+				_draw_watched(s, zoom)
 			_draw_town(s, font, zoom, capitals.has(id))
 			if fields.has(id):
 				_draw_battlefield(s, zoom, float(fields[id]), struck.has(id))
@@ -737,6 +784,19 @@ func _draw_struck(s: SettlementState, zoom: float, running: Array) -> void:
 		var left := 1.0 - inst.progress(SimClock.current_tick)
 		_canvas.draw_arc(at, radius, -PI * 0.5, -PI * 0.5 + TAU * left, 28, colour, 3.0, true)
 		Glyph.draw(_canvas, Glyph.DISASTER_GLYPHS.get(inst.definition_id, &"sun"), at, radius * 1.25, colour)
+
+
+## A ring round the land of somebody watched, with an eye on it: wide of the one
+## for a town that is open and of the gold of a prophecy, and under the town.
+func _draw_watched(s: SettlementState, zoom: float) -> void:
+	var centre := _canvas.to_screen(s.position * MAP_SIZE)
+	var scale := _town_scale(s, zoom)
+	var radius := scale * 1.18
+	_canvas.draw_circle(centre, radius, Color(Watching.COLOUR, 0.1), true, -1.0, true)
+	_canvas.draw_arc(centre, radius, 0, TAU, 48, Watching.COLOUR, maxf(2.0, 2.6 * zoom), true)
+	var at := centre + Vector2.from_angle(-PI * 0.22) * radius
+	_canvas.draw_circle(at, 13.0, Color(0.05, 0.045, 0.04, 0.95), true, -1.0, true)
+	Glyph.draw(_canvas, &"eye", at, 19.0, Watching.COLOUR, 1.2)
 
 
 ## The roads the world trades along (Trade), as broad as last year's traffic.

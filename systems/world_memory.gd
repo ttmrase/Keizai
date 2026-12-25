@@ -80,3 +80,5 @@ static func forget() -> void:
 	Biography._at = []
 	Biography._lives = {}
 	Biography._epithets = {}
+	# Whom the reader was following, there.
+	Watchlist.forget()

@@ -323,6 +323,15 @@ static func draw(ci: CanvasItem, glyph: StringName, centre: Vector2, size: float
 			for y: float in [-0.2, 0.15, 0.5]:
 				_poly_line(ci, centre, r, [Vector2(-0.98, y), Vector2(-0.82, y - 0.12), Vector2(-0.66, y),
 					Vector2(-0.5, y - 0.12)], colour, w * 0.8)
+		&"eye":
+			# An open eye: what the reader is watching.
+			for flip: float in [1.0, -1.0]:
+				var lid := PackedVector2Array()
+				for i in 13:
+					var x := -0.95 + 1.9 * i / 12.0
+					lid.append(_p(centre, r, Vector2(x, flip * 0.62 * (1.0 - pow(absf(x) / 0.95, 1.7)))))
+				ci.draw_polyline(lid, colour, w, true)
+			ci.draw_circle(centre, r * 0.3, colour)
 		_:
 			ci.draw_circle(centre, r * 0.5, colour)
 

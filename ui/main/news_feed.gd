@@ -32,12 +32,27 @@ signal chapter_closed(chapter: Dictionary)
 signal passed(item: Dictionary)
 ## The reader wants to run on from the card a seek ended with.
 signal seek_again
+## Somebody is being seen off: `item` is the banner's, with its farewell.
+signal farewell_shown(item: Dictionary)
 
 enum Weight { NONE, NOTABLE, MAJOR }
 
 ## At most one new banner in this many seconds, so a burst reads as a
 ## sequence rather than arriving in one heap.
 const SPACING := 0.9
+## After a seek, at most this many farewells are shown one after another; the rest
+## wait in 追憶 with whatever else went by unread.
+const FAREWELLS_AFTER_SEEK := 3
+## A farewell nobody stopped the clock for withdraws after this long (a card takes
+## some thirty seconds to read) since it was last touched, and is left unread: a
+## game being watched from across the room is not to be found standing behind a card.
+const LINGER := 40.0
+## With a card open this many more may wait behind it.
+const MOST_WAITING := 4
+## Where whoever wants to read the news again finds this.
+const GROUP := &"news_feed"
+## How much of what has been told is kept to be read again.
+const HISTORY := 40
 
 var _waiting: Array = []
 var _since_last := 99.0
@@ -47,15 +62,33 @@ var _banner: Control
 var _banner_rows: VBoxContainer
 ## What the banner that is open is called, so what follows does not say it again.
 var _banner_name := ""
+## The season the open banner is about, and how long it has been up.
+var _banner_at := -1
+var _banner_item := {}
+var _banner_age := 0.0
 ## The speed the reader was watching at before a rupture stopped the clock.
 var _resume_speed := 0.0
 ## What a seek stopped for: everything of that weight in the season it ended on.
 var _found: Array = []
 ## The last few smaller things that went by on the way there.
 var _passed: Array = []
+## The farewells that fell due on the way there.
+var _missed: Array = []
+## When each watched house last had its slight news told (see Watching.mark).
+var _told := {}
+## What has been told since this world was opened, the oldest first, just as it was
+## told: read out of the record later, a headline would go by who is the head of a
+## house now rather than who was then.
+var history: Array[Dictionary] = []
+## The last entry of the record from before that; null if all of it has been heard.
+var heard_after: HistoryEvent
+## Says that the clock is stopped, on the card that is open.
+var _pause_note: Label
 
 
 func _ready() -> void:
+	add_to_group(GROUP)
+	_start_listening()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	EventBus.event_recorded.connect(_on_event)
@@ -69,7 +102,13 @@ func _ready() -> void:
 	EventBus.seek_changed.connect(_on_seek_changed)
 
 
+func _start_listening() -> void:
+	history.clear()
+	heard_after = HistoryLog.buffer.back() if not HistoryLog.buffer.is_empty() else null
+
+
 func _clear() -> void:
+	_start_listening()
 	_waiting.clear()
 	if _banner != null:
 		_banner.queue_free()
@@ -78,24 +117,110 @@ func _clear() -> void:
 	_resume_speed = 0.0
 	_found.clear()
 	_passed.clear()
+	_missed.clear()
+	_told.clear()
 
 
 func _process(delta: float) -> void:
 	_since_last += delta
+	if _banner != null:
+		_banner_age += delta
+		if _banner_age >= LINGER and _banner_item.has("farewell") and SimClock.time_scale > 0.0:
+			Watchlist.leave_unread(_banner_item["farewell"]["event"])
+			_close_banner(0.0)
 	if SimClock.seeking or _waiting.is_empty() or _since_last < SPACING:
 		return
-	var next: Dictionary = _waiting.pop_front()
+	if _banner == null or not is_instance_valid(_banner_rows):
+		_since_last = 0.0
+		_show_banner(_take_head(_waiting))
+		return
+	# What belongs to the same season goes on the card that is open; anything
+	# else waits its turn, or a century of endings would be one tall heap.
+	for item: Dictionary in _waiting:
+		if int(item.get("at", -1)) == _banner_at:
+			_waiting.erase(item)
+			_since_last = 0.0
+			_follow_up(item)
+			return
+	if _waiting.size() > MOST_WAITING:
+		_give_way()
+
+
+## A finger on the screen is somebody reading.
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton or event is InputEventScreenTouch:
+		_banner_age = 0.0
+
+
+## Too much is waiting behind an open card: the oldest farewell goes to 追憶 to be
+## read there. A rupture is never let go of; with nothing else to give way, the
+## oldest is told on the open card, in its own year.
+func _give_way() -> void:
+	for item: Dictionary in _waiting:
+		if item.has("farewell"):
+			_waiting.erase(item)
+			Watchlist.leave_unread(item["farewell"]["event"])
+			return
 	_since_last = 0.0
-	if _banner != null and is_instance_valid(_banner_rows):
-		_follow_up(next)
-	else:
-		_show_banner(next)
+	_follow_up(_waiting.pop_front())
+
+
+## Out of what is waiting, the weightiest of its earliest season: the rest of
+## that season follows on the same card.
+func _take_head(from: Array) -> Dictionary:
+	var head: Dictionary = from[0]
+	for item: Dictionary in from:
+		if int(item.get("at", -1)) == int(from[0].get("at", -1)) and _rank(item) > _rank(head):
+			head = item
+	from.erase(head)
+	return head
+
+
+## Which of a season's news heads the card: a rupture, whether or not somebody is
+## seen off in it; then whoever the reader was following.
+static func _rank(item: Dictionary) -> int:
+	if int(item["weight"]) == Weight.MAJOR:
+		return 5
+	if not item.has("farewell"):
+		return 0
+	if Watchlist.is_watched(item["farewell"]["subject"]):
+		return 4
+	return {Farewells.REIGN: 3, Farewells.PERSON: 2}.get(item["farewell"]["kind"], 1)
 
 
 # ---------------------------------------------------------------- sorting
 
 func _on_event(e: HistoryEvent) -> void:
-	_queue(classify(e))
+	var item := Watching.mark(e, classify(e), _told)
+	var farewell := Farewells.due(e)
+	if farewell.is_empty():
+		# The histories take somebody up long after their death, so this is the first
+		# there is to read of a great: the headline opens it.
+		if e.event_type == HistoryEvent.EventType.GREATNESS:
+			var great := Farewells.of_subject(e.subject_person_id)
+			if not great.is_empty():
+				item["remembered"] = great
+				if great["kind"] == Farewells.PERSON:
+					Watchlist.leave_unread(great["event"])
+		_queue(item)
+		return
+	# The death of a ruler, or the end of a house, is told by its farewell. Where
+	# somebody loses a seat to an event that is news in itself — a regime
+	# overturned, a successor chosen — each is told, and the card holds both.
+	if e.event_type == HistoryEvent.EventType.DEATH or farewell["kind"] == Farewells.HOUSE:
+		if int(item["weight"]) == Weight.NONE:
+			item = _item(e, Weight.NOTABLE, Farewells.LABELS[farewell["kind"]], Palette.TEXT_MUTED,
+				&"candle", "lineage")
+		item["farewell"] = farewell
+		_queue(item)
+		return
+	_queue(item)
+	var parting := _item(e, Weight.NOTABLE, Farewells.LABELS[farewell["kind"]], Palette.POLITY, &"crown", "lineage")
+	parting["farewell"] = farewell
+	parting["name"] = ""
+	# The event has its own headline: this is only for the card.
+	parting["silent"] = true
+	_queue(parting)
 
 
 ## The god's own news: a prophecy fulfilled is as large a moment as any rupture,
@@ -165,15 +290,27 @@ func _on_tick(tick: int) -> void:
 func _queue(item: Dictionary) -> void:
 	if item["weight"] == Weight.NONE:
 		return
+	if not item.has("at"):
+		item["at"] = SimClock.current_tick
+	if not item.has("silent"):
+		history.append(item)
+		if history.size() > HISTORY:
+			history.pop_front()
 	if SimClock.seeking:
 		_queue_while_seeking(item)
 		return
-	if item["weight"] != Weight.MAJOR:
+	var parting: Dictionary = item.get("farewell", {})
+	if item["weight"] != Weight.MAJOR and parting.is_empty():
+		headline.emit(item)
+		return
+	if item["weight"] != Weight.MAJOR and not Farewells.takes_the_screen(parting):
+		Watchlist.leave_unread(parting["event"])
 		headline.emit(item)
 		return
 	# A rupture is never dropped, and is told in the order it happened.
 	_waiting.append(item)
-	if UiSettings.auto_pause() and SimClock.time_scale > 0.0:
+	if UiSettings.auto_pause() and SimClock.time_scale > 0.0 \
+			and (parting.is_empty() or bool(parting["pauses"])):
 		_resume_speed = SimClock.time_scale
 		SimClock.set_time_scale(0.0)
 		item["paused"] = true
@@ -366,7 +503,11 @@ static func subject_of(e: HistoryEvent) -> StringName:
 
 ## Goes where a headline points, carrying what it is about, so that the screen
 ## it opens can show the thing itself rather than the top of its list.
+## Somebody's end leads to their farewell.
 func follow(item: Dictionary) -> void:
+	var farewell: Dictionary = item.get("farewell", item.get("remembered", {}))
+	if not farewell.is_empty() and FarewellSheet.open(FarewellSheet.host_of(self), farewell) != null:
+		return
 	follow_requested.emit(focus_of(item))
 
 
@@ -376,13 +517,20 @@ func follow(item: Dictionary) -> void:
 func _show_banner(item: Dictionary) -> void:
 	if _banner != null:
 		_banner.queue_free()
+	var said := Farewells.read(item["farewell"]) if item.has("farewell") else {}
+	_banner_at = int(item.get("at", -1))
+	_banner_item = item
+	_banner_age = 0.0
 	var veil := ColorRect.new()
 	veil.color = Color(0.02, 0.01, 0.01, 0.72)
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	veil.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(veil)
 	_banner = veil
-	if item["weight"] == Weight.MAJOR:
+	if not said.is_empty():
+		Watchlist.mark_read(item["farewell"]["event"])
+		farewell_shown.emit(item)
+	elif item["weight"] == Weight.MAJOR:
 		rupture.emit(item)
 
 	var centre := CenterContainer.new()
@@ -394,7 +542,7 @@ func _show_banner(item: Dictionary) -> void:
 	card.custom_minimum_size = Vector2(minf(620.0, size.x - 40.0), 0)
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color(0.09, 0.06, 0.05, 0.98)
-	box.border_color = item["colour"]
+	box.border_color = item["colour"] if said.is_empty() else said["colour"]
 	box.set_border_width_all(2)
 	box.border_width_top = 6
 	box.set_corner_radius_all(14)
@@ -407,59 +555,36 @@ func _show_banner(item: Dictionary) -> void:
 	card.add_theme_stylebox_override("panel", box)
 	centre.add_child(card)
 
+	# The words scroll if there are more than the screen has room for; the answers
+	# under them never leave it.
+	var frame := VBoxContainer.new()
+	frame.add_theme_constant_override("separation", 12)
+	card.add_child(frame)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	frame.add_child(scroll)
 	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_theme_constant_override("separation", 12)
-	card.add_child(rows)
+	scroll.add_child(rows)
 	_banner_rows = rows
+	_banner_name = String(item.get("name", ""))
+	if said.is_empty():
+		_tell(item, rows)
+	else:
+		rows.add_child(FarewellSheet.card(said, func(id: StringName):
+			_leave_farewells()
+			_close_banner(0.0)
+			follow_requested.emit(FarewellSheet.focus_of(id))))
 
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 16)
-	top.alignment = BoxContainer.ALIGNMENT_CENTER
-	top.add_child(GlyphIcon.make(item["glyph"], item["colour"], 58))
-	var titles := VBoxContainer.new()
-	titles.add_theme_constant_override("separation", 0)
-	var kicker := Label.new()
-	# What it is called, if it is called anything, with what it was above it.
-	var name := String(item.get("name", ""))
-	_banner_name = name
-	kicker.text = item.get("kicker", "%s　歴史が動いた" % ChronicleText.year_label(item["year"]))
-	if name != "":
-		kicker.text = "%s　%s" % [kicker.text.get_slice("　", 0), item["label"]]
-	kicker.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
-	kicker.add_theme_color_override("font_color", Palette.TEXT_MUTED)
-	titles.add_child(kicker)
-	var title := Label.new()
-	title.text = name if name != "" else item["label"]
-	title.add_theme_font_size_override("font_size", 40 if title.text.length() <= 11 else 30)
-	if title.text.length() > 15:
-		title.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
-		title.custom_minimum_size.x = 440.0
-	title.add_theme_color_override("font_color", item["colour"].lightened(0.15))
-	titles.add_child(title)
-	top.add_child(titles)
-	rows.add_child(top)
-
-	var rule := ColorRect.new()
-	rule.color = Color(item["colour"], 0.4)
-	rule.custom_minimum_size = Vector2(0, 1)
-	rows.add_child(rule)
-
-	var body := Label.new()
-	body.text = item["text"]
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_font_size_override("font_size", 20)
-	body.add_theme_color_override("font_color", Palette.TEXT)
-	rows.add_child(body)
-
-	if item.get("paused", false):
-		var note := Label.new()
-		note.text = "時は止められている。読み終えたら再び流そう。"
-		note.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
-		note.add_theme_color_override("font_color", Palette.TEXT_MUTED)
-		rows.add_child(note)
+	# Whatever on the card it was that stopped the clock, and it may come later.
+	_pause_note = Palette.label("時は止められている。読み終えたら再び流そう。", Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+	_pause_note.visible = item.get("paused", false) or _waiting.any(func(other: Dictionary) -> bool:
+		return other.get("paused", false) and int(other.get("at", -1)) == _banner_at)
+	frame.add_child(_pause_note)
 
 	# Everything the reader can answer with, kept as one block at the foot of the
-	# card (what follows is added above it).
+	# card.
 	var sought: bool = item.get("sought", false)
 	var answers := VBoxContainer.new()
 	answers.add_theme_constant_override("separation", 10)
@@ -467,14 +592,18 @@ func _show_banner(item: Dictionary) -> void:
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 10)
 	answers.add_child(buttons)
-	var close := _banner_button("ここで見る" if sought else "見届ける", false)
+	var close := _banner_button("ここで見る" if sought else ("見届ける" if said.is_empty() else "見送る"), false)
 	close.pressed.connect(func(): _close_banner(_resume_speed))
 	buttons.add_child(close)
 	if not String(item["tab"]).is_empty():
 		var go := _banner_button("詳しく見る", not sought)
 		go.pressed.connect(func():
+			_leave_farewells()
 			_close_banner(0.0)
-			follow(item))
+			if said.is_empty():
+				follow(item)
+			else:
+				follow_requested.emit(said["focus"]))
 		buttons.add_child(go)
 	if sought:
 		var on := _banner_button("続けて進める　▸▸", true)
@@ -482,7 +611,18 @@ func _show_banner(item: Dictionary) -> void:
 			_close_banner(0.0)
 			seek_again.emit())
 		answers.add_child(on)
-	rows.add_child(answers)
+	if not said.is_empty():
+		var pass_on := FarewellSheet.pass_on_button(item["farewell"]["subject"], said["heir"])
+		if pass_on != null:
+			pass_on.pressed.connect(func(): _close_banner(_resume_speed))
+			answers.add_child(pass_on)
+	frame.add_child(answers)
+	var fit := func():
+		if is_instance_valid(scroll) and is_instance_valid(answers):
+			scroll.custom_minimum_size.y = minf(rows.get_combined_minimum_size().y,
+				size.y - answers.get_combined_minimum_size().y - 140.0)
+	rows.minimum_size_changed.connect(fit)
+	fit.call()
 
 	veil.modulate.a = 0.0
 	card.scale = Vector2(0.94, 0.94)
@@ -496,6 +636,110 @@ func _show_banner(item: Dictionary) -> void:
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
+## The head of a card and what happened, for whatever is not a farewell. Where it
+## is about somebody, their face stands where the mark of its kind would.
+func _tell(item: Dictionary, rows: VBoxContainer) -> void:
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 16)
+	top.alignment = BoxContainer.ALIGNMENT_CENTER
+	var who := face_of(item)
+	if who != &"":
+		var likeness := Control.new()
+		likeness.custom_minimum_size = Vector2(112, 104)
+		likeness.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var face := FarewellSheet.Likeness.make(who, 100, _age_then(who, item))
+		likeness.add_child(face)
+		face.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		face.offset_right = -12
+		var colour: Color = item["colour"]
+		var badge := GlyphIcon.make(item["glyph"], colour.lightened(0.1), 24)
+		badge.position = Vector2(80, 72)
+		badge.size = Vector2(30, 30)
+		badge.draw.connect(func():
+			badge.draw_set_transform(Vector2.ZERO)
+			badge.draw_arc(Vector2(15, 15), 19.0, 0, TAU, 32, colour, 2.0, true))
+		var disc := Control.new()
+		disc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		disc.draw.connect(func(): disc.draw_circle(Vector2(95, 87), 19.0, Color(0.09, 0.06, 0.05), true, -1.0, true))
+		likeness.add_child(disc)
+		likeness.add_child(badge)
+		top.add_child(likeness)
+	else:
+		top.add_child(GlyphIcon.make(item["glyph"], item["colour"], 58))
+	var titles := VBoxContainer.new()
+	titles.add_theme_constant_override("separation", 0)
+	titles.alignment = BoxContainer.ALIGNMENT_CENTER
+	var kicker := Label.new()
+	# What it is called, if it is called anything, with what it was above it.
+	var name := String(item.get("name", ""))
+	kicker.text = item.get("kicker", "%s　歴史が動いた" % ChronicleText.year_label(item["year"]))
+	if name != "":
+		kicker.text = "%s　%s" % [kicker.text.get_slice("　", 0), item["label"]]
+	kicker.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
+	kicker.add_theme_color_override("font_color", Palette.TEXT_MUTED)
+	titles.add_child(kicker)
+	var title := Label.new()
+	title.text = name if name != "" else item["label"]
+	var narrow := who != &""
+	title.add_theme_font_size_override("font_size", 40 if title.text.length() <= (9 if narrow else 11) else 30)
+	if title.text.length() > (12 if narrow else 15):
+		title.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		title.custom_minimum_size.x = 400.0 if narrow else 440.0
+	title.add_theme_color_override("font_color", item["colour"].lightened(0.15))
+	titles.add_child(title)
+	if who != &"":
+		var epithet := Biography.epithet_of(who)
+		titles.add_child(Palette.label(epithet if epithet != "" else GameState.get_person(who).full_name,
+			Palette.FONT_CAPTION + 1, Palette.TEXT))
+	top.add_child(titles)
+	rows.add_child(top)
+	rows.add_child(FarewellSheet.rule(item["colour"]))
+
+	var body := Label.new()
+	body.text = item["text"]
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_theme_font_size_override("font_size", 20)
+	body.add_theme_color_override("font_color", Palette.TEXT)
+	rows.add_child(body)
+
+
+## Whose face belongs on the card of an event: whoever fell in a rupture or at
+## court, whoever the histories took up, whoever took the seat of a state. &""
+## where it is about a country or a crowd.
+static func face_of(item: Dictionary) -> StringName:
+	var e: HistoryEvent = item.get("source")
+	if e == null:
+		return &""
+	var id := &""
+	match e.event_type:
+		HistoryEvent.EventType.INCIDENT:
+			id = StringName(e.payload.get("victim_person_id", ""))
+			if id == &"":
+				id = e.subject_person_id
+		HistoryEvent.EventType.INTRIGUE:
+			var falls: Array = e.payload.get("falls", [])
+			id = StringName((falls[0] as Dictionary).get("person", "")) if not falls.is_empty() else e.subject_person_id
+		HistoryEvent.EventType.GREATNESS, HistoryEvent.EventType.DEATH, HistoryEvent.EventType.BIRTH:
+			id = e.subject_person_id
+		HistoryEvent.EventType.OFFICE:
+			if String(e.payload.get("action", "")) in ["appoint", "vacate", "merit"]:
+				id = e.subject_person_id
+		HistoryEvent.EventType.SUCCESSION:
+			id = e.subject_person_id
+		HistoryEvent.EventType.CONFLICT_RESOLVED:
+			id = StringName(e.payload.get("winner_ruler_id", ""))
+	return id if GameState.get_person(id) != null else &""
+
+
+## Somebody is shown as old as they were when it happened, unless they were long
+## dead: a great is shown as they are remembered.
+static func _age_then(id: StringName, item: Dictionary) -> int:
+	var p := GameState.get_person(id)
+	var tick := (item["source"] as HistoryEvent).tick
+	return -1 if not p.is_alive() and p.death_tick < tick else \
+		int((tick - p.birth_tick) / SimConfig.TICKS_PER_YEAR)
+
+
 func _banner_button(text: String, primary: bool) -> Button:
 	var button := Button.new()
 	button.text = text
@@ -507,12 +751,26 @@ func _banner_button(text: String, primary: bool) -> Button:
 ## What followed from the rupture on the screen, in the same season: added to
 ## the open banner rather than replacing it before it has been read.
 func _follow_up(item: Dictionary) -> void:
-	var rule := ColorRect.new()
-	rule.color = Color(item["colour"], 0.3)
-	rule.custom_minimum_size = Vector2(0, 1)
+	if item.get("paused", false):
+		_pause_note.visible = true
+	if item.has("farewell"):
+		var farewell: Dictionary = item["farewell"]
+		if Farewells.read(farewell).is_empty():
+			return
+		# In one line here, and in full for whoever touches it; until then it is
+		# one more to be read in 追憶.
+		_banner_rows.add_child(FarewellSheet.line(farewell, func():
+			FarewellSheet.open(FarewellSheet.host_of(self), farewell, func():
+				_leave_farewells()
+				_close_banner(0.0))))
+		Watchlist.leave_unread(farewell["event"])
+		return
+	var rule := FarewellSheet.rule(item["colour"], 0.3)
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", 10)
-	var icon := GlyphIcon.make(item["glyph"], item["colour"], 26)
+	var who := face_of(item)
+	var icon: Control = GlyphIcon.make(item["glyph"], item["colour"], 26) if who == &"" \
+		else FarewellSheet.Likeness.make(who, 52, _age_then(who, item))
 	icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	line.add_child(icon)
 	var text := Label.new()
@@ -524,12 +782,8 @@ func _follow_up(item: Dictionary) -> void:
 	text.add_theme_font_size_override("font_size", Palette.FONT_BODY)
 	text.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 	line.add_child(text)
-	# Above the buttons, which are always last.
-	var at := maxi(0, _banner_rows.get_child_count() - 1)
 	_banner_rows.add_child(rule)
-	_banner_rows.move_child(rule, at)
 	_banner_rows.add_child(line)
-	_banner_rows.move_child(line, at + 1)
 
 
 ## Resuming is left to the reader, except when they dismiss a rupture that
@@ -543,9 +797,20 @@ func _close_banner(resume_at: float) -> void:
 	var tween := closing.create_tween()
 	tween.tween_property(closing, "modulate:a", 0.0, 0.2)
 	tween.tween_callback(closing.queue_free)
+	# Another card is waiting that the clock was stopped for: it is read first.
+	if resume_at > 0.0 and _waiting.any(func(item: Dictionary) -> bool: return item.get("paused", false)):
+		return
 	if resume_at > 0.0 and SimClock.time_scale <= 0.0:
 		SimClock.set_time_scale(resume_at)
 	_resume_speed = 0.0
+
+
+## The reader has gone off after something: no other farewell follows them there.
+func _leave_farewells() -> void:
+	for item: Dictionary in _waiting.duplicate():
+		if item.has("farewell"):
+			_waiting.erase(item)
+			Watchlist.leave_unread(item["farewell"]["event"])
 
 
 ## Whether a card has the screen.
@@ -612,6 +877,11 @@ const SEEK_TARGETS := [
 		"running": "神託が動くまで進めている",
 		"hint": "告げた未来が近づく・刻限が迫る・決する時と、大事件で止まる。",
 		"quiet": "百年、神託に動きはなかった"},
+	{"id": &"watched", "label": "見守る者の知らせ", "short": "見守る者", "button": "見守る者", "glyph": &"eye",
+		"running": "見守る者に何か起きるまで進めている",
+		"hint": "見守る者の代替わり・婚姻・誕生・争い・別れと、大事件で止まる。",
+		"idle": "まだ誰も見守っていない。家か人に印を付けると選べる。",
+		"quiet": "百年、見守る者に知らせはなかった"},
 ]
 ## Smaller news kept from a seek, to be told in the bar once it has ended.
 const PASSED_KEEP := 3
@@ -625,9 +895,20 @@ static func seek_target_named(id: StringName) -> Dictionary:
 
 
 ## What a seek for `id` will really run to: with nothing foretold there is no
-## news of a prophecy to wait for, and it runs as the usual one.
+## news of a prophecy to wait for (nor, with nobody watched, of them), and it runs
+## as the usual one.
 static func seek_target_in_effect(id: StringName) -> StringName:
-	return &"turning" if id == &"oracle" and Oracle.prophecies.is_empty() else id
+	return &"turning" if seek_is_idle(id) else id
+
+
+## Whether there is nothing a target could stop for just now.
+static func seek_is_idle(id: StringName) -> bool:
+	match id:
+		&"oracle":
+			return Oracle.prophecies.is_empty()
+		&"watched":
+			return Watchlist.living_count() == 0
+	return false
 
 
 ## Whether a headline is one of the hinges a later century would be explained
@@ -679,6 +960,8 @@ static func stops_seek(target: StringName, item: Dictionary) -> bool:
 			return false
 		&"oracle":
 			return item.has("oracle")
+		&"watched":
+			return item.has("watched") and not bool(item.get("slight", false))
 	return is_turning_point(item)
 
 
@@ -689,6 +972,13 @@ func _queue_while_seeking(item: Dictionary) -> void:
 		# still heard here and told on the same card.
 		SimClock.end_seek("found")
 		return
+	if item.has("farewell"):
+		if Farewells.takes_the_screen(item["farewell"]):
+			_missed.append(item)
+		else:
+			Watchlist.leave_unread(item["farewell"]["event"])
+		if item.has("silent"):
+			return
 	_passed.append(item)
 	if _passed.size() > PASSED_KEEP:
 		_passed.pop_front()
@@ -701,10 +991,14 @@ func _on_seek_changed(active: bool, reason: String) -> void:
 		_close_banner(0.0)
 		_resume_speed = 0.0
 		for item: Dictionary in _waiting:
-			headline.emit(item)
+			if item.has("farewell"):
+				Watchlist.leave_unread(item["farewell"]["event"])
+			if not item.has("silent"):
+				headline.emit(item)
 		_waiting.clear()
 		_found.clear()
 		_passed.clear()
+		_missed.clear()
 		return
 	for item: Dictionary in _passed:
 		headline.emit(item)
@@ -713,27 +1007,30 @@ func _on_seek_changed(active: bool, reason: String) -> void:
 	# resting on it when the card is gone. A rupture is told on its card alone, as
 	# in ordinary play.
 	for item: Dictionary in _found:
-		if int(item["weight"]) != Weight.MAJOR:
+		if int(item["weight"]) != Weight.MAJOR and not item.has("silent"):
 			headline.emit(item)
+	# What it stopped for heads the card, the largest first; the rest of the season is
+	# under it in the order it happened.
 	var story := _found.duplicate()
 	_found.clear()
+	var head: Dictionary = _take_head(story) if not story.is_empty() else {}
+	if reason == "found":
+		# Whoever was lost in the very season it stopped on is part of the story.
+		for item: Dictionary in _missed.duplicate():
+			if int(item["at"]) == SimClock.current_tick:
+				story.append(item)
+				_missed.erase(item)
+	_line_up_missed(reason)
 	if reason == "limit":
 		var target := seek_target_named(SimClock.seek_target)
-		story = [{"weight": Weight.NOTABLE, "label": "静かな百年", "colour": Palette.ACCENT_SOFT.lightened(0.3),
+		story.clear()
+		head = {"weight": Weight.NOTABLE, "label": "静かな百年", "colour": Palette.ACCENT_SOFT.lightened(0.3),
 			"glyph": &"scroll", "tab": "", "subject": &"", "year": SimClock.year(),
 			"kicker": "%d年〜%d年" % [int(SimClock.seek_from_tick / SimConfig.TICKS_PER_YEAR),
 				SimClock.year()],
-			"text": "%s。" % target["quiet"]}]
-	elif reason != "found" or story.is_empty():
+			"text": "%s。" % target["quiet"]}
+	elif reason != "found" or head.is_empty():
 		return
-	# The largest thing the season brought heads the card; the rest are under it
-	# in the order they happened.
-	var head: Dictionary = story[0]
-	for item: Dictionary in story:
-		if int(item["weight"]) == Weight.MAJOR:
-			head = item
-			break
-	story.erase(head)
 	head = head.duplicate()
 	head["sought"] = true
 	if not head.has("kicker"):
@@ -742,3 +1039,23 @@ func _on_seek_changed(active: bool, reason: String) -> void:
 	_show_banner(head)
 	for item: Dictionary in story:
 		_follow_up(item)
+
+
+## The farewells a seek ran past. A few are given once the reader has seen what it
+## stopped for — whoever they were watching first, then rulers — and the others
+## are left in 追憶: nobody wants a century of endings one after another.
+func _line_up_missed(reason: String) -> void:
+	var missed := _missed.duplicate()
+	_missed.clear()
+	if reason == "reset":
+		return
+	missed.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if _rank(a) != _rank(b):
+			return _rank(a) > _rank(b)
+		return a["at"] > b["at"] if a["at"] != b["at"] else String(a["farewell"]["event"]) < String(b["farewell"]["event"]))
+	for item: Dictionary in missed.slice(FAREWELLS_AFTER_SEEK):
+		Watchlist.leave_unread(item["farewell"]["event"])
+	var told := missed.slice(0, FAREWELLS_AFTER_SEEK)
+	told.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["at"] < b["at"] if a["at"] != b["at"] else String(a["farewell"]["event"]) < String(b["farewell"]["event"]))
+	_waiting.append_array(told)

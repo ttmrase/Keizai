@@ -36,6 +36,7 @@ func _ready() -> void:
 	add_child(_hold)
 	EventBus.seek_changed.connect(func(_active: bool, _reason: String): queue_redraw())
 	Oracle.prophecies_changed.connect(queue_redraw)
+	Watchlist.changed.connect(queue_redraw)
 	button_down.connect(func():
 		_was_held = false
 		_hold.start()

@@ -18,6 +18,8 @@ signal followed(item: Dictionary)
 signal skip_requested
 ## It was held down: the reader wants to choose what to stop for.
 signal skip_options_requested
+## The mark at the end of the line was tapped: the reader wants what came before.
+signal history_requested
 
 const HEIGHT := 64
 ## How long a headline holds the bar before the next one waiting may take it.
@@ -25,6 +27,8 @@ const HOLD := 2.6
 ## After this long with nothing new, the headline fades back.
 const FRESH := 9.0
 const MAX_WAITING := 6
+## The width of the mark that opens what came before.
+const HISTORY_WIDTH := 52
 
 var _waiting: Array = []
 var _current: Dictionary = {}
@@ -35,7 +39,8 @@ var _row: HBoxContainer
 var _icon: GlyphIcon
 var _label: Label
 var _text: Label
-var _more: Label
+var _more: Button
+var _eye: GlyphIcon
 var _skip: SkipButton
 
 
@@ -52,6 +57,11 @@ func _ready() -> void:
 	_icon = GlyphIcon.make(&"scroll", Palette.TEXT_DIM, 24)
 	_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_row.add_child(_icon)
+	# Beside it an eye, where the news is of somebody being watched.
+	_eye = GlyphIcon.make(&"eye", Watching.COLOUR, 22)
+	_eye.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_eye.visible = false
+	_row.add_child(_eye)
 	_label = _make_label(Palette.FONT_CAPTION, Palette.TEXT_MUTED)
 	_row.add_child(_label)
 	_text = _make_label(Palette.FONT_BODY, Palette.TEXT)
@@ -59,8 +69,16 @@ func _ready() -> void:
 	_text.clip_text = true
 	_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_row.add_child(_text)
-	_more = _make_label(Palette.FONT_CAPTION, Palette.TEXT_DIM)
+	_more = Button.new()
+	_more.flat = true
+	_more.focus_mode = Control.FOCUS_NONE
+	_more.custom_minimum_size = Vector2(HISTORY_WIDTH, HEIGHT)
+	for state: String in ["normal", "hover", "pressed", "focus"]:
+		_more.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	_more.draw.connect(_draw_more)
+	_more.pressed.connect(func(): history_requested.emit())
 	_row.add_child(_more)
+	Watchlist.changed.connect(_more.queue_redraw)
 	# At the end nearest the thumb, and outside the row, so the headline can
 	# slide without it. A control of its own: a tap on it is never the bar's.
 	_skip = SkipButton.new()
@@ -107,14 +125,20 @@ func push(item: Dictionary) -> void:
 		if waiting.get("text", "") == item.get("text", ""):
 			return
 	if _waiting.size() >= MAX_WAITING:
-		# The oldest is already history by the time it would be read.
-		_waiting.pop_front()
+		# The oldest is already history by the time it would be read — but nobody
+		# loses news of those they are watching to a crowd of strangers.
+		for waiting: Dictionary in _waiting:
+			if not waiting.has("watched"):
+				_waiting.erase(waiting)
+				break
 	_waiting.append(item)
 
 
 func _process(delta: float) -> void:
 	_shown_for += delta
-	if not _waiting.is_empty() and (_current.is_empty() or _shown_for >= HOLD):
+	# Since the watched are never dropped, a crowd of them is told faster instead.
+	var hold := HOLD if _waiting.size() <= MAX_WAITING else HOLD * 0.5
+	if not _waiting.is_empty() and (_current.is_empty() or _shown_for >= hold):
 		_current = _waiting.pop_front()
 		_shown_for = 0.0
 		_flash = 1.0
@@ -154,7 +178,8 @@ func _sync() -> void:
 		var name := String(_current.get("name", ""))
 		_text.text = "%s——%s" % [name, told] if not name.is_empty() and not told.contains(name) else told
 		_text.add_theme_color_override("font_color", Palette.TEXT)
-	_more.text = "＋%d" % _waiting.size() if not _waiting.is_empty() else "▸"
+	_eye.visible = _current.has("watched")
+	_more.queue_redraw()
 	queue_redraw()
 
 
@@ -174,3 +199,16 @@ func _draw() -> void:
 	draw_rect(Rect2(0, 1, 4, size.y - 1), colour)
 	if _flash > 0.0:
 		draw_rect(Rect2(0, 1, size.x, size.y - 1), Color(colour, 0.28 * _flash))
+
+
+## A page, how many headlines are still waiting, and a gold point where a
+## farewell has gone by unread.
+func _draw_more() -> void:
+	var middle := _more.size * 0.5
+	var ink := Palette.TEXT_MUTED
+	Glyph.draw(_more, &"scroll", middle + Vector2(0, -9 if not _waiting.is_empty() else 0), 20, ink)
+	if not _waiting.is_empty():
+		_more.draw_string(get_theme_default_font(), Vector2(0, middle.y + 19), "＋%d" % _waiting.size(),
+			HORIZONTAL_ALIGNMENT_CENTER, _more.size.x, Palette.FONT_CAPTION, ink)
+	if not Watchlist.unread.is_empty():
+		_more.draw_circle(middle + Vector2(16, -18), 5.0, Palette.ACCENT, true, -1.0, true)

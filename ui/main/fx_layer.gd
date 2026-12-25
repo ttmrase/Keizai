@@ -56,6 +56,12 @@ func caption(kicker: String, title: String, colour: Color = Palette.ACCENT) -> v
 	_add({"kind": "caption", "life": 3.8, "colour": colour, "kicker": kicker, "title": title})
 
 
+## A quiet that comes in from the edges, and a few lights going up out of it: for
+## somebody being seen off. No jolt, and nothing to wait for.
+func hush(colour: Color = Palette.ACCENT) -> void:
+	_add({"kind": "hush", "life": 3.2, "colour": colour, "spin": randf()})
+
+
 ## The ground moving under everything, briefly.
 func quake(seconds: float = 0.35, amplitude: float = 7.0) -> void:
 	_shake_left = seconds
@@ -106,6 +112,8 @@ func _draw() -> void:
 				_draw_omen(effect, u)
 			"caption":
 				_draw_caption(effect, u)
+			"hush":
+				_draw_hush(effect, u)
 			"rise":
 				var font := get_theme_default_font()
 				var at: Vector2 = effect["origin"] + Vector2(0, -54.0 * _ease_out(u))
@@ -158,6 +166,31 @@ func _draw_omen(effect: Dictionary, u: float) -> void:
 		300.0 * scale, Color(colour, alpha), 0.7)
 	draw_arc(centre, lerpf(120.0, 420.0, _ease_out(u)), 0.0, TAU, 64,
 		Color(colour, 0.45 * (1.0 - u)), 3.0, true)
+
+
+func _draw_hush(effect: Dictionary, u: float) -> void:
+	# In quickly, out slowly; dark only at the edges, where nothing is read.
+	var alpha := minf(u / 0.15, 1.0) * (1.0 - u)
+	var dark := Color(0.02, 0.015, 0.01, 0.6 * alpha)
+	var clear := Color(dark, 0.0)
+	for edge: Array in [[Vector2.ZERO, Vector2(size.x, 0), Vector2(0, size.y * 0.22)],
+			[Vector2(0, size.y), size, Vector2(0, -size.y * 0.22)]]:
+		draw_polygon(PackedVector2Array([edge[0], edge[1], edge[1] + edge[2], edge[0] + edge[2]]),
+			PackedColorArray([dark, dark, clear, clear]))
+	var colour: Color = effect["colour"]
+	for i in 14:
+		# Each on a path of its own, by golden steps so that no two rise together.
+		var own := fposmod(float(effect["spin"]) + float(i) * 0.618, 1.0)
+		var risen := clampf(u * (1.1 + own * 0.6) - own * 0.35, 0.0, 1.0)
+		if risen <= 0.0:
+			continue
+		# Up the two margins: the card between them is being read.
+		var side := 12.0 + 16.0 * fposmod(own * 3.7 + 0.1, 1.0) + sin((risen + own) * 7.0) * 8.0
+		var at := Vector2(side if i % 2 == 0 else size.x - side,
+			size.y * lerpf(0.98, 0.3 + own * 0.3, _ease_out(risen)))
+		var light := sin(risen * PI) * 0.8
+		draw_circle(at, 7.0 + own * 5.0, Color(colour, 0.13 * light), true, -1.0, true)
+		draw_circle(at, 2.0 + own * 1.8, Color(colour.lightened(0.4), light), true, -1.0, true)
 
 
 func _draw_caption(effect: Dictionary, u: float) -> void:

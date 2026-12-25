@@ -69,6 +69,8 @@ func _ready() -> void:
 	_news.follow_requested.connect(reveal)
 	_news.headline.connect(_news_bar.push)
 	_news_bar.followed.connect(_news.follow)
+	_news_bar.history_requested.connect(func():
+		WatchSheet.open(self, &"memory" if not Watchlist.unread.is_empty() else &"news"))
 	_back_chip = ReturnChip.new()
 	_root.add_child(_back_chip)
 	_root.move_child(_back_chip, _screen_host.get_index())
@@ -114,6 +116,10 @@ func _build_fx() -> void:
 		if item.get("label", "") != "神託成就":
 			_fx.wash(item["colour"], 0.38, 0.9)
 			_fx.quake(0.4, 8.0))
+	_news.farewell_shown.connect(func(_item: Dictionary):
+		# Not over a sheet the card has come up behind.
+		if get_tree().get_nodes_in_group(Sheet.GROUP).is_empty():
+			_fx.hush())
 	EventBus.event_recorded.connect(func(e: HistoryEvent):
 		# Running ahead, the card at the end says what happened; a century of
 		# washes and captions fired at once would say nothing.
@@ -513,7 +519,7 @@ func begin_seek(target: StringName = &"") -> void:
 ## What to stop for, asked for by holding the button down.
 func show_seek_options() -> void:
 	var sheet := Sheet.open(self, "どこまで進めるか", "選ぶとすぐに進み始め、次からも同じ行き先になる。")
-	sheet.keep_low(0.56)
+	sheet.keep_low(0.48)
 	move_child(_fx, get_child_count() - 1)
 	for target: Dictionary in NewsFeed.SEEK_TARGETS:
 		sheet.body.add_child(_seek_option(target, sheet))
@@ -521,7 +527,7 @@ func show_seek_options() -> void:
 
 func _seek_option(target: Dictionary, sheet: Sheet) -> Control:
 	var chosen: bool = target["id"] == UiSettings.seek_target()
-	var idle: bool = target["id"] == &"oracle" and Oracle.prophecies.is_empty()
+	var idle := NewsFeed.seek_is_idle(target["id"])
 	var card := Button.new()
 	card.focus_mode = Control.FOCUS_NONE
 	card.disabled = idle
@@ -550,7 +556,7 @@ func _seek_option(target: Dictionary, sheet: Sheet) -> Control:
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(words)
 	words.add_child(Palette.label(target["label"], Palette.FONT_TITLE, Palette.TEXT))
-	var hint := Palette.label("まだ未来を告げていない。神託を下すと選べる。" if idle else target["hint"],
+	var hint := Palette.label(target.get("idle", "まだ未来を告げていない。神託を下すと選べる。") if idle else target["hint"],
 		Palette.FONT_CAPTION, Palette.TEXT_MUTED)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.add_child(hint)

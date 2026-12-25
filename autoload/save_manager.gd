@@ -137,6 +137,7 @@ func save_game(slot: int) -> bool:
 			"game_state": GameState.to_dict(),
 			"rng": RngService.to_dict(),
 			"oracle": Oracle.to_dict(),
+			"watching": Watchlist.to_dict(),
 		}) \
 		and _write_json(fresh.path_join("manifest.json"), _manifest(slot, written["segments"]))
 	if not done:
@@ -306,6 +307,7 @@ func _become(found: Dictionary) -> void:
 	SimClock.start(int(snapshot.get("tick", 0)))
 	# The god's prophecies and might travel with the world they were spoken in.
 	Oracle.from_dict(snapshot.get("oracle", {}))
+	Watchlist.from_dict(snapshot.get("watching", {}))
 
 
 ## Reads one copy of a save without touching the running world. Returns {} if it

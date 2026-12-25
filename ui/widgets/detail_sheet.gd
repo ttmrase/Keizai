@@ -54,6 +54,7 @@ var _title: Label
 var _epithet: Label
 var _line: Label
 var _raise: Button
+var _watch: WatchToggle
 var _kin_row: ScrollContainer
 var _kin: HBoxContainer
 var _chip_row: ScrollContainer
@@ -178,6 +179,8 @@ func _build_head(rows: VBoxContainer) -> void:
 	_line = Palette.label("", Palette.FONT_CAPTION, Palette.TEXT_MUTED.lightened(0.15))
 	_line.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	words.add_child(_line)
+	_watch = WatchToggle.head_mark()
+	row.add_child(_watch)
 	_raise = _head_button(&"up")
 	_raise.pressed.connect(func(): set_stage(Stage.PEEK if stage == Stage.FULL else stage + 1))
 	row.add_child(_raise)
@@ -234,6 +237,7 @@ func present(subject: Dictionary) -> void:
 	var same: bool = subject_id == subject["id"] and visible
 	var place := _scroll.scroll_vertical if same else 0
 	subject_id = subject["id"]
+	_watch.subject = subject_id
 	for old in _picture.get_children():
 		old.queue_free()
 	if subject.get("picture") != null:

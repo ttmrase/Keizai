@@ -126,6 +126,7 @@ func run() -> void:
 	_check_ui_never_writes_simulation_state()
 	_check_oracle_never_writes_simulation_state()
 	_check_god_powers_take_no_political_target()
+	_check_nothing_knows_who_is_watched()
 	finish()
 
 
@@ -153,6 +154,28 @@ func _check_oracle_never_writes_simulation_state() -> void:
 		for needle in FORBIDDEN:
 			check(not text.contains(needle),
 				"%s contains '%s' — the oracle must not write simulation state" % [path, needle])
+
+
+## Watching somebody helps nobody and harms nobody. No rule may so much as ask who
+## is being watched: not the systems, not the records, not the autoloads the world
+## runs on. Two may touch the list — the save that carries it, and the one line
+## that drops it with the rest of a world being put away.
+const WATCHERS := ["Watchlist", "Watching.", "Farewells."]
+
+func _check_nothing_knows_who_is_watched() -> void:
+	var scripts := _gd_files("res://systems") + _gd_files("res://data_model")
+	for path in _gd_files("res://autoload"):
+		if not path.get_file() in ["watchlist.gd", "save_manager.gd"]:
+			scripts.append(path)
+	check_gt(float(scripts.size()), 40.0, "there should be rules to scan")
+	for path in scripts:
+		var text := FileAccess.get_file_as_string(path)
+		if path.get_file() == "world_memory.gd":
+			check(text.contains("Watchlist.forget()"), "a world put away should take its list along")
+			text = text.replace("Watchlist.forget()", "")
+		for word: String in WATCHERS:
+			check(not text.contains(word),
+				"%s mentions %s — the world must not know who is watched" % [path, word])
 
 
 func _check_god_powers_take_no_political_target() -> void:

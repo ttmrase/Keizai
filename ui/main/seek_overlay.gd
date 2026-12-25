@@ -98,7 +98,7 @@ func _ready() -> void:
 	foot.add_child(_pills)
 	for target: Dictionary in NewsFeed.SEEK_TARGETS:
 		var pill := Button.new()
-		pill.text = target["label"]
+		pill.text = target.get("short", target["label"])
 		pill.toggle_mode = true
 		pill.focus_mode = Control.FOCUS_NONE
 		pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -155,7 +155,7 @@ func sync_target() -> void:
 		var pill: Button = _pills.get_child(i)
 		Palette.style_pill(pill, target["id"] == aim["id"])
 		# Nothing foretold, nothing to run to.
-		pill.disabled = target["id"] == &"oracle" and Oracle.prophecies.is_empty()
+		pill.disabled = NewsFeed.seek_is_idle(target["id"])
 		pill.modulate.a = 0.4 if pill.disabled else 1.0
 		# A touch on a choice that is none is a touch on the glass: it stops.
 		pill.mouse_filter = MOUSE_FILTER_IGNORE if pill.disabled else MOUSE_FILTER_STOP

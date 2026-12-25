@@ -615,6 +615,7 @@ func _breakdown(org: Organization) -> Control:
 		spread.add_theme_color_override("font_color", Palette.TEXT_DIM)
 		rows.add_child(spread)
 
+	rows.add_child(WatchToggle.make(org.org_id))
 	return panel
 
 
