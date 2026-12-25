@@ -17,6 +17,20 @@ extends RefCounted
 
 const SETTLEMENT_COUNT := 8
 
+## How many regions a world may be made with. The middle one is the world the
+## rules were tuned on.
+const SIZES := {"small": 6, "medium": SETTLEMENT_COUNT, "large": 12}
+
+## What the first people find when they arrive. These scale numbers that have
+## already been drawn and never draw any of their own, so the same seed is the
+## same land and the same families whichever is chosen — and "normal", which
+## changes nothing, is exactly the world a bare seed makes.
+const STARTS := {
+	"calm": {"monsters": 30.0, "food": 3.0, "unrest": 0.0},
+	"normal": {},
+	"harsh": {"monsters": 700.0, "food": 0.1, "unrest": 0.4},
+}
+
 const ROOT_GUILD := &"founders_guild"
 const ROOT_HOUSE := &"crown_house"
 const ROOT_FACTION := &"commons_faction"
@@ -24,7 +38,10 @@ const ROOT_POLITY := &"crown_political_system"
 const ROOT_RELIGION := &"animism"
 
 
-static func generate(world_seed: int) -> void:
+## `options` says how the world begins and may hold `size` (a key of SIZES),
+## `start` (a key of STARTS) and `name`. Leaving them out gives the world the
+## seed alone has always given.
+static func generate(world_seed: int, options: Dictionary = {}) -> void:
 	# The clock has to be at zero before anything reads it: leadership tenure
 	# length feeds power scores, so generating a world while the clock still
 	# holds the previous world's tick makes the same seed produce a different
@@ -32,11 +49,18 @@ static func generate(world_seed: int) -> void:
 	SimClock.start(0)
 	GameState.reset()
 	HistoryLog.reset()
+	WorldMemory.forget()
 	RngService.configure(world_seed)
 	ContentRegistry.ensure_loaded()
 
+	var size := String(options.get("size", "medium"))
+	var start := String(options.get("start", "normal"))
 	GameState.world.seed = world_seed
-	_create_settlements()
+	GameState.world.start_size = size if SIZES.has(size) else "medium"
+	GameState.world.start_kind = start if STARTS.has(start) else "normal"
+	GameState.world.world_name = String(options.get("name", "")).strip_edges()
+	_create_settlements(int(SIZES[GameState.world.start_size]))
+	_set_the_scene()
 	_create_religion()
 	var houses := _create_houses()
 	_create_retainers(houses)
@@ -57,10 +81,10 @@ static func generate(world_seed: int) -> void:
 	EventBus.world_reset.emit()
 
 
-static func _create_settlements() -> void:
+static func _create_settlements(count: int) -> void:
 	var rng := RngService.stream(&"worldgen")
-	var industries := Industry.assign_spread(SETTLEMENT_COUNT, rng)
-	for i in SETTLEMENT_COUNT:
+	var industries := Industry.assign_spread(count, rng)
+	for i in count:
 		var s := SettlementState.new()
 		s.id = StringName("stl_%02d" % (i + 1))
 		s.display_name = NameGenerator.place_name()
@@ -72,6 +96,23 @@ static func _create_settlements() -> void:
 		s.wealth = rng.randf_range(60.0, 180.0)
 		s.position = _spread_position(rng)
 		GameState.world.settlements[s.id] = s
+
+
+## Applies the chosen size and beginning to the land just drawn. Monsters roam
+## the whole world as one number, so a wider land starts with more of them.
+static func _set_the_scene() -> void:
+	var world := GameState.world
+	var scene: Dictionary = STARTS[world.start_kind]
+	if scene.has("monsters"):
+		world.global_monster_population = float(scene["monsters"])
+	if world.settlements.size() != SETTLEMENT_COUNT:
+		world.global_monster_population *= float(world.settlements.size()) / float(SETTLEMENT_COUNT)
+	if scene.is_empty():
+		return
+	for id in world.settlements:
+		var s: SettlementState = world.settlements[id]
+		s.food_stock *= float(scene["food"])
+		s.unrest = maxf(s.unrest, float(scene["unrest"]))
 
 
 ## Rejection-samples a spot away from the settlements already placed, so the map

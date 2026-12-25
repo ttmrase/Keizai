@@ -9,11 +9,19 @@ extends Control
 ## single most surprising thing about it, and the one that makes everything else
 ## make sense. After that the cards are not shown again.
 ##
-## It builds no world. Asking for a new one is a signal; main owns world creation,
-## exactly as the god panel's button does.
+## 「続きから」 is there only when there is a history to go back to. The first time,
+## one button begins the world drifting behind it.
+##
+## It builds no world and opens none. Asking for either is a signal; main owns
+## them, exactly as with the god panel's buttons, and calls `enter()` once the
+## world the reader chose is there.
 
 signal continue_requested
+## The world behind the title, which nobody has seen yet, is to become the
+## reader's own.
+signal begin_requested
 signal new_world_requested
+signal shelf_requested
 signal leaving
 signal dismissed
 
@@ -40,7 +48,10 @@ var _menu: VBoxContainer
 var _guide_index := -1
 var _guide_cards: Array = []
 var _guide_card: PanelContainer
-var _after_guide := ""
+## Something the reader has to be told before choosing: a world that would not
+## open, for instance. Set before the title enters the tree, or refresh() after.
+var notice := ""
+var _leaving := false
 var _title_box: VBoxContainer
 ## How far the phone's bars reach in from each edge (left, top, right, bottom).
 ## The map runs under them; the words and buttons stay clear.
@@ -148,6 +159,22 @@ func _build_title() -> void:
 	box.add_child(tagline)
 
 
+## Reads the world and the shelf again, after either has changed under the title.
+func refresh() -> void:
+	MapMaterial.feed_world(_material, MAP_SIZE)
+	var shown := _menu.visible
+	remove_child(_menu)
+	_menu.queue_free()
+	_build_menu()
+	_menu.visible = shown
+
+
+## Whether the world behind the title is one the reader has already begun.
+func _has_begun() -> bool:
+	return SimClock.current_tick > 0 or SaveManager.current_slot != SaveManager.NO_SLOT \
+		and SaveManager.has_save(SaveManager.current_slot)
+
+
 func _build_menu() -> void:
 	_menu = VBoxContainer.new()
 	_menu.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -158,45 +185,68 @@ func _build_menu() -> void:
 	_menu.add_theme_constant_override("separation", 12)
 	add_child(_menu)
 
+	var begun := _has_begun()
+	var first := _button("続きから" if begun else "はじめる", true)
+	first.pressed.connect(_on_continue if begun else _on_begin)
+	_menu.add_child(first)
 	var realm := HouseRank.dominant_realm()
 	var form := PolityFormEvaluator.form_of(realm) if realm != null else null
-	var resume := _button("続きから", true)
-	resume.pressed.connect(_on_continue)
-	_menu.add_child(resume)
-	var where := Label.new()
-	where.text = "%d年　%s　・　%d家" % [SimClock.year(),
-		form.display_name if form != null else "国なき世",
-		GameState.organizations_of_kind(Organization.OrgKind.HOUSE).size()]
-	where.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	where.add_theme_font_size_override("font_size", 14)
-	where.add_theme_color_override("font_color", Palette.TEXT_MUTED)
-	_menu.add_child(where)
+	var where := "まだ誰も見ていない世界が、ひとつ待っている"
+	if begun:
+		where = "%s　・　%d年　%s　・　%d家" % [WorldCode.title_of(GameState.world), SimClock.year(),
+			form.display_name if form != null else "国なき世",
+			GameState.organizations_of_kind(Organization.OrgKind.HOUSE).size()]
+	_menu.add_child(_line(where, 16, Palette.TEXT))
+	if not notice.is_empty():
+		_menu.add_child(_line(notice, 18, Palette.DANGER.lightened(0.4)))
 
 	var spacer := Control.new()
 	spacer.custom_minimum_size = Vector2(0, 6)
 	_menu.add_child(spacer)
+	var others := HBoxContainer.new()
+	others.add_theme_constant_override("separation", 12)
+	_menu.add_child(others)
 	var fresh := _button("新しい世界を興す", false)
-	fresh.pressed.connect(_on_new_world)
-	_menu.add_child(fresh)
+	fresh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fresh.pressed.connect(func(): new_world_requested.emit())
+	others.add_child(fresh)
+	var kept := SaveManager.shelf().size()
+	if kept > 0:
+		var shelf := _button("世界の棚　%d" % kept, false)
+		shelf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		shelf.pressed.connect(func(): shelf_requested.emit())
+		others.add_child(shelf)
 
 	var annals := Button.new()
 	annals.flat = true
 	annals.focus_mode = Control.FOCUS_NONE
 	annals.text = "%s　・　史録 %d / %d" % [Feats.rank_name(Oracle.unlocked_count()),
 		Oracle.unlocked_count(), Feats.ALL.size()]
-	annals.custom_minimum_size = Vector2(0, 44)
-	annals.add_theme_font_size_override("font_size", 16)
+	annals.custom_minimum_size = Vector2(0, 64)
+	annals.add_theme_font_size_override("font_size", 18)
 	for state in ["font_color", "font_hover_color", "font_pressed_color"]:
 		annals.add_theme_color_override(state, Palette.ACCENT_SOFT.lightened(0.35))
 	annals.pressed.connect(func(): FeatsSheet.open(self, _margins))
 	_menu.add_child(annals)
 
 
+func _line(text: String, font_size: int, colour: Color) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", colour)
+	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	label.add_theme_constant_override("shadow_offset_y", 1)
+	return label
+
+
 func _button(text: String, primary: bool) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(0, 62)
+	button.custom_minimum_size = Vector2(0, 68)
 	button.add_theme_font_size_override("font_size", 22)
 	var box := StyleBoxFlat.new()
 	box.bg_color = Palette.ACCENT if primary else Color(0.08, 0.07, 0.05, 0.85)
@@ -217,19 +267,20 @@ func _button(text: String, primary: bool) -> Button:
 
 func _on_continue() -> void:
 	continue_requested.emit()
-	_maybe_guide("continue")
+	enter()
 
 
-func _on_new_world() -> void:
-	new_world_requested.emit()
-	MapMaterial.feed_world(_material, MAP_SIZE)
-	_maybe_guide("new")
+## Nothing more happens here until main has given the world a place to be kept.
+func _on_begin() -> void:
+	begin_requested.emit()
 
 
-## The guide is shown once, ever — and when the game learns something new, that
-## part of it is shown once more.
-func _maybe_guide(after: String) -> void:
-	_after_guide = after
+## The world the reader asked for is there. The guide is shown once, ever — and
+## when the game learns something new, that part of it is shown once more — and
+## then the title lifts.
+func enter() -> void:
+	if _guide_index >= 0 or _leaving:
+		return
 	var seen := int(UiSettings.get_value("seen_intro", 0))
 	_guide_cards = GUIDE.filter(func(card): return int(card["since"]) > seen)
 	if _guide_cards.is_empty():
@@ -313,6 +364,7 @@ func _on_guide_next() -> void:
 
 
 func _leave() -> void:
+	_leaving = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	leaving.emit()
 	var tween := create_tween()

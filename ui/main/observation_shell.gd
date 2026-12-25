@@ -8,6 +8,8 @@ extends Control
 ## GodPowerAPI, on the god-power screen.
 
 signal new_world_requested
+## The reader wants to see the other worlds.
+signal shelf_requested
 ## The reader changed how the screen is arranged (bars hidden, margins widened).
 signal display_changed
 
@@ -216,6 +218,11 @@ func _on_speed_changed(scale: float) -> void:
 ## itself — main.gd owns that.
 func request_new_world() -> void:
 	new_world_requested.emit()
+
+
+## The same for the shelf of worlds.
+func request_shelf() -> void:
+	shelf_requested.emit()
 
 
 ## Lets the settings say the screen's arrangement changed; main.gd owns the

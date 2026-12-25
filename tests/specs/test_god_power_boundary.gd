@@ -27,6 +27,13 @@ const FORBIDDEN := [
 	"SuccessionResolver.",
 	"Demography.",
 	"WorldGenerator.generate(",
+	# Worlds are made, opened and put away by main; a screen asks.
+	"WorldMemory.",
+	"SaveManager.load_game(",
+	"SaveManager.open_world(",
+	"SaveManager.delete_save(",
+	"SaveManager.rename_world(",
+	"SaveManager.keep_in(",
 	# Wars, offices and greatness are decided by the world, never by a screen.
 	"CivilWar.step(",
 	"CivilWar.try_split(",

@@ -10,6 +10,12 @@ extends Resource
 @export var tick: int = 0
 @export var seed: int = 0
 
+## How the world was begun, chosen before it existed and never changed after:
+## what its code is written from (see WorldCode). The name is the player's own.
+@export var start_size: String = "medium"
+@export var start_kind: String = "normal"
+@export var world_name: String = ""
+
 @export var settlements: Dictionary[StringName, SettlementState] = {}
 
 # Cached sums of settlement values, refreshed each tick for fast UI/PowerCalculator reads.
@@ -90,6 +96,9 @@ func to_dict() -> Dictionary:
 		"intrigues": intrigues.duplicate(true),
 		"tick": tick,
 		"seed": seed,
+		"start_size": start_size,
+		"start_kind": start_kind,
+		"world_name": world_name,
 		"settlements": settle,
 		"global_ore": global_ore,
 		"global_wood": global_wood,
@@ -117,6 +126,10 @@ static func from_dict(d: Dictionary) -> WorldState:
 	var w := WorldState.new()
 	w.tick = int(d.get("tick", 0))
 	w.seed = int(d.get("seed", 0))
+	# Every world made before there was a choice was this one.
+	w.start_size = String(d.get("start_size", "medium"))
+	w.start_kind = String(d.get("start_kind", "normal"))
+	w.world_name = String(d.get("world_name", ""))
 	var settle: Dictionary[StringName, SettlementState] = {}
 	for k in d.get("settlements", {}):
 		settle[StringName(k)] = SettlementState.from_dict(d["settlements"][k])

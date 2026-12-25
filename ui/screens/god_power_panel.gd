@@ -53,7 +53,6 @@ const EFFECT_LINES := {
 const ARM_SECONDS := 3.0
 
 @onready var _rows: VBoxContainer = $Scroll/Rows
-@onready var _new_world_confirm: ConfirmationDialog = $NewWorldConfirm
 
 var _sliders: Array[HSlider] = []
 var _values: Array[Label] = []
@@ -105,7 +104,6 @@ func _ready() -> void:
 	note.add_theme_color_override("font_color", Palette.TEXT_DIM)
 	_rows.add_child(note)
 
-	_new_world_confirm.confirmed.connect(_on_new_world_confirmed)
 	EventBus.game_loaded.connect(_sync)
 	EventBus.world_reset.connect(_sync)
 	EventBus.power_recalculated.connect(func(_t): if is_visible_in_tree(): _sync())
@@ -764,13 +762,16 @@ func _settings_card() -> Control:
 	rows.add_child(display_note)
 	rows.add_child(_rule())
 
-	var new_world := Button.new()
-	new_world.text = "新しい世界を興す"
-	new_world.focus_mode = Control.FOCUS_NONE
-	new_world.custom_minimum_size = Vector2(0, 50)
-	new_world.add_theme_font_size_override("font_size", 17)
-	new_world.pressed.connect(func(): _new_world_confirm.popup_centered())
-	rows.add_child(new_world)
+	# Worlds are made and changed by main; these only ask.
+	var worlds := HBoxContainer.new()
+	worlds.add_theme_constant_override("separation", 10)
+	var shelf := WorldShelf.make_button("世界の棚", false)
+	shelf.pressed.connect(_ask_shell.bind(&"request_shelf"))
+	worlds.add_child(shelf)
+	var new_world := WorldShelf.make_button("新しい世界を興す", false)
+	new_world.pressed.connect(_ask_shell.bind(&"request_new_world"))
+	worlds.add_child(new_world)
+	rows.add_child(worlds)
 	return card
 
 
@@ -833,11 +834,11 @@ func _display_changed() -> void:
 		shell.notify_display_changed()
 
 
-## Asks for a world rather than making one: creating it belongs to main, not to
-## a screen.
-func _on_new_world_confirmed() -> void:
+## Asks for a world, or for the shelf, rather than reaching for either: they
+## belong to main, not to a screen.
+func _ask_shell(what: StringName) -> void:
 	var shell := get_parent()
-	while shell != null and not shell.has_method("request_new_world"):
+	while shell != null and not shell.has_method(what):
 		shell = shell.get_parent()
 	if shell != null:
-		shell.request_new_world()
+		shell.call(what)

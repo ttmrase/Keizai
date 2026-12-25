@@ -61,21 +61,31 @@ func pick_weighted(stream_name: StringName, options: Array, weights: Array):
 
 ## Streams persist their full `state`, not just the seed, so a loaded game
 ## continues its exact sequence rather than restarting it.
+##
+## Both are written as strings: JSON has only floating-point numbers, and a
+## 64-bit state read back through one has lost its low bits — enough to send the
+## loaded world down a different history from its very next season.
 func to_dict() -> Dictionary:
 	var streams := {}
 	for name in _streams:
 		streams[String(name)] = {
-			"seed": _streams[name].seed,
-			"state": _streams[name].state,
+			"seed": str(_streams[name].seed),
+			"state": str(_streams[name].state),
 		}
 	return {"world_seed": _world_seed, "streams": streams}
 
 
+## Saves written before that hold plain numbers. They load too, and carry on from
+## the rounded state the file still has.
 func from_dict(d: Dictionary) -> void:
 	_world_seed = int(d.get("world_seed", 0))
 	_streams.clear()
 	for name in d.get("streams", {}):
 		var rng := RandomNumberGenerator.new()
-		rng.seed = int(d["streams"][name]["seed"])
-		rng.state = int(d["streams"][name]["state"])
+		rng.seed = _whole(d["streams"][name]["seed"])
+		rng.state = _whole(d["streams"][name]["state"])
 		_streams[StringName(name)] = rng
+
+
+static func _whole(value: Variant) -> int:
+	return (value as String).to_int() if value is String else int(value)

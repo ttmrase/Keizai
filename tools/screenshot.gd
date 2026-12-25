@@ -353,6 +353,7 @@ func _ready() -> void:
 	await _capture_greats(shell)
 	await _capture_offices_quarrels_doctrines(shell)
 	await _capture_war(shell)
+	await _capture_worlds(shell, frame, margins)
 
 	print("captured to %s" % _out_dir)
 	get_tree().quit(0)
@@ -563,6 +564,103 @@ func _capture_war(shell: Control) -> void:
 	scroll.scroll_vertical = 100000
 	await _settle()
 	await _capture("%s/incidents_past_war.png" % _out_dir)
+
+
+## 世界の棚: the title a newcomer sees, the shelf, the sheet a world is begun
+## from, and the narrowest and widest worlds on the map. Needs the shelf to
+## itself, so it is skipped where somebody's own worlds are on it.
+func _capture_worlds(shell: Control, frame: Control, margins: Vector4) -> void:
+	if not SaveManager.shelf().is_empty():
+		print("  (worlds on the shelf: its screens are skipped)")
+		return
+	SaveManager.keep_in(0)
+	SaveManager.save_game(0)
+	var made := [["large", "normal", "広き国", 900], ["small", "harsh", "", 260],
+		["medium", "calm", "", 90], ["small", "normal", "とても長い名を付けられた世界の行く末", 30],
+		["large", "calm", "", 12]]
+	for i in made.size():
+		var plan: Array = made[i]
+		shell._news._close_banner(0.0)
+		shell._news._clear()
+		WorldGenerator.generate(7001 + i * 311, {"size": plan[0], "start": plan[1], "name": plan[2]})
+		SimClock.start(0)
+		SimClock.advance_n_ticks_instant(plan[3])
+		shell._news._close_banner(0.0)
+		shell._news._clear()
+		SaveManager.keep_in(i + 1)
+		SaveManager.save_game(i + 1)
+		if i < 2:
+			shell._fx._effects.clear()
+			shell.show_tab("map")
+			for overlay in [0, 2]:
+				shell._screens["map"]._on_overlay(overlay)
+				shell._screens["map"]._on_world_changed()
+				await _settle()
+				await _capture("%s/map_%s%s.png" % [_out_dir, plan[0], "" if overlay == 0 else "_realm"])
+			shell._screens["map"]._on_overlay(0)
+	# One of them as it looks when it could not be read.
+	SaveManager._unreadable[3] = true
+	SaveManager.open_world(1)
+	var shelf := WorldShelf.open(shell)
+	for i in 20:
+		await get_tree().process_frame
+	await _capture("%s/shelf.png" % _out_dir)
+	shelf._ask(1, WorldShelf.Asking.ACTIONS)
+	await _settle()
+	await _capture("%s/shelf_actions.png" % _out_dir)
+	shelf._ask(2, WorldShelf.Asking.DELETE)
+	await _settle()
+	await _capture("%s/shelf_delete.png" % _out_dir)
+	shelf._ask(2, WorldShelf.Asking.NAME)
+	await _settle()
+	await _capture("%s/shelf_name.png" % _out_dir)
+	shelf.show_opening(2)
+	await _settle()
+	await _capture("%s/shelf_opening.png" % _out_dir)
+	shelf.sheet.close()
+	var maker := NewWorldSheet.open(shell)
+	maker._replace = 4
+	maker._sync()
+	for i in 20:
+		await get_tree().process_frame
+	(maker.sheet.body.get_parent() as ScrollContainer).scroll_vertical = 100000
+	await _settle()
+	await _capture("%s/new_world_full.png" % _out_dir)
+	maker.sheet.close()
+	await _settle()
+	SaveManager.delete_save(4)
+
+	var title := TitleScreen.new()
+	title.notice = "「とても長い名を付けられた世界の行く末」の記録を読めなかった。消さずに棚に残してある。"
+	frame.add_child(title)
+	title.set_safe_margins(margins)
+	for i in 40:
+		await get_tree().process_frame
+	await _capture("%s/title_worlds.png" % _out_dir)
+	maker = NewWorldSheet.open(title, margins)
+	maker._seed_field.text = "春の国"
+	maker._on_typed("春の国")
+	for i in 20:
+		await get_tree().process_frame
+	await _capture("%s/new_world.png" % _out_dir)
+	maker._seed_field.text = "KZ1-2A9F"
+	maker._on_typed("KZ1-2A9F")
+	await _settle()
+	await _capture("%s/new_world_bad_code.png" % _out_dir)
+	title.queue_free()
+
+	for slot in SaveManager.SHELF_SLOTS:
+		SaveManager.delete_save(slot)
+	SaveManager.keep_in(SaveManager.NO_SLOT)
+	WorldGenerator.generate(_seed)
+	title = TitleScreen.new()
+	frame.add_child(title)
+	title.set_safe_margins(margins)
+	for i in 40:
+		await get_tree().process_frame
+	await _capture("%s/title_first.png" % _out_dir)
+	title.queue_free()
+	await _settle()
 
 
 ## Somebody far enough down the record to have ancestors above them, siblings

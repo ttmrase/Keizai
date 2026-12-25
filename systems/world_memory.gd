@@ -1,0 +1,39 @@
+class_name WorldMemory
+extends RefCounted
+
+## Forgets the last world before another takes its place.
+##
+## A number of rules and screens keep what they last worked out in static
+## variables. Most of them check that the world is still the same object before
+## trusting it; some go by the seed, or by the tick, or by an event's id — and
+## two worlds on the shelf can share all three, since the same seed can be begun
+## twice and lived differently. So everything kept that way is dropped here, in
+## one place, whenever a world is made or loaded.
+##
+## A new static cache of anything about the world belongs in this list.
+## tests/specs/test_shelf.gd plays two worlds in turn to catch one that is not.
+
+static func forget() -> void:
+	# What the rules remember.
+	Offices._parts_signature = []
+	Offices._parts = {}
+	Offices._cache_tick = -1
+	Offices._cache_world = null
+	Offices._patron_gold = {}
+	HouseRank._ctx = {}
+	HouseRank._ctx_tick = -1
+	HouseRank._ctx_world = null
+	Greatness._taken_memo = {}
+	Intrigue._bodies_signature = []
+	Intrigue._bodies = {}
+	Grudges._table_signature = []
+	Grudges._table = {}
+	Doctrines._sympathy_signature = []
+	Doctrines._sympathy = {}
+	Doctrines._living = []
+	# What the screens and the history book remember.
+	EraBook._cache = {}
+	EraBook._cache_seed = -1
+	PowerHistory.clear()
+	Heraldry._assigned = {}
+	Heraldry._world_seed = -1
