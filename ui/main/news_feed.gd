@@ -852,6 +852,10 @@ static func focus_of(item: Dictionary) -> Dictionary:
 		focus["person"] = subject
 	elif GameState.get_organization(subject) != null:
 		focus["org"] = subject
+		# 関係 shows the living. News of a family that has since ended is read where
+		# the dead are kept.
+		if focus["tab"] == "relations" and not GameState.get_organization(subject).is_active():
+			focus["tab"] = "lineage"
 	elif Doctrines.get_doctrine(subject) != null:
 		focus["doctrine"] = subject
 	var e: HistoryEvent = item.get("source")

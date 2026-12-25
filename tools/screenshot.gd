@@ -853,7 +853,7 @@ func _capture_watch(shell: Control) -> void:
 		await _settle_portraits(shell._screens["lineage"]._graph)
 		await _capture("%s/watch_record_%s.png" % [_out_dir, read[1]])
 	shell._on_dock("power")
-	shell._screens["power"]._on_row_pressed(Watchlist.entries[0]["id"])
+	shell._screens["power"].focus_on({"org": Watchlist.entries[0]["id"]})
 	await _wait_frames(6)
 	var toggles: Array[Node] = shell._screens["power"].find_children("*", "Button", true, false).filter(
 		func(b: Node) -> bool: return b is WatchToggle)

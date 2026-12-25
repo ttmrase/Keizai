@@ -260,7 +260,8 @@ func _check_epithets() -> void:
 			children += 1
 	check_eq(children, 0, "no child should be given one")
 	var share := float(called) / held
-	check(share > 0.06 and share < 0.18, "about one in eight should have an epithet: %.1f%%" % (share * 100.0))
+	# With deeds giving names as well it is nearer one in five in this world.
+	check(share > 0.06 and share < 0.22, "between one in eight and one in five should have an epithet: %.1f%%" % (share * 100.0))
 	var most := 0
 	for word: String in by_word:
 		most = maxi(most, by_word[word])

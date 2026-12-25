@@ -202,7 +202,12 @@ const BY_READING: Array[String] = ["破門", "暗殺", "王都制圧", "民衆�
 
 ## What a screen shows, to tell whether a press changed anything.
 func _looks(screen: Control) -> int:
-	return hash([_texts(screen), screen.find_children("*", "Control", true, false).size(), screen.current_focus()])
+	# What the buttons say counts too: 「見守る」 answers a press by turning into
+	# 「見守っている」, and leads nowhere by design.
+	var said := ""
+	for button in screen.find_children("*", "Button", true, false):
+		said += (button as Button).text + "\n"
+	return hash([_texts(screen), said, screen.find_children("*", "Control", true, false).size(), screen.current_focus()])
 
 
 func _sort_of(target: Dictionary) -> String:
