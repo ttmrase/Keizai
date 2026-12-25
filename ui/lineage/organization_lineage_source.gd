@@ -130,16 +130,16 @@ func detail(id: StringName) -> String:
 	lines.append("[color=#9a9080]%s[/color]  %s" % [Palette.kind_label(org.kind), org.description])
 	lines.append("[color=#9a9080]指導者[/color]  %s"
 		% (leader.full_name if leader != null else "不在"))
-	lines.append("[color=#9a9080]興り[/color]  %d年%s" % [
-		int(org.founding_tick / SimConfig.TICKS_PER_YEAR),
+	lines.append("[color=#9a9080]興り[/color]  %s%s" % [
+		ChronicleText.year(org.founding_tick),
 		"（建国の家）" if HouseNaming.founded_uji(org) else
 			("" if parent == null else "（%sより分派）" % parent.formal_name())])
 	var why := _why_it_branched(org)
 	if not why.is_empty():
 		lines.append(why)
 	if not org.is_active():
-		lines.append("[color=#c85a4a]断絶[/color]  %d年"
-			% int(org.dissolved_tick / SimConfig.TICKS_PER_YEAR))
+		lines.append("[color=#c85a4a]断絶[/color]  %s"
+			% ChronicleText.year(org.dissolved_tick))
 	# A family's origin is its 氏, shown below; the root of the house tree is
 	# only the first family in it and says nothing about this one.
 	if root != null and org.kind != Organization.OrgKind.HOUSE:
@@ -339,7 +339,7 @@ static func fall_text(person: NotableIndividual, f: Dictionary, with_name := tru
 	elif f.has("doctrine"):
 		var d := Doctrines.get_doctrine(StringName(f["doctrine"]))
 		why = "（%sの弾圧）" % d.name if d != null else "（思想の弾圧）"
-	return "%d年 %s%s%s" % [int(int(f.get("tick", 0)) / SimConfig.TICKS_PER_YEAR),
+	return "%s %s%s%s" % [ChronicleText.year(int(f.get("tick", 0))),
 		person.short_name + " " if with_name and person != null else "", what, why]
 
 
@@ -406,9 +406,9 @@ func _leader_roll_text(org: Organization) -> String:
 		var entry: Dictionary = roll[i]
 		var t: RoleTenure = entry["tenure"]
 		var person: NotableIndividual = entry["person"]
-		lines.append("　%d年〜%s　%s" % [
-			int(t.start_tick / SimConfig.TICKS_PER_YEAR),
-			"現在" if t.is_current() else "%d年" % int(t.end_tick / SimConfig.TICKS_PER_YEAR),
+		lines.append("　%s〜%s　%s" % [
+			ChronicleText.year(t.start_tick),
+			"現在" if t.is_current() else ChronicleText.year(t.end_tick),
 			person.full_name])
 	if roll.size() > ROLL_LIMIT:
 		lines.append("　…ほか%d名" % (roll.size() - ROLL_LIMIT))

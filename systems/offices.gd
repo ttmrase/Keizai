@@ -217,7 +217,7 @@ static func _refresh(polity: Organization, realm_of: Dictionary, tick: int) -> v
 		if not seats.has(String(key)):
 			_emit(polity, "hereditary", String(key), &"", tick,
 				{"house": ""}, "%sの%sは廃され、家職も失われた。" % [polity.formal_name(),
-					label_of(String(key), polity)])
+					ChronicleText.office(String(key), polity)])
 
 	var houses: Array[Organization] = []
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
@@ -259,7 +259,8 @@ static func _refresh(polity: Organization, realm_of: Dictionary, tick: int) -> v
 		if best.is_empty():
 			best = _best(polity, key, houses, ruler, ruler_house, regency)
 		if not best.is_empty():
-			_appoint(polity, key, best["person"], best["house"], tick)
+			_appoint(polity, key, best["person"], best["house"], tick,
+				{"why": regency["why"]} if key == "regent" else {})
 
 	# A commander who falls in a war is replaced while it lasts.
 	var war := CivilWar.war_of(polity.org_id)
@@ -531,15 +532,11 @@ static func _leads_a_state(person: NotableIndividual) -> bool:
 
 static func _appoint(polity: Organization, key: String, person: NotableIndividual,
 		house: Organization, tick: int, extra: Dictionary = {}) -> void:
-	var label := label_of(key, polity)
+	var label := ChronicleText.office(key, polity)
 	var payload := {"house": String(house.org_id)}
 	payload.merge(extra)
 	var line: Array = polity.office_lines.get(key, [])
-	var text := "%sは%sを%sに任じた。" % [polity.formal_name(), person.full_name, label]
-	if StringName(polity.hereditary_offices.get(key, "")) == house.org_id:
-		text = "%sの%sは家職により%sが継いだ。" % [polity.formal_name(), label, person.full_name]
-	elif key == "regent":
-		text = "%sに%sが立った。%sが国の政を執る。" % [polity.formal_name(), label, person.full_name]
+	var text := ChronicleText.appointment(polity, key, person, house, extra, tick)
 	_emit(polity, "appoint", key, person.person_id, tick, payload, text, house.org_id)
 	# Three of one family in a row and the seat is theirs by right.
 	line = polity.office_lines.get(key, [])
@@ -558,8 +555,7 @@ static func _appoint(polity: Organization, key: String, person: NotableIndividua
 			and StringName(polity.hereditary_offices[key]) != house.org_id:
 		var lost := GameState.get_organization(StringName(polity.hereditary_offices[key]))
 		_emit(polity, "hereditary", key, &"", tick, {"house": ""},
-			"%sの%sは%sの手を離れ、家職ではなくなった。" % [polity.formal_name(), label,
-				lost.formal_name() if lost != null else "旧家"], lost.org_id if lost != null else &"")
+			ChronicleText.hereditary_lost(polity, key, lost, tick), lost.org_id if lost != null else &"")
 
 
 static func _vacate(polity: Organization, key: String, reason: String, tick: int,
@@ -568,15 +564,9 @@ static func _vacate(polity: Organization, key: String, reason: String, tick: int
 	if entry.is_empty():
 		return
 	var holder := GameState.get_person(StringName(entry.get("person", "")))
-	var label := label_of(key, polity)
-	var name := holder.full_name if holder != null else "前任"
-	var text: String = {
-		"abolished": "%sの%sは廃され、%sはその座を去った。" % [polity.formal_name(), label, name],
-		"ended": "%sは%sを退き、国の長が自ら政を執ることとなった。" % [name, label],
-		"replaced": "%sは%sを解かれた。" % [name, label],
-		"unfit": "%sは%sの座にとどまれず、これを去った。" % [name, label],
-		"intrigue": "%sは政争に敗れ、%sを解かれた。" % [name, label],
-	}.get(reason, "%sは%sを去った。" % [name, label])
+	var text := ChronicleText.vacancy(polity, key, reason, holder,
+		GameState.get_organization(StringName(entry.get("house", ""))),
+		GameState.get_organization(StringName(extra.get("successor_house", ""))), tick)
 	var payload := {"reason": reason, "house": String(entry.get("house", ""))}
 	payload.merge(extra)
 	_emit(polity, "vacate", key, StringName(entry.get("person", "")), tick, payload, text,
@@ -640,8 +630,8 @@ static func _refresh_heirs(polity: Organization, houses: Array[Organization],
 	var text := "%sは跡目家を%sと定めた。" % [polity.formal_name(),
 		"・".join(names) if not names.is_empty() else "置かぬこと"]
 	if not polity.heir_houses.is_empty() and not lowered.is_empty():
-		text = "%sは跡目家の順位を改め、%sとした。" % [polity.formal_name(),
-			"・".join(names) if not names.is_empty() else "定めなし"]
+		text = "%sは跡目家の順位を改め、%sとした。" % [polity.formal_name(), "・".join(names)] \
+			if not names.is_empty() else "%sの跡目家に数えられる家は、もう一つもない。" % polity.formal_name()
 	_emit(polity, "heirs", "", &"", tick,
 		{"houses": Organization._names_to_strings(named), "lowered": lowered,
 			"reordered": not polity.heir_houses.is_empty()}, text,
@@ -698,9 +688,8 @@ static func _refresh_uji_chiefs(tick: int) -> void:
 		var chief_id: StringName = chief.org_id if chief != null else &""
 		if founder == null or founder.uji_chief_id == chief_id:
 			continue
-		var text := "%sの長者は%sに移った。" % [HouseNaming.uji_label(uji_id),
-			chief.formal_name()] if chief != null \
-			else "%sの家はすべて絶え、長者もいなくなった。" % HouseNaming.uji_label(uji_id)
+		var text := ChronicleText.uji_chief(uji_id, chief,
+			GameState.get_organization(founder.uji_chief_id), tick)
 		if founder.uji_chief_id == &"" and chief == founder:
 			# The founding of the record, not news: the founder is chief from the
 			# first day.
@@ -767,16 +756,17 @@ static func settle_war_command(war: WarState, winner_side: String, tick: int) ->
 			if house != null:
 				_emit(polity, "merit", key, person.person_id if person != null else &"", tick,
 					{"war_id": String(war.war_id), "result": result, "house": String(house.org_id)},
-					"%s%sの%sとして、%s。" % [person.full_name if person != null else "",
-						"" if person != null else house.formal_name(), label_of(key, polity),
+					"%sは%sの%sとして、%s。" % [ChronicleText.named(person, house.org_id)
+						if person != null else house.formal_name(), polity.formal_name(), label_of(key, polity),
 						{"victory": "戦を勝ちに導いた", "defeat": "敗軍の将となった",
 							"draw": "引き分けの戦を戦い抜いた"}[result]], house.org_id)
 				if result == "defeat" and key == "general":
 					_emit(polity, "blemish", key, person.person_id if person != null else &"", tick,
 						{"kind": "defeat", "weight": 0.25, "war_id": String(war.war_id)},
-						"%sは敗戦の責を負った。" % house.formal_name(), house.org_id)
+						"%s%sは、敗戦の責を負った。" % ["総大将を出した" if person != null else "",
+							house.formal_name()], house.org_id)
 				if result == "victory" and person != null:
-					lines.append("%sの%s%s" % [label_of(key, polity), person.full_name,
+					lines.append("%sの%s%s" % [label_of(key, polity), ChronicleText.named(person, house.org_id),
 						"は戦功を挙げた"])
 			_vacate(polity, key, "war_end", tick)
 	return lines

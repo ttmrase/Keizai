@@ -50,31 +50,29 @@ static func resolve(org: Organization, tick: int) -> void:
 
 	var text := ""
 	if contested:
-		text = "%s%sの%sをめぐる争いの末、%sが座に就いた。%s" % [
-			"幼い直子を差し置いて、" if minority else "",
-			org.formal_name(), org.leadership_title, winner.full_name,
-			fallout.get("text", "")]
+		text = ChronicleText.contest(org, winner, fallout.get("loser"),
+			String(fallout.get("severity_name", "")), String(fallout.get("text", "")),
+			_eldest_minor(previous, tick) if minority else null, tick)
 	elif org.kind == Organization.OrgKind.POLITICAL_SYSTEM and previous != null \
 			and winner.house_org_id != previous.house_org_id \
 			and org.heir_houses.has(winner.house_org_id):
+		# Oracle knows this succession by the words 跡目家の.
 		text = "%sの血が絶え、跡目家の%sが%sの%sを継いだ。" % [
-			previous.full_name, winner.full_name, org.formal_name(), org.leadership_title]
-	elif inherited:
-		text = "%sの%sを%sが継いだ。" % [org.formal_name(), org.leadership_title, winner.full_name]
+			ChronicleText.named(previous), ChronicleText.named(winner), org.formal_name(), org.leadership_title]
 	elif winner.was_deposed_from(org.org_id):
 		# Rare and worth remarking on: the order that pulled somebody down could
 		# find nobody else to put in their place.
 		text = "%sは、かつて追われたはずの%sを改めて%sに戴いた。" % [
-			org.formal_name(), winner.full_name, org.leadership_title]
-	elif candidates.size() > 1:
-		text = "%sは%sに%sを選んだ。" % [org.formal_name(), org.leadership_title, winner.full_name]
+			org.formal_name(), ChronicleText.named(winner), org.leadership_title]
 	else:
-		text = "%sの%sに%sが就いた。" % [org.formal_name(), org.leadership_title, winner.full_name]
+		text = ChronicleText.succession(org, winner, previous, inherited, candidates.size(), tick)
 
 	var payload := {
 		"previous_leader_id": String(previous_id),
 		"contested": contested,
 		"claimants": candidates.size(),
+		# The house they took the seat under, which a later marriage can change.
+		"house": String(winner.house_org_id),
 	}
 	if minority:
 		payload["minority"] = true
@@ -98,8 +96,9 @@ static func resolve(org: Organization, tick: int) -> void:
 	if not fallout.is_empty():
 		_settle_backers(org, fallout, tick)
 		if fallout["severity"] == Severity.DEPARTURE:
-			SchismResolver.create_branch(org, _succession_schism_rule(org, rule), tick,
-				fallout["loser"])
+			var breakaway := _succession_schism_rule(org, rule)
+			breakaway.chronicle_template = ChronicleText.breakaway_template(org, tick)
+			SchismResolver.create_branch(org, breakaway, tick, fallout["loser"])
 		elif fallout["severity"] == Severity.DISINHERITANCE \
 				and org.kind == Organization.OrgKind.HOUSE:
 			# Cut off from the family is not the end of the person. Where they go
@@ -479,19 +478,8 @@ static func _settle_dispute(org: Organization, candidates: Array[NotableIndividu
 		"severity_name": SEVERITY_NAMES[severity],
 		"loser": loser,
 		"backers": backers,
-		"text": _fallout_text(severity, winner, loser, backers),
+		"text": _sides_text(winner, loser, backers),
 	}
-
-
-static func _fallout_text(severity: Severity, winner: NotableIndividual,
-		loser: NotableIndividual, backers: Dictionary) -> String:
-	var taken := _sides_text(winner, loser, backers)
-	match severity:
-		Severity.RETIREMENT:
-			return "%sは争わずに隠居した。" % loser.full_name
-		Severity.DEPARTURE:
-			return "%s%sは家を出た。" % [taken, loser.full_name]
-	return "%s%sは廃嫡され、家を追われた。" % [taken, loser.full_name]
 
 
 ## Who the households in service came out for. Named, because whose side they
@@ -512,12 +500,12 @@ static func _sides_text(winner: NotableIndividual, loser: NotableIndividual,
 		else:
 			for_loser.append(house.formal_name())
 	if for_loser.is_empty():
-		return "%sはこぞって%sを推した。" % ["・".join(for_winner.slice(0, 2)), winner.full_name]
+		return "%sはこぞって%sを推した。" % ["・".join(for_winner.slice(0, 2)), ChronicleText.given(winner)]
 	if for_winner.is_empty():
-		return "%sは%sを推したが及ばなかった。" % ["・".join(for_loser.slice(0, 2)), loser.full_name]
+		return "%sは%sを推したが及ばなかった。" % ["・".join(for_loser.slice(0, 2)), ChronicleText.given(loser)]
 	return "%sは%sを、%sは%sを推し、家中は割れた。" % [
-		"・".join(for_winner.slice(0, 2)), winner.full_name,
-		"・".join(for_loser.slice(0, 2)), loser.full_name]
+		"・".join(for_winner.slice(0, 2)), ChronicleText.given(winner),
+		"・".join(for_loser.slice(0, 2)), ChronicleText.given(loser)]
 
 
 ## A succession only goes sideways like this when the late head left children too
@@ -530,6 +518,15 @@ static func _is_a_minority(org: Organization, previous: NotableIndividual, tick:
 		if child != null and child.is_alive() and not child.is_adult(tick):
 			return true
 	return false
+
+
+## The child the seat went past, for the telling of it.
+static func _eldest_minor(previous: NotableIndividual, tick: int) -> NotableIndividual:
+	var eldest: NotableIndividual = null
+	for child in GameState.children_of(previous.person_id):
+		if not child.is_adult(tick) and (eldest == null or child.birth_tick < eldest.birth_tick):
+			eldest = child
+	return eldest
 
 
 # --------------------------------------------------------- the families below

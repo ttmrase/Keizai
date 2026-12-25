@@ -68,17 +68,11 @@ static func _mortality_modifier() -> float:
 
 
 static func _record_death(p: NotableIndividual, tick: int, age: int) -> void:
-	var role := ""
-	var tenure := p.current_tenure()
-	if tenure != null:
-		var org := GameState.get_organization(tenure.org_id)
-		if org != null:
-			role = "%s%sの" % [org.formal_name(), tenure.title]
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.DEATH,
 		tick,
-		"%s%sが%d歳で没した。" % [role, p.full_name, age],
-		{"age": age},
+		ChronicleText.death(p, age, tick),
+		{"age": age, "service": Retainers.serves(p)},
 		&"",
 		p.person_id,
 		p.birth_event_id)
@@ -108,13 +102,17 @@ static func _step_marriages(tick: int) -> void:
 		# forbidden, only disowned. The couple are cast out first, so the marriage
 		# that follows is recorded between the people they have become.
 		var beneath := Retainers.is_match_beneath_rank(a, partner)
+		var names := [a.full_name, partner.full_name]
+		var service := Retainers.serves(a) and Retainers.serves(partner)
 		var cast_out := beneath and HousePartition.try_elopement(a, partner, tick)
 		HistoryLog.emit_event(
 			HistoryEvent.EventType.MARRIAGE,
 			tick,
-			"%sと%sが婚姻を結んだ。%s" % [a.full_name, partner.full_name,
-				"家格を越えた縁組であった。" if beneath and not cast_out else ""],
-			{"across_rank": beneath, "cast_out": cast_out},
+			"%sと%sは、家を出て夫婦となった。" % names if cast_out
+				else "%sと%sが婚姻を結んだ。" % names
+				+ ("家格を越えた縁組であった。" if beneath else "")
+				+ ChronicleText.marriage_move(a, partner),
+			{"across_rank": beneath, "cast_out": cast_out, "service": service},
 			&"",
 			&"",
 			&"",
@@ -262,11 +260,12 @@ static func _record_birth(mother: NotableIndividual, father: NotableIndividual, 
 		HistoryEvent.EventType.BIRTH,
 		tick,
 		"%sに%sが生まれた。" % [mother.full_name, child.full_name],
-		{"person": child.to_dict()},
+		{"person": child.to_dict(), "service": Retainers.serves(child)},
 		&"",
 		child.person_id,
 		mother.birth_event_id,
 		[mother.person_id, father.person_id] as Array[StringName])
+	ChronicleText.note_birth(child.person_id)
 
 
 ## Traits that later bias succession contests and the urge to break away.

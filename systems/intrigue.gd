@@ -123,7 +123,7 @@ static func outcome_label(outcome: String) -> String:
 static func motive_phrase(state: Dictionary) -> String:
 	if String(state.get("motive_kind", "")) == "":
 		return "出世を狙って"
-	var direct := "%d年の%s" % [int(int(state.get("motive_since", 0)) / SimConfig.TICKS_PER_YEAR),
+	var direct := "%sの%s" % [ChronicleText.year(int(state.get("motive_since", 0))),
 		Grudges.kind_label(String(state["motive_kind"]))]
 	var root := Grudges.root_label(String(state.get("motive_root_kind", "")),
 		int(state.get("motive_root_since", 0)))
@@ -451,9 +451,7 @@ static func _begin(polity: Organization, a: Organization, b: Organization,
 		"motive_strength": Grudges.strength_of(motive, tick) if not motive.is_empty() else 0.0,
 	}
 	var cause := StringName(motive.get("cause", ""))
-	var text := "%sの宮廷で、%sが%sの%sを狙って動き出した（%s）。" % [
-		polity.formal_name(), actor.full_name, b.formal_name(), prize_label(state),
-		motive_phrase(state)]
+	var text := ChronicleText.intrigue_begins(state, polity, b, actor, motive, tick)
 	HistoryLog.emit_event(HistoryEvent.EventType.INTRIGUE, tick, text,
 		{"action": "begin", "id": id, "state": state, "polity": String(polity.org_id),
 			"instigator": String(a.org_id), "target": String(b.org_id)},
@@ -488,12 +486,8 @@ static func _scheme(state: Dictionary, polity: Organization, a: Organization,
 		b: Organization, tick: int) -> void:
 	var actor := _actor(state, "instigator")
 	var factors := outlook(state)
-	var lead := 0.0
-	for key in factors:
-		lead += float(factors[key])
-	var how := "味方を集めている" if lead >= 0.0 else "形勢は思わしくない"
 	HistoryLog.emit_event(HistoryEvent.EventType.INTRIGUE, tick,
-		"%sは%sを追い落とす工作を進め、%s。" % [actor.full_name, b.formal_name(), how],
+		ChronicleText.intrigue_goes(actor, state, b, factors, polity, tick),
 		{"action": "scheme", "id": state["id"], "polity": state["polity"],
 			"instigator": state["instigator"], "target": state["target"],
 			"resolve_tick": int(state["resolve_tick"])},
@@ -504,8 +498,7 @@ static func _fade(state: Dictionary, tick: int, why: String) -> void:
 	var a := GameState.get_organization(StringName(state["instigator"]))
 	var b := GameState.get_organization(StringName(state["target"]))
 	HistoryLog.emit_event(HistoryEvent.EventType.INTRIGUE, tick,
-		"%s%sと%sの政争は立ち消えになった。" % [why,
-			a.formal_name() if a != null else "一方", b.formal_name() if b != null else "他方"],
+		ChronicleText.intrigue_fades(a, b, why, tick),
 		{"action": "resolve", "id": state["id"], "outcome": "faded", "polity": state["polity"],
 			"instigator": state["instigator"], "target": state["target"],
 			"instigator_person": state["instigator_person"],
@@ -647,7 +640,8 @@ static func _resolve(state: Dictionary, polity: Organization, a: Organization,
 		major = (ruler != null and ruler.house_org_id == loser.org_id) \
 			or String(plan.get("office", "")) == "regent" \
 			or HouseRank.precedence(loser) >= _top_precedence(polity)
-	var text := _resolve_text(state, polity, a, b, pa, pb, outcome, plan)
+	var text := ChronicleText.intrigue_ends(state, a, b, pa, pb, outcome,
+		_losses_text(plan, polity, loser, winner, pa if outcome == "backfired" else null, tick) if outcome != "stalemate" else "", tick)
 	var e := HistoryLog.emit_event(HistoryEvent.EventType.INTRIGUE, tick, text,
 		{"action": "resolve", "id": state["id"], "outcome": outcome, "polity": state["polity"],
 			"instigator": state["instigator"], "target": state["target"],
@@ -747,8 +741,10 @@ static func _carry_out(plan: Dictionary, polity: Organization, winner: Organizat
 		var hk := String(plan["hereditary"])
 		var payload := {"house": ""}
 		payload.merge(tag)
+		# Already gone, and already told, if somebody of another family was just seated.
 		Offices._emit(polity, "hereditary", hk, &"", tick, payload,
-			"%sは%sの家職を失った。" % [loser.formal_name(), Offices.label_of(hk, polity)],
+			ChronicleText.hereditary_lost(polity, hk, loser, tick)
+				if polity.hereditary_offices.has(hk) else "",
 			loser.org_id)
 	if bool(plan.get("heir", false)):
 		var order: Array[StringName] = polity.heir_houses.duplicate()
@@ -757,48 +753,34 @@ static func _carry_out(plan: Dictionary, polity: Organization, winner: Organizat
 			"lowered": [String(loser.org_id)], "reordered": true}
 		payload.merge(tag)
 		Offices._emit(polity, "heirs", "", &"", tick, payload,
-			"%sは跡目家から外された。" % loser.formal_name(), loser.org_id)
+			"%sの名は、跡目家の列から消された。" % loser.formal_name(), loser.org_id)
 	if bool(plan.get("honour", false)):
 		loser.honour = clampf(loser.honour - Honours.HONOUR_STEP, -Honours.HONOUR_CEILING,
 			Honours.HONOUR_CEILING)
 		HistoryLog.emit_event(HistoryEvent.EventType.POWER_TRANSFER, tick,
-			"%sは叙勲を剥がれた。" % loser.formal_name(),
+			"%sがかつて賜った栄誉も取り上げられた。" % loser.formal_name(),
 			{"honour": true, "stripped": true, "granted_by": String(polity.org_id),
 				"legitimacy_cost": 0.0, "intrigue": tag["intrigue"]},
 			loser.org_id, loser.leader_person_id, e.event_id)
 	HistoryLog.emit_event(HistoryEvent.EventType.OFFICE, tick,
-		"%sは政争に敗れた汚名を負った。" % loser.formal_name(),
+		ChronicleText.disgraced(loser, winner, tick),
 		{"action": "blemish", "kind": "intrigue", "polity": String(polity.org_id),
 			"weight": HEAVY_BLEMISH_WEIGHT if bool(plan.get("heavy", false)) else BLEMISH_WEIGHT,
 			"intrigue": tag["intrigue"]},
 		loser.org_id, loser.leader_person_id, e.event_id)
 
 
-static func _resolve_text(state: Dictionary, polity: Organization, a: Organization,
-		b: Organization, pa: NotableIndividual, pb: NotableIndividual, outcome: String,
-		plan: Dictionary) -> String:
-	var why := "（%s）" % motive_phrase(state)
-	var an := pa.full_name if pa != null else a.formal_name()
-	var bn := pb.full_name if pb != null else b.formal_name()
-	match outcome:
-		"won":
-			return "%sの工作が実り、%s%s" % [an, _losses_text(plan, polity, b, a), why]
-		"backfired":
-			return "%sは%sを陥れようとしたが露見し、かえって%s%s" % [an, bn,
-				_losses_text(plan, polity, a, b), why]
-	return "%sと%sの政争は決着がつかず、両家は遺恨を深めた。%s" % [a.formal_name(),
-		b.formal_name(), why]
-
-
-## "B某は財務官を解かれ、B家は叙勲を失った。その座はA家に移った。"
+## "B某は財務官を解かれ、B家は叙勲を失った。その座はA家に移った。" Somebody the
+## sentence has already named in full (`told`) is named shortly here.
 static func _losses_text(plan: Dictionary, polity: Organization, loser: Organization,
-		winner: Organization) -> String:
+		winner: Organization, told: NotableIndividual, tick: int) -> String:
 	var clauses: Array = []
 	var key := String(plan.get("office", ""))
 	if key != "":
 		var holder := GameState.get_person(StringName(polity.offices.get(key, {}).get("person", "")))
-		clauses.append(["%sは%sを解かれ" % [holder.full_name if holder != null else loser.formal_name(),
-			Offices.label_of(key, polity)], "た"])
+		clauses.append(["%sは%sを解かれ" % [loser.formal_name() if holder == null
+			else ChronicleText.given(holder) if holder == told
+			else ChronicleText.named(holder, loser.org_id), ChronicleText.office(key, polity)], "た"])
 	var cut: Array[String] = []
 	if plan.has("hereditary"):
 		cut.append("家職")
@@ -810,9 +792,11 @@ static func _losses_text(plan: Dictionary, polity: Organization, loser: Organiza
 		clauses.append(["%sは%sを失" % [loser.formal_name(), "と".join(cut)], ["い", "った"]])
 	if plan.has("retired"):
 		var head := GameState.get_person(StringName(plan["retired"]))
-		clauses.append(["当主%sは隠居に追い込まれ" % (head.full_name if head != null else ""), "た"])
+		clauses.append(["%s%sは隠居に追い込まれ" % [loser.leadership_title,
+			"" if head == null else ChronicleText.given(head) if head == told
+			else ChronicleText.named(head)], "た"])
 	if clauses.is_empty():
-		return "%sは家格を落とされた。" % loser.formal_name()
+		return ChronicleText.lost_face(loser, tick)
 	var parts: Array[String] = []
 	for i in clauses.size():
 		var c: Array = clauses[i]

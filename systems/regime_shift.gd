@@ -271,7 +271,7 @@ static func _overturn(polity: Organization, claimant: Dictionary, tick: int) -> 
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.POWER_TRANSFER,
 		tick,
-		_chronicle_text(polity, winner, claimant.get("ground", ""), ruler, deposed),
+		ChronicleText.overturn(polity, winner, claimant.get("ground", ""), ruler, deposed),
 		{
 			"regime_change": true,
 			"legitimacy_basis": PoliticalSystemAxes.LEGITIMACY_NAMES[basis],
@@ -279,6 +279,7 @@ static func _overturn(polity: Organization, claimant: Dictionary, tick: int) -> 
 			"axis_shift": axis_shift,
 			"depose_ruler": deposed,
 			"claimant_org_id": String(winner.org_id),
+			"claimant_leader_id": String(winner.leader_person_id),
 			"ground": claimant.get("ground", ""),
 			"legitimacy_cost": 0.0,
 		},
@@ -344,8 +345,7 @@ static func _refound(polity: Organization, winner: Organization, basis: int,
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.SCHISM,
 		tick,
-		"%sは倒れ、%sが%sに代わって国を継いだ。" % [polity.formal_name(),
-			heir.display_name, "その座" if ruler == null else ruler.full_name],
+		ChronicleText.refounding(polity, heir, winner, ground, ruler, tick),
 		{
 			"organization": heir.to_dict(),
 			"schism_kind": "refounding",
@@ -365,7 +365,7 @@ static func _refound(polity: Organization, winner: Organization, basis: int,
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.DISSOLVED,
 		tick,
-		"%sはここに終わった。" % polity.formal_name(),
+		"%sの世はここに終わった。" % polity.formal_name(),
 		{"succeeded_by": String(heir.org_id), "depose_ruler": true},
 		polity.org_id,
 		polity.leader_person_id,
@@ -382,19 +382,6 @@ static func _structure_for(winner: Organization, ground: String) -> int:
 	if winner.ideology != null:
 		return winner.ideology.decision_structure
 	return PoliticalSystemAxes.DecisionStructure.ASSEMBLY
-
-
-static func _chronicle_text(polity: Organization, winner: Organization, ground: String,
-		ruler: NotableIndividual, deposed: bool) -> String:
-	var how: String = {
-		"議会": "議場の多数を握った",
-		"実力": "国の富と人を握った",
-		"民衆": "怒れる民を背にした",
-	}.get(ground, "力を得た")
-	var fate := "%sは座を追われた。" % ruler.full_name if deposed and ruler != null \
-		else "王座はかろうじて残された。"
-	return "%sで政変が起きた。%s%sが国の形を書き換え、%s" \
-		% [polity.formal_name(), how, winner.formal_name(), fate]
 
 
 ## Whether the regime is currently being outweighed, and by whom — for the

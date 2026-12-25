@@ -271,7 +271,7 @@ func _rebuild() -> void:
 		if matched > _shown:
 			break
 
-		var year := int(e.tick / SimConfig.TICKS_PER_YEAR)
+		var year := ChronicleText.year_of(e.tick)
 		if year != last_year:
 			_list.add_child(_year_header(year))
 			last_year = year
@@ -370,7 +370,7 @@ func _moment(e: HistoryEvent) -> Control:
 	icon.custom_minimum_size = Vector2(20, 24)
 	row.add_child(icon)
 	var text := Label.new()
-	text.text = "%d年　%s" % [int(e.tick / SimConfig.TICKS_PER_YEAR), e.description]
+	text.text = "%s　%s" % [ChronicleText.year(e.tick), e.description]
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.add_theme_font_size_override("font_size", 15)
@@ -388,7 +388,7 @@ func _year_header(year: int) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	var label := Label.new()
-	label.text = "%d年" % year
+	label.text = ChronicleText.year_label(year)
 	label.add_theme_color_override("font_color", Palette.ACCENT)
 	label.add_theme_font_size_override("font_size", 17)
 	row.add_child(label)

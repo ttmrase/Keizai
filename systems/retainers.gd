@@ -109,8 +109,8 @@ static func _raise_holders_for_unheld_land(retainers: Array[Organization], tick:
 		HistoryLog.emit_event(
 			HistoryEvent.EventType.POWER_TRANSFER,
 			tick,
-			"%sを頂く家は絶えた。仕えていた%sが跡を継ぎ、貴族の列に加わった。"
-				% [settlement.display_name, claimant.formal_name()],
+			ChronicleText.land_inherited(claimant,
+				GameState.get_organization(settlement.ruling_house_id), settlement, tick),
 			{
 				"house_rising": true,
 				"seized_settlement": String(settlement.id),
@@ -252,7 +252,6 @@ static func _try_revolt(house: Organization, tick: int) -> bool:
 
 	house.last_fired_tick[&"revolt"] = tick
 	var seized: StringName = liege.held_settlement_ids[0]
-	var settlement: SettlementState = GameState.world.settlements.get(seized)
 	# Whether this was the last of it. A house stripped of one county among
 	# several has been humiliated; a house stripped of its only one has been
 	# ended as a great family, and goes into the service of the servants who
@@ -262,11 +261,7 @@ static func _try_revolt(house: Organization, tick: int) -> bool:
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.POWER_TRANSFER,
 		tick,
-		"%sは%sへの忠義を捨て、%sを実力で奪った。%s"
-			% [house.formal_name(), liege.formal_name(),
-				settlement.display_name if settlement != null else "その領",
-				"領を失った%sは家格を落とし、いまや%sの家中に列なる。"
-					% [liege.formal_name(), house.formal_name()] if ruined else ""],
+		ChronicleText.seizure(house, liege, seized, ruined, tick),
 		{
 			"house_rising": true,
 			"seized_settlement": String(seized),
@@ -346,13 +341,13 @@ static func _try_inheritance(house: Organization, descent: Dictionary, tick: int
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.POWER_TRANSFER,
 		tick,
-		"%sの血はすでに%sのものだった。家督は争いもなく移り、%sが貴族の座に就いた。"
-			% [liege.formal_name(), house.formal_name(), house.formal_name()],
+		ChronicleText.infiltration(house, liege, tick),
 		{
 			"house_rising": true,
 			"from_house_id": String(liege.org_id),
 			"demote_source": true,
 			"reason": "inheritance",
+			"lost_settlements": Organization._names_to_strings(liege.held_settlement_ids),
 			"legitimacy_cost": 0.0,
 		},
 		house.org_id,
@@ -499,25 +494,62 @@ static func retainers_of(liege_id: StringName) -> Array[Organization]:
 ## domestic events in the world, and they bury everything else: a chronicle where
 ## the fall of a regime sits between two births in a knight's household is not a
 ## chronicle anybody reads. They get their own filter instead.
+##
+## Whether the family was in service is asked of the time it happened: a royal
+## house that ends its days as somebody's retainers does not take its kings'
+## deaths out of the record with it. Events from before that was written down are
+## read by where the family stands now — but never a ruler's, nor the death of
+## somebody who died in office or by violence.
 static func is_service_household_event(e: HistoryEvent) -> bool:
+	if e.event_type == HistoryEvent.EventType.DEATH and died_in_office(e):
+		return false
+	if e.payload.has("service"):
+		return bool(e.payload["service"])
 	match e.event_type:
 		HistoryEvent.EventType.BIRTH, HistoryEvent.EventType.DEATH:
-			return _serves(GameState.get_person(e.subject_person_id))
+			return serves(GameState.get_person(e.subject_person_id))
 		HistoryEvent.EventType.MARRIAGE:
 			if e.related_person_ids.is_empty():
 				return false
 			for id in e.related_person_ids:
-				if not _serves(GameState.get_person(id)):
+				if not serves(GameState.get_person(id)):
 					return false
 			return true
 	return false
 
 
-static func _serves(person: NotableIndividual) -> bool:
-	if person == null:
+static func serves(person: NotableIndividual) -> bool:
+	if person == null or has_ruled(person):
 		return false
 	var house := GameState.get_organization(person.house_org_id)
 	return house != null and house.standing == Organization.Standing.RETAINER
+
+
+## Whether somebody ever sat at the head of a state.
+static func has_ruled(person: NotableIndividual) -> bool:
+	if person == null:
+		return false
+	for t in person.role_history:
+		var org := GameState.get_organization(t.org_id)
+		if org != null and org.kind == Organization.OrgKind.POLITICAL_SYSTEM:
+			return true
+	return false
+
+
+## Whether a death is everybody's business whatever family it was: a ruler's, a
+## great officer's in the seat, or one that was somebody else's doing.
+static func died_in_office(e: HistoryEvent) -> bool:
+	for violence: String in ["assassinated", "executed", "killed_in_battle"]:
+		if bool(e.payload.get(violence, false)):
+			return true
+	var person := GameState.get_person(e.subject_person_id)
+	if person == null:
+		return false
+	for record: Dictionary in person.office_history:
+		var end := int(record.get("end", -1))
+		if end < 0 or end == e.tick:
+			return true
+	return has_ruled(person)
 
 
 static func describe_loyalty(value: float) -> String:

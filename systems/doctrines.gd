@@ -111,6 +111,9 @@ const AXIS_NAMES := {
 }
 ## Titles for a revision of a doctrine already written.
 const WORK_FORMS := ["『続%s論』", "『%s新論』", "『%s問答』", "『%s通義』", "『%s精義』"]
+## And for when the one that comes to hand has been used.
+const MORE_WORK_FORMS := ["『%s大綱』", "『%s講義』", "『%s余論』", "『%s弁疑』", "『%s大全』",
+	"『%s提要』", "『新編%s論』"]
 
 
 # ===================================================================== reading
@@ -577,9 +580,9 @@ static func _birth(polity: Organization, thinker: NotableIndividual, tick: int,
 			how = "廃れた%sを蘇らせた" % parent.name
 		"governance":
 			var ruler: NotableIndividual = reign["ruler"]
-			how = "%sの治世を範として体系にした%s" % [ruler.full_name,
+			how = "%sの治世を範として体系にした%s" % [ChronicleText.named(ruler),
 				"" if parent == null else "（%sの流れを汲む）" % parent.name]
-	var text := "%sの%sが%sを著し、%sを説いた。%s。" % [polity.formal_name(), thinker.full_name,
+	var text := "%sの%sが%sを著し、%sを説いた。%s。" % [polity.formal_name(), ChronicleText.named(thinker),
 		work, d.name, how]
 	HistoryLog.emit_event(HistoryEvent.EventType.DOCTRINE, tick, text,
 		{"action": "born", "doctrine": d.to_dict(), "doctrine_id": String(d.doctrine_id),
@@ -774,12 +777,27 @@ static func _consider_revisions(tick: int, rng: RandomNumberGenerator) -> void:
 		var last: Dictionary = d.thinkers.back() if not d.thinkers.is_empty() else {}
 		var teacher := String(last.get("person", ""))
 		var work := (WORK_FORMS[rng.randi_range(0, WORK_FORMS.size() - 1)] as String) % _stem(d.name)
+		work = _untaken_work(d, work)
 		HistoryLog.emit_event(HistoryEvent.EventType.DOCTRINE, tick,
-			"%sの%sが%sを著し、%sを改めた。" % [home.formal_name(), thinker.full_name, work, d.name],
+			ChronicleText.revision(home, thinker, work, d, moved, tick),
 			{"action": "revised", "doctrine_id": String(d.doctrine_id), "person": String(thinker.person_id),
 				"work": work, "teacher": teacher, "claims": moved,
 				"maturity": minf(1.0, d.maturity + 0.15), "polity": String(home.org_id)},
 			home.org_id, thinker.person_id, d.origin_event_id)
+
+
+## A title nobody has given a book on this doctrine yet: the one that came up,
+## or the first unused one after it.
+static func _untaken_work(d: Doctrine, work: String) -> String:
+	var taken := {}
+	for t in d.thinkers:
+		taken[String(t.get("work", ""))] = true
+	if not taken.has(work):
+		return work
+	for form: String in WORK_FORMS + MORE_WORK_FORMS:
+		if not taken.has(form % _stem(d.name)):
+			return form % _stem(d.name)
+	return "『%s論』第%d集" % [_stem(d.name), d.thinkers.size()]
 
 
 ## What a doctrine argued when it was written, before any revision.
@@ -814,7 +832,7 @@ static func _birth_split(d: Doctrine, home: Organization, thinker: NotableIndivi
 		"work": work, "teacher": String(last.get("person", ""))}]
 	HistoryLog.emit_event(HistoryEvent.EventType.DOCTRINE, tick,
 		"%sの%sは%sで師の%sを批判し、%sを唱えて一派を立てた。" % [home.formal_name(),
-			thinker.full_name, work, d.name, child.name],
+			ChronicleText.named(thinker), work, d.name, child.name],
 		{"action": "born", "doctrine": child.to_dict(), "doctrine_id": String(child.doctrine_id),
 			"derivation": "schism", "polity": String(home.org_id)},
 		home.org_id, thinker.person_id, d.origin_event_id)
@@ -927,6 +945,19 @@ static func _adopt(polity: Organization, d: Doctrine, tick: int, why: String) ->
 	var text := "%sは%sを国是とした。" % [polity.formal_name(), d.name]
 	if why != "":
 		text = "%s%sを国是に掲げた（%s）。" % [why, d.name, polity.formal_name()]
+	# The fallen state's loss of this same creed was written a moment ago, in
+	# this same step. To a reader the creed outlived the state: that is one line,
+	# so the loss keeps its place in the record and gives up its sentence.
+	for i in range(HistoryLog.buffer.size() - 1, -1, -1):
+		var e: HistoryEvent = HistoryLog.buffer[i]
+		if e.tick < tick:
+			break
+		if e.event_type == HistoryEvent.EventType.DOCTRINE \
+				and String(e.payload.get("reason", "")) == "fell" \
+				and StringName(e.payload.get("doctrine_id", "")) == d.doctrine_id \
+				and StringName(e.payload.get("polity", "")) == polity.parent_org_id:
+			e.description = ""
+			text = "国は倒れても、%sは残った。新しい%sも、これを国是に掲げた。" % [d.name, polity.formal_name()]
 	HistoryLog.emit_event(HistoryEvent.EventType.DOCTRINE, tick, text,
 		{"action": "adopted", "doctrine_id": String(d.doctrine_id), "polity": String(polity.org_id)},
 		polity.org_id, polity.leader_person_id, d.origin_event_id)
@@ -1013,7 +1044,7 @@ static func _consider_suppression(polities: Array[Organization], tick: int,
 		var fate := "exiled" if refuge != null else "jailed"
 		var text := "%sは%sを危険な教えとして禁じた。" % [home.formal_name(), d.name]
 		if victim != null:
-			text += "%sは%s。" % [victim.full_name, "国を追われた" if fate == "exiled" else "獄に繋がれた"]
+			text += "%sは%s。" % [ChronicleText.named(victim), "国を追われた" if fate == "exiled" else "獄に繋がれた"]
 		text += "教えは%s。" % ("%sへ移った" % refuge.formal_name() if refuge != null else "地下に潜った")
 		HistoryLog.emit_event(HistoryEvent.EventType.DOCTRINE, tick, text,
 			{"action": "suppressed", "doctrine_id": String(d.doctrine_id), "polity": String(home.org_id),
@@ -1062,8 +1093,7 @@ static func _settle_standing(polities: Array[Organization], tick: int) -> void:
 				"heresy" if theocratic <= -0.5 or d.change >= 0.75 else "")
 			if stance != "":
 				HistoryLog.emit_event(HistoryEvent.EventType.DOCTRINE, tick,
-					"%sは%sを%s。" % [faith.display_name, d.name,
-						"祝福した" if stance == "blessed" else "異端と断じた"],
+					ChronicleText.faith_stance(faith, d, stance == "blessed"),
 					{"action": "faith", "doctrine_id": String(d.doctrine_id), "stance": stance,
 						"faith": String(faith.org_id)},
 					faith.org_id, faith.leader_person_id, d.origin_event_id)

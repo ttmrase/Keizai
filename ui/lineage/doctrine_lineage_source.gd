@@ -50,7 +50,7 @@ func sublabel(id: StringName) -> String:
 	if d == null:
 		return ""
 	var held := d.adopted_by()
-	var parts: Array[String] = ["%d年・%s" % [int(d.born_tick / SimConfig.TICKS_PER_YEAR),
+	var parts: Array[String] = ["%s・%s" % [ChronicleText.year(d.born_tick),
 		Doctrines.derivation_label(d.derivation)]]
 	if not held.is_empty():
 		parts.append("国是")
@@ -124,8 +124,8 @@ func detail(id: StringName) -> String:
 static func detail_text(d: Doctrine) -> String:
 	var lines: Array[String] = []
 	var born := GameState.get_organization(d.born_polity_id)
-	lines.append("[color=#9a9080]生まれ[/color]  %d年・%s・%s" % [
-		int(d.born_tick / SimConfig.TICKS_PER_YEAR), born.formal_name() if born != null else "?",
+	lines.append("[color=#9a9080]生まれ[/color]  %s・%s・%s" % [
+		ChronicleText.year(d.born_tick), born.formal_name() if born != null else "?",
 		Doctrines.derivation_label(d.derivation)])
 	var parent := Doctrines.get_doctrine(d.parent_id)
 	if parent != null:
@@ -143,7 +143,7 @@ static func detail_text(d: Doctrine) -> String:
 	for t in d.thinkers:
 		var p := GameState.get_person(StringName(t.get("person", "")))
 		var teacher := GameState.get_person(StringName(t.get("teacher", "")))
-		thinkers.append("%d年 %s %s%s" % [int(int(t.get("tick", 0)) / SimConfig.TICKS_PER_YEAR),
+		thinkers.append("%s %s %s%s" % [ChronicleText.year(int(t.get("tick", 0))),
 			p.full_name if p != null else "?", String(t.get("work", "")),
 			"（%sに学ぶ）" % teacher.short_name if teacher != null else ""])
 	lines.append("[color=#9a9080]%s[/color]  %s" % ["祖と思想家" if thinkers.size() > 1 else "祖",
@@ -152,9 +152,9 @@ static func detail_text(d: Doctrine) -> String:
 	for a in d.adoptions:
 		var polity := GameState.get_organization(StringName(a.get("polity", "")))
 		var end := int(a.get("end", -1))
-		creeds.append("%s（%d年〜%s）" % [polity.formal_name() if polity != null else "?",
-			int(int(a.get("start", 0)) / SimConfig.TICKS_PER_YEAR),
-			"現在" if end < 0 else "%d年" % int(end / SimConfig.TICKS_PER_YEAR)])
+		creeds.append("%s（%s〜%s）" % [polity.formal_name() if polity != null else "?",
+			ChronicleText.year(int(a.get("start", 0))),
+			"現在" if end < 0 else ChronicleText.year(end)])
 	lines.append("[color=#9a9080]国是とした国[/color]  %s" % ("、".join(creeds) if not creeds.is_empty()
 		else "まだない"))
 	var banners: Array[String] = []

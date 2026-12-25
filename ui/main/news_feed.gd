@@ -189,8 +189,9 @@ static func classify(e: HistoryEvent) -> Dictionary:
 			if org == null:
 				return none
 			if org.kind == Organization.OrgKind.HOUSE:
-				if org.standing == Organization.Standing.RETAINER \
-						and kind != "elopement" and kind != "recognition":
+				# A line founded by whoever lost a succession follows from that
+				# quarrel, which has had its own headline.
+				if org.standing == Organization.Standing.RETAINER and kind != "elopement":
 					return none
 				return _item(e, Weight.NOTABLE, "分家", Palette.HOUSE, &"tree", "lineage")
 			if org.kind == Organization.OrgKind.RELIGION:
@@ -225,8 +226,12 @@ static func classify(e: HistoryEvent) -> Dictionary:
 						return _item(e, Weight.NOTABLE,
 							"摂関政治" if String(e.payload.get("office", "")) == "regent" else "家職",
 							Palette.ACCENT, &"seal", "power")
+				"uji_chief":
+					if String(e.payload.get("house", "")) == "":
+						return _item(e, Weight.NOTABLE, "氏の断絶", Palette.TEXT_MUTED, &"banner", "lineage")
 				"heirs":
-					if bool(e.payload.get("reordered", false)):
+					# Struck out by a quarrel at court: the quarrel is the news.
+					if not e.payload.has("intrigue") and bool(e.payload.get("reordered", false)):
 						return _item(e, Weight.NOTABLE, "跡目", Palette.HOUSE, &"crown", "power")
 		HistoryEvent.EventType.DOCTRINE:
 			match String(e.payload.get("action", "")):
@@ -260,6 +265,9 @@ static func classify(e: HistoryEvent) -> Dictionary:
 				return _item(e, Weight.NOTABLE, "討死", Palette.DANGER, &"swords", "incidents")
 			if bool(e.payload.get("executed", false)):
 				return _item(e, Weight.NOTABLE, "処刑", Palette.DANGER, &"swords", "incidents")
+			if not bool(e.payload.get("assassinated", false)) \
+					and Retainers.has_ruled(GameState.get_person(e.subject_person_id)):
+				return _item(e, Weight.NOTABLE, "訃報", Palette.POLITY, &"crown", "chronicle")
 		HistoryEvent.EventType.POWER_TRANSFER:
 			if e.payload.has("war_id"):
 				# The aftermath of a war is listed on the banner that ends it.
@@ -273,10 +281,16 @@ static func classify(e: HistoryEvent) -> Dictionary:
 			if bool(e.payload.get("house_rising", false)):
 				return _item(e, Weight.NOTABLE, "台頭", Palette.HOUSE, &"banner", "relations")
 			if bool(e.payload.get("honour", false)):
+				if e.payload.has("intrigue"):
+					return none
 				return _item(e, Weight.NOTABLE,
 					"降格" if bool(e.payload.get("stripped", false)) else "叙勲",
 					Palette.ACCENT, &"sparkle", "relations")
-			if e.payload.has("person_fate") or e.payload.has("house_fate"):
+			# Where people and households went after a fall is what followed from
+			# it, and ranks below it — unless it is a ruler, or a family that has
+			# dropped out of society altogether.
+			if Retainers.has_ruled(GameState.get_person(e.subject_person_id)) \
+					and e.payload.has("person_fate") or bool(e.payload.get("lost_standing", false)):
 				return _item(e, Weight.NOTABLE, "その後", Palette.TEXT_MUTED, &"people", "chronicle")
 		HistoryEvent.EventType.SUCCESSION:
 			var org := GameState.get_organization(e.subject_org_id)
@@ -284,7 +298,9 @@ static func classify(e: HistoryEvent) -> Dictionary:
 				return none
 			if org.kind == Organization.OrgKind.POLITICAL_SYSTEM:
 				return _item(e, Weight.NOTABLE, "国の長", Palette.POLITY, &"crown", "chronicle")
-			if bool(e.payload.get("contested", false)) and org.kind == Organization.OrgKind.HOUSE \
+			# A seat somebody stood aside from was not fought over.
+			if bool(e.payload.get("contested", false)) \
+					and String(e.payload.get("severity", "")) != "retirement" and org.kind == Organization.OrgKind.HOUSE \
 					and org.standing == Organization.Standing.NOBLE:
 				return _item(e, Weight.NOTABLE, "家督争い", Palette.HOUSE, &"banner", "chronicle")
 		HistoryEvent.EventType.DISASTER_OCCURRED:
@@ -295,8 +311,13 @@ static func classify(e: HistoryEvent) -> Dictionary:
 				Glyph.DISASTER_GLYPHS.get(def.definition_id if def != null else &"", &"sun"), "map")
 		HistoryEvent.EventType.DISSOLVED:
 			var org := GameState.get_organization(e.subject_org_id)
-			if org != null and org.kind == Organization.OrgKind.HOUSE \
-					and org.standing == Organization.Standing.NOBLE:
+			if org == null or org.kind != Organization.OrgKind.HOUSE:
+				return none
+			# A house of the first day, or one that gave a state its head, is not
+			# measured by what it had come down to.
+			if HouseNaming.founded_uji(org) or bool(e.payload.get("once_ruled", false)):
+				return _item(e, Weight.MAJOR, "名家断絶", Palette.HOUSE, &"banner", "lineage")
+			if org.standing == Organization.Standing.NOBLE:
 				return _item(e, Weight.NOTABLE, "断絶", Palette.TEXT_MUTED, &"banner", "chronicle")
 	return none
 
@@ -383,7 +404,7 @@ func _show_banner(item: Dictionary) -> void:
 	var titles := VBoxContainer.new()
 	titles.add_theme_constant_override("separation", 0)
 	var kicker := Label.new()
-	kicker.text = item.get("kicker", "%d年　歴史が動いた" % item["year"])
+	kicker.text = item.get("kicker", "%s　歴史が動いた" % ChronicleText.year_label(item["year"]))
 	kicker.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
 	kicker.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 	titles.add_child(kicker)

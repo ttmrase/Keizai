@@ -186,7 +186,7 @@ static func kind_label(kind: String) -> String:
 
 ## "612年の家督争いから" — the first cause, which is the one a family tells.
 static func why_label(g: Dictionary) -> String:
-	return "%d年の%sから" % [int(int(g.get("since", 0)) / SimConfig.TICKS_PER_YEAR),
+	return "%sの%sから" % [ChronicleText.year(int(g.get("since", 0))),
 		kind_label(String(g.get("kind", "")))]
 
 
@@ -195,7 +195,7 @@ static func why_label(g: Dictionary) -> String:
 static func root_label(kind: String, since: int) -> String:
 	if kind == "" or kind == "ambition":
 		return ""
-	return "%d年の%s" % [int(since / SimConfig.TICKS_PER_YEAR), kind_label(kind)]
+	return "%sの%s" % [ChronicleText.year(since), kind_label(kind)]
 
 
 ## How badly, in a word.

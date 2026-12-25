@@ -185,23 +185,34 @@ func compact(current_tick: int) -> int:
 			kept.append(e)
 			continue
 		var bucket: int = e.tick / SimConfig.COMPACTION_EPOCH_BUCKET_TICKS
-		var key := "%d:%d" % [e.event_type, bucket]
+		# A summary from an earlier compaction stands for the events it counted.
+		var folded_before := e.event_type == HistoryEvent.EventType.EPOCH_SUMMARY
+		var of_type: String = e.payload.get("of_type", "") if folded_before else e.type_name()
+		var key := "%s:%d" % [of_type, bucket]
+		if folded_before and not summaries.has(key):
+			summaries[key] = e
+			continue
 		if not summaries.has(key):
 			var s := HistoryEvent.new()
 			s.event_id = GameState.mint_event_id()
 			s.event_type = HistoryEvent.EventType.EPOCH_SUMMARY
 			s.tick = bucket * SimConfig.COMPACTION_EPOCH_BUCKET_TICKS
 			s.is_lineage_critical = false
-			s.payload = {"of_type": e.type_name(), "count": 0, "first_tick": e.tick, "last_tick": e.tick}
+			s.payload = {"of_type": of_type, "count": 0, "first_tick": e.tick, "last_tick": e.tick}
 			summaries[key] = s
 		var summary: HistoryEvent = summaries[key]
-		summary.payload["count"] = int(summary.payload["count"]) + 1
-		summary.payload["last_tick"] = maxi(int(summary.payload["last_tick"]), e.tick)
-		folded += 1
+		summary.payload["count"] = int(summary.payload["count"]) \
+			+ (int(e.payload.get("count", 0)) if folded_before else 1)
+		summary.payload["first_tick"] = mini(int(summary.payload["first_tick"]),
+			int(e.payload.get("first_tick", e.tick)) if folded_before else e.tick)
+		summary.payload["last_tick"] = maxi(int(summary.payload["last_tick"]),
+			int(e.payload.get("last_tick", e.tick)) if folded_before else e.tick)
+		folded += 0 if folded_before else 1
 
 	for key in summaries:
 		var s: HistoryEvent = summaries[key]
-		s.description = "この時代に%sが%d件。" % [s.payload["of_type"], s.payload["count"]]
+		s.description = "この時代に%sが%d件。" % [
+			ChronicleText.type_label(s.payload["of_type"]), s.payload["count"]]
 		kept.append(s)
 
 	kept.sort_custom(func(a, b): return a.tick < b.tick)

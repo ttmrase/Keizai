@@ -90,11 +90,12 @@ static func _settle_membership(active: Array[Organization], tick: int) -> void:
 			else SimConfig.ORG_DISSOLVE_MEMBERS
 		var may_dissolve: bool = not org.is_root() or org.kind == Organization.OrgKind.HOUSE
 		if org.member_count < floor_size and may_dissolve:
+			var facts := ChronicleText.house_end_facts(org, tick)
 			HistoryLog.emit_event(
 				HistoryEvent.EventType.DISSOLVED,
 				tick,
-				"%sは人を失い、絶えた。" % org.formal_name(),
-				{},
+				ChronicleText.dissolution(org, facts, tick),
+				facts,
 				org.org_id,
 				org.leader_person_id,
 				org.origin_event_id)

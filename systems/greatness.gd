@@ -662,7 +662,7 @@ static func _recognise(person: NotableIndividual, field: String, title: String,
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.GREATNESS,
 		tick,
-		"%s%sは「%s」として歴史に名を刻んだ。%s" % [when, person.full_name, title, text],
+		"%s%sは「%s」として歴史に名を刻んだ。%s" % [when, ChronicleText.named(person), title, text],
 		{"field": field, "title": title, "text": text, "basis": ids},
 		house.org_id if house != null else &"",
 		person.person_id,

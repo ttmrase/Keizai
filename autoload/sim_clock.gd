@@ -205,9 +205,7 @@ func year() -> int:
 ## Formats a tick as an in-world date for the chronicle.
 func format_tick(tick: int) -> String:
 	var seasons := ["春", "夏", "秋", "冬"]
-	var y := int(tick / SimConfig.TICKS_PER_YEAR)
-	var s: int = tick % SimConfig.TICKS_PER_YEAR
-	return "%d年%s" % [y, seasons[s]]
+	return ChronicleText.year(tick) + seasons[posmod(tick, SimConfig.TICKS_PER_YEAR)]
 
 
 func _notification(what: int) -> void:

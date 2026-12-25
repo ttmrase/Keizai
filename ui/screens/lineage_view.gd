@@ -519,9 +519,9 @@ func _great_card(entry: Dictionary) -> Control:
 	words.add_child(name)
 	if person != null:
 		var life := Label.new()
-		life.text = "%d年〜%s　・　%d年に列す" % [int(person.birth_tick / SimConfig.TICKS_PER_YEAR),
-			"存命" if person.is_alive() else "%d年" % int(person.death_tick / SimConfig.TICKS_PER_YEAR),
-			int(int(entry["tick"]) / SimConfig.TICKS_PER_YEAR)]
+		life.text = "%s〜%s　・　%sに列す" % [ChronicleText.year(person.birth_tick),
+			"存命" if person.is_alive() else ChronicleText.year(person.death_tick),
+			ChronicleText.year(int(entry["tick"]))]
 		life.add_theme_font_size_override("font_size", 13)
 		life.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 		words.add_child(life)

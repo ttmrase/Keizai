@@ -391,9 +391,9 @@ static func split_country(polity: Organization, claimant: Dictionary, plan: Dict
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.SCHISM,
 		tick,
-		"%sを戴く%sに、国の半ばが従わなかった。%sは%sを掲げて%sを称した。" % [
-			ruler.full_name if ruler != null else "旧体制", polity.formal_name(),
-			_region_list(rebel), winner.formal_name(), breakaway.display_name],
+		"%s%sに、国の半ばが従わなかった。%sは、%sを旗頭に%sを称した。" % [
+			"%sを戴く" % ChronicleText.ruler(polity, ruler) if ruler != null else "", polity.formal_name(),
+			_region_list(rebel), ChronicleText.claimant(winner, ground), breakaway.display_name],
 		{
 			"organization": breakaway.to_dict(),
 			"schism_kind": "civil_war",
@@ -667,7 +667,7 @@ static func _fall_in_battle(person: NotableIndividual, battle: String, war: WarS
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.DEATH,
 		tick,
-		"%sは%sで討ち死にした。" % [person.full_name, battle],
+		"%sは%sで討ち死にした。" % [ChronicleText.named(person), battle],
 		{"killed_in_battle": true, "war_id": String(war.war_id)},
 		house.org_id if house != null else &"",
 		person.person_id,
@@ -1069,7 +1069,8 @@ static func _settle_victory(war: WarState, winner_side: String, tick: int) -> vo
 		HistoryLog.emit_event(
 			HistoryEvent.EventType.DEATH,
 			tick,
-			"敗れた%sの%sは捕らえられ、処刑された。" % [loser.formal_name(), fallen_ruler.full_name],
+			"敗れた%sの%sは捕らえられ、処刑された。" % [loser.formal_name(),
+				ChronicleText.ruler(loser, fallen_ruler)],
 			{"executed": true, "war_id": String(war.war_id)},
 			fallen_house.org_id if fallen_house != null else &"",
 			fallen_ruler.person_id,

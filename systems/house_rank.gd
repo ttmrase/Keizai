@@ -397,13 +397,10 @@ static func _houses_holding_office() -> Dictionary:
 
 
 static func _chronicle(house: Organization, previous: int, tick: int) -> void:
-	var risen := house.rank_tier > previous
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.IDEOLOGY_SHIFT,
 		tick,
-		"%sの家格は%sから%sへと%s。" % [house.formal_name(),
-			tier_name(previous, house.standing), tier_name(house.rank_tier, house.standing),
-			"上がった" if risen else "下がった"],
+		ChronicleText.rank_change(house, previous, tick),
 		{"from_tier": previous, "to_tier": house.rank_tier, "transient": true},
 		house.org_id,
 		house.leader_person_id,

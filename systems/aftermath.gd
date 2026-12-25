@@ -115,12 +115,13 @@ static func _marry_away(person: NotableIndividual, from_house: Organization,
 	# recorded between the people they have become. Left to the ordinary rule a
 	# man being married away would pull his bride into the house that had just
 	# thrown him out, which is the opposite of the point.
+	var before := person.full_name
 	HouseNaming.adopt_into_house(person, partner.house_org_id)
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.MARRIAGE,
 		tick,
-		"%sは行き場を失い、%sに迎えられて%sと結ばれた。" % [person.full_name,
-			_house_name(partner.house_org_id), partner.full_name],
+		"行き場を失った%sは、%sに迎えられて%sと結ばれた。" % [before,
+			_house_name(partner.house_org_id), ChronicleText.given(partner)],
 		{"shelter_match": true},
 		&"",
 		&"",
@@ -176,13 +177,14 @@ static func _shelter(person: NotableIndividual, from_house: Organization,
 			best = house
 	if best == null:
 		return &""
+	var before := person.full_name
 	HouseNaming.adopt_into_house(person, best.org_id)
 	_take_the_household(person, best)
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.POWER_TRANSFER,
 		tick,
-		"%sは%sに引き取られ、その名を名乗ることとなった。"
-			% [person.full_name, best.formal_name()],
+		"家を追われた%sは%sに引き取られ、その名を名乗ることとなった。"
+			% [before, best.formal_name()],
 		{"shelter": true, "person_fate": String(TAKEN_IN)},
 		best.org_id,
 		person.person_id,
@@ -194,14 +196,14 @@ static func _shelter(person: NotableIndividual, from_house: Organization,
 ## losing it is what falling out of it means.
 static func _cast_down(person: NotableIndividual, from_house: Organization,
 		tick: int) -> StringName:
-	var kept := person.family_name
+	var before := person.full_name
 	person.house_org_id = &""
 	_take_the_household(person, null)
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.POWER_TRANSFER,
 		tick,
-		"%sを引き取る家はなく、%sは上流の列を離れて市井に下った。"
-			% [person.full_name, kept if kept != "" else person.given_name],
+		"%sを引き取る家はなく、%sは家名を捨てて市井に下った。"
+			% [before, person.given_name],
 		{"cast_down": true, "person_fate": String(COMMONER),
 			"from_house_id": String(from_house.org_id) if from_house != null else ""},
 		from_house.org_id if from_house != null else &"",
@@ -223,8 +225,8 @@ static func settle_deposed(ruler: NotableIndividual, polity: Organization,
 		HistoryLog.emit_event(
 			HistoryEvent.EventType.POWER_TRANSFER,
 			tick,
-			"%sは%sの座を退き、%sに戻った。"
-				% [ruler.full_name, polity.formal_name(), house.formal_name()],
+			"座を追われた%sは、%sに戻った。"
+				% [ruler.full_name, house.formal_name()],
 			{"deposed_home": true, "person_fate": String(RETIRED_HOME)},
 			house.org_id,
 			ruler.person_id,
@@ -258,9 +260,7 @@ static func settle_masterless(house: Organization, tick: int) -> StringName:
 		HistoryLog.emit_event(
 			HistoryEvent.EventType.POWER_TRANSFER,
 			tick,
-			"%sを頂く家は絶えた。%sは%sの下に移り、その家中に加わった。" % [
-				liege.formal_name() if liege != null else "旧主",
-				house.formal_name(), successor.formal_name()],
+			ChronicleText.new_master(house, liege, successor, tick),
 			{"changed_liege": true, "to_house_id": String(successor.org_id),
 				"house_fate": String(CHANGED_LIEGE)},
 			house.org_id,

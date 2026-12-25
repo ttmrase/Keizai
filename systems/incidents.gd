@@ -212,7 +212,7 @@ static func _try_assassination(tick: int) -> bool:
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.DEATH,
 		tick,
-		"%s%sの%sが凶刃に倒れた。" % [body.formal_name(), seat["title"], victim.full_name],
+		"%sの%s%sが凶刃に倒れた。" % [body.formal_name(), seat["title"], ChronicleText.named(victim)],
 		{"assassinated": true, "accused_house_id": String(killer_house.org_id)},
 		body.org_id,
 		victim.person_id,
@@ -229,7 +229,7 @@ static func _try_assassination(tick: int) -> bool:
 
 	_record(KIND_ASSASSINATION, tick,
 		"%sの%sが殺された。下手人は挙がらなかったが、誰もが%sを疑った。" % [
-			body.formal_name(), victim.full_name, killer_house.formal_name()],
+			body.formal_name(), ChronicleText.ruler(body, victim), killer_house.formal_name()],
 		{"victim_person_id": String(victim.person_id),
 			"accused_house_id": String(killer_house.org_id),
 			"body_org_id": String(body.org_id)},
@@ -272,8 +272,8 @@ static func _try_capital_seizure(tick: int) -> bool:
 	if seat != null:
 		seat.unrest = clampf(seat.unrest + 0.3, 0.0, 1.0)
 	_record(KIND_CAPITAL_SEIZURE, tick,
-		"%sが%sを制圧した。門は内から開かれ、誰も血を流さずに国の主が替わった。" % [
-			army.formal_name(), seat.display_name if seat != null else realm.formal_name()],
+		ChronicleText.capital_taken(army,
+			seat.display_name if seat != null else realm.formal_name()),
 		{"army_org_id": String(army.org_id)},
 		realm.org_id, realm.leader_person_id)
 

@@ -158,7 +158,7 @@ func _war_card(war: WarState) -> Control:
 	for i in range(war.battles.size() - 1, maxi(-1, war.battles.size() - 4), -1):
 		var fought: Dictionary = war.battles[i]
 		var victor := a if String(fought["winner"]) == "a" else b
-		recent.append("%d年 %s（%s%s）" % [int(int(fought["tick"]) / SimConfig.TICKS_PER_YEAR),
+		recent.append("%s %s（%s%s）" % [ChronicleText.year(int(fought["tick"])),
 			CivilWar.battle_name(StringName(fought["settlement_id"])),
 			victor.short_name() if victor != null else "?",
 			"・奪取" if bool(fought.get("taken", false)) else "の勝ち"])
@@ -235,7 +235,7 @@ func _past_war_row(e: HistoryEvent) -> Control:
 	box.add_theme_constant_override("separation", 2)
 	var head := Label.new()
 	var years := int(e.payload.get("years", 0))
-	head.text = "%d年　%s（%d年・%d戦）" % [int(e.tick / SimConfig.TICKS_PER_YEAR),
+	head.text = "%s　%s（%d年・%d戦）" % [ChronicleText.year(e.tick),
 		CivilWar.outcome_label(String(e.payload.get("outcome", ""))), years,
 		int(e.payload.get("battles", 0))]
 	head.add_theme_color_override("font_color", Palette.ACCENT)
@@ -375,7 +375,7 @@ func _quarrel_row(e: HistoryEvent) -> Control:
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 2)
 	var head := Label.new()
-	head.text = "%d年　%s" % [int(e.tick / SimConfig.TICKS_PER_YEAR), Intrigue.outcome_label(outcome)]
+	head.text = "%s　%s" % [ChronicleText.year(e.tick), Intrigue.outcome_label(outcome)]
 	head.add_theme_color_override("font_color", Palette.ACCENT)
 	head.add_theme_font_size_override("font_size", 16)
 	box.add_child(head)
@@ -514,7 +514,7 @@ func _pressure_row(entry: Dictionary) -> Control:
 	var note := Label.new()
 	var last: int = int(entry["last_tick"])
 	var history := "" if last < 0 \
-		else "　（前回 %d年）" % int(last / SimConfig.TICKS_PER_YEAR)
+		else "　（前回 %s）" % ChronicleText.year(last)
 	note.text = "%s%s" % [entry["missing"], history]
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_color_override("font_color", Palette.TEXT_MUTED)
@@ -540,7 +540,7 @@ func _incident_row(e: HistoryEvent) -> Control:
 	box.add_theme_constant_override("separation", 2)
 
 	var head := Label.new()
-	head.text = "%d年　%s" % [int(e.tick / SimConfig.TICKS_PER_YEAR),
+	head.text = "%s　%s" % [ChronicleText.year(e.tick),
 		Incidents.label_of(StringName(e.payload.get("incident_kind", "")))]
 	head.add_theme_color_override("font_color", Palette.ACCENT)
 	head.add_theme_font_size_override("font_size", 16)

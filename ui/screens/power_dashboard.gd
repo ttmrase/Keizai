@@ -116,7 +116,7 @@ static func office_lines(polity: Organization) -> String:
 		for a in creed.adoptions:
 			if StringName(a.get("polity", "")) == polity.org_id and int(a.get("end", -1)) < 0:
 				since = int(a.get("start", 0))
-		lines.append("国是　%s（%d年〜）" % [creed.name, int(since / SimConfig.TICKS_PER_YEAR)])
+		lines.append("国是　%s（%s〜）" % [creed.name, ChronicleText.year(since)])
 	if Offices.is_regency_by_right(polity):
 		var regent := GameState.get_organization(StringName(polity.hereditary_offices["regent"]))
 		lines.append("摂関政治：実権は%sにある" % (regent.formal_name() if regent != null else "摂政家"))
@@ -127,10 +127,10 @@ static func office_lines(polity: Organization) -> String:
 		var person := GameState.get_person(StringName(entry.get("person", "")))
 		var house := GameState.get_organization(StringName(entry.get("house", "")))
 		var hereditary := StringName(polity.hereditary_offices.get(key, "")) == StringName(entry.get("house", ""))
-		lines.append("%s　%s（%s・%d年〜%s）" % [Offices.label_of(String(key), polity),
+		lines.append("%s　%s（%s・%s〜%s）" % [Offices.label_of(String(key), polity),
 			person.full_name if person != null else "?",
 			house.formal_name() if house != null else "家なし",
-			int(int(entry.get("since", 0)) / SimConfig.TICKS_PER_YEAR),
+			ChronicleText.year(int(entry.get("since", 0))),
 			"・家職" if hereditary else ""])
 	if not polity.heir_houses.is_empty():
 		var names: Array[String] = []
@@ -566,8 +566,8 @@ func _breakdown(org: Organization) -> Control:
 		var names: Array[String] = []
 		for i in range(roll.size() - 1, maxi(-1, roll.size() - 6), -1):
 			var t: RoleTenure = roll[i]["tenure"]
-			names.append("%s(%d年〜)" % [roll[i]["person"].full_name,
-				int(t.start_tick / SimConfig.TICKS_PER_YEAR)])
+			names.append("%s(%s〜)" % [roll[i]["person"].full_name,
+				ChronicleText.year(t.start_tick)])
 		var history := Label.new()
 		history.text = "歴代の%s：%s%s" % [org.leadership_title, "　".join(names),
 			"　…全%d代" % roll.size() if roll.size() > 5 else ""]

@@ -123,9 +123,9 @@ func sublabel(id: StringName) -> String:
 	var p := GameState.get_person(id)
 	if p == null:
 		return ""
-	var span := "%d年〜" % int(p.birth_tick / SimConfig.TICKS_PER_YEAR)
+	var span := ChronicleText.year(p.birth_tick) + "〜"
 	if not p.is_alive():
-		span += "%d年" % int(p.death_tick / SimConfig.TICKS_PER_YEAR)
+		span += ChronicleText.year(p.death_tick)
 	else:
 		span += "存命"
 	var tenure := p.current_tenure()
@@ -178,9 +178,9 @@ func detail(id: StringName) -> String:
 		lines.append("[color=#d4a748]偉人・%s「%s」[/color]  %s" % [
 			Greatness.field_label(entry["field"]), entry["title"], entry["text"]])
 	var age := p.age_years(SimClock.current_tick)
-	lines.append("[color=#9a9080]生没[/color]  %d年〜%s（%d歳%s）" % [
-		int(p.birth_tick / SimConfig.TICKS_PER_YEAR),
-		"存命" if p.is_alive() else "%d年" % int(p.death_tick / SimConfig.TICKS_PER_YEAR),
+	lines.append("[color=#9a9080]生没[/color]  %s〜%s（%d歳%s）" % [
+		ChronicleText.year(p.birth_tick),
+		"存命" if p.is_alive() else ChronicleText.year(p.death_tick),
 		age, "" if p.is_alive() else "没"])
 
 	var father := GameState.get_person(p.father_id)
@@ -209,8 +209,8 @@ func detail(id: StringName) -> String:
 			var org := GameState.get_organization(t.org_id)
 			if org == null:
 				continue
-			var years := "%d年〜%s" % [int(t.start_tick / SimConfig.TICKS_PER_YEAR),
-				"現在" if t.is_current() else "%d年" % int(t.end_tick / SimConfig.TICKS_PER_YEAR)]
+			var years := "%s〜%s" % [ChronicleText.year(t.start_tick),
+				"現在" if t.is_current() else ChronicleText.year(t.end_tick)]
 			roles.append("%s%s（%s）" % [org.formal_name(), t.title, years])
 		lines.append("[color=#9a9080]履歴[/color]  %s" % "\n　　　".join(roles))
 
@@ -219,10 +219,10 @@ func detail(id: StringName) -> String:
 		for record in p.office_history:
 			var polity := GameState.get_organization(StringName(record.get("polity", "")))
 			var ended := int(record.get("end", -1))
-			seats.append("%s%s（%d年〜%s%s）" % [polity.formal_name() if polity != null else "",
+			seats.append("%s%s（%s〜%s%s）" % [polity.formal_name() if polity != null else "",
 				Offices.label_of(String(record.get("office", "")), polity),
-				int(int(record.get("start", 0)) / SimConfig.TICKS_PER_YEAR),
-				"現在" if ended < 0 else "%d年" % int(ended / SimConfig.TICKS_PER_YEAR),
+				ChronicleText.year(int(record.get("start", 0))),
+				"現在" if ended < 0 else ChronicleText.year(ended),
 				"・政争で左遷" if String(record.get("why", "")) == "intrigue" else ""])
 		lines.append("[color=#9a9080]要職[/color]  %s" % "\n　　　".join(seats))
 
@@ -232,7 +232,7 @@ func detail(id: StringName) -> String:
 		for entry in works:
 			var d: Doctrine = entry[0]
 			var t: Dictionary = entry[1]
-			written.append("%d年 %s（%s%s）" % [int(int(t.get("tick", 0)) / SimConfig.TICKS_PER_YEAR),
+			written.append("%s %s（%s%s）" % [ChronicleText.year(int(t.get("tick", 0))),
 				String(t.get("work", "")), d.name,
 				"を創始" if String(t.get("kind", "")) == "founded" else "を改訂"])
 		lines.append("[color=#9a9080]思想家[/color]  %s" % "\n　　　".join(written))
@@ -250,8 +250,8 @@ func detail(id: StringName) -> String:
 		lines.append("[color=#9a9080]気質[/color]  %s" % "、".join(traits))
 
 	if p.is_disinherited():
-		lines.append("[color=#c85a4a]廃嫡[/color]  %d年"
-			% int(p.disinherited_tick / SimConfig.TICKS_PER_YEAR))
+		lines.append("[color=#c85a4a]廃嫡[/color]  %s"
+			% ChronicleText.year(p.disinherited_tick))
 	if not p.deposed_from.is_empty():
 		var lost: Array[String] = []
 		for org_id in p.deposed_from:
@@ -264,8 +264,8 @@ func detail(id: StringName) -> String:
 	# once when it happened; a life should carry it afterwards.
 	var fate := Aftermath.fate_label(p.fate)
 	if not fate.is_empty():
-		lines.append("[color=#9a9080]その後[/color]  %d年・%s"
-			% [int(p.fate_tick / SimConfig.TICKS_PER_YEAR), fate])
+		lines.append("[color=#9a9080]その後[/color]  %s・%s"
+			% [ChronicleText.year(p.fate_tick), fate])
 	if p.house_org_id == &"" and not p.is_founder_generation:
 		lines.append("[color=#9a9080]身分[/color]  家を持たぬ身")
 	else:

@@ -81,7 +81,7 @@ static func _try_unfit_heir(house: Organization, tick: int) -> bool:
 
 	house.last_fired_tick[&"unfit_heir"] = tick
 	var rule := _branch_rule(house, &"unfit_heir",
-		"{leader}は兄姉の器量を認めず、{parent}を割って{branch}を立てた。",
+		ChronicleText.unfit_heir_template(house, challenger, head, tick),
 		Vector2(0.3, 0.5), {"tradition_reform": 0.35, "centralization": -0.2})
 	return SchismResolver.create_branch(house, rule, tick, challenger) != null
 
@@ -146,7 +146,7 @@ static func try_elopement(a: NotableIndividual, b: NotableIndividual, tick: int)
 
 	noble_house.last_fired_tick[&"elopement"] = tick
 	var rule := _branch_rule(noble_house, &"elopement",
-		"{leader}は家格を越えた相手を選び、{parent}から除かれて{branch}となった。",
+		ChronicleText.elopement_template(noble_house, lesser_partner, tick),
 		Vector2(0.05, 0.15), {"tradition_reform": 0.5, "centralization": -0.4})
 	var branch := SchismResolver.create_branch(noble_house, rule, tick, noble_partner)
 	if branch == null:
