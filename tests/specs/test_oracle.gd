@@ -39,7 +39,7 @@ func _offers_are_real_and_harmless() -> void:
 	var steerable := false
 	for offer in offers:
 		kinds[offer["kind"]] = true
-		steerable = steerable or ProphecyBook.STEERABLE.has(offer["kind"])
+		steerable = steerable or Levers.reach(offer) == Levers.Reach.EASY
 		check(not String(offer["text"]).is_empty(), "every offer should say what it foretells")
 		check(not String(offer["hint"]).is_empty(), "every offer should say how it might come about")
 		check_gt(float(offer["reward"]), 0.0, "every offer should be worth something")

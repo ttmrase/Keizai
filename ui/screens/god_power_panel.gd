@@ -1,661 +1,431 @@
 extends Control
 
-## Everything the player can actually do. Four dials that shape what the world
-## provides, and a set of one-off calamities and blessings.
+## The god's desk: everything the player can actually do, in four pages.
 ##
 ## Note what is not here: no way to name a ruler, back a faction, or force a
 ## split. Whatever the society does with any of this, it decides on its own.
 ##
-## What *is* here is the other half of that bargain: each dial says who in the
-## world it currently feeds, read off the same profiles the simulation scores
-## power with. A god who can only change the weather should at least be able to
-## see whose harvest it is.
-##
-## And above them, the reason to touch any of it: 神託. The god foretells what
-## the world will do, then steers toward it with the same dials and calamities;
-## a prophecy that comes true pays out in might, and calamities cost might.
+## 神託 is the reason to touch any of it. The god foretells what the world will do,
+## then steers toward it with the dials of 世界の理 and the calamities of 災厄と恵み;
+## a prophecy that comes true pays out in might, and calamities cost might. So
+## the prophecies that are running stay pinned over those two pages, the tools
+## that would serve one say so, and a tap on a lever goes from the one to the
+## other. The fourth page keeps what has been witnessed, and the settings.
 
 ## Asks the shell to open the family tree on whoever a prophecy names.
 signal reveal_requested(id: StringName)
 
-const DIALS := [
-	{"label": "鉱石", "glyph": &"gem", "colour": Color("8c95a6"),
-		"get": "ore_supply_rate", "set": "set_ore_supply_rate", "max": 3.0,
-		"world": &"global_ore", "hint": "採れる鉱石の量。",
-		"words": ["枯渇", "乏しい", "平年", "豊か", "溢れる"], "bands": [0.05, 0.6, 1.4, 2.2]},
-	{"label": "木材", "glyph": &"pine", "colour": Color("4f8a52"),
-		"get": "wood_supply_rate", "set": "set_wood_supply_rate", "max": 3.0,
-		"world": &"global_wood", "hint": "森の恵み。",
-		"words": ["禿山", "乏しい", "平年", "豊か", "溢れる"], "bands": [0.05, 0.6, 1.4, 2.2]},
-	{"label": "収穫", "glyph": &"wheat", "colour": Color("c8a64a"),
-		"get": "harvest_rate_modifier", "set": "set_harvest_modifier", "max": 2.0,
-		"world": &"global_harvest_modifier", "hint": "実りの豊かさ。凶作は飢えと不満を招く。",
-		"words": ["大飢饉", "凶作", "平年", "豊作", "大豊作"], "bands": [0.05, 0.6, 1.3, 1.7]},
-	{"label": "魔物", "glyph": &"claw", "colour": Color("b8503f"),
-		"get": "monster_spawn_rate", "set": "set_monster_spawn_rate", "max": 3.0,
-		"world": &"global_monster_threat_level", "hint": "魔物の湧く勢い。",
-		"words": ["静穏", "まばら", "並", "多い", "跋扈"], "bands": [0.05, 0.6, 1.4, 2.2]},
-]
-
-## What each calamity does, in the words a chronicler would use. Read from what
-## the definitions actually change, not what their names suggest.
-const EFFECT_LINES := {
-	&"drought": "実りが枯れ、飢えと不満が広がる",
-	&"plague": "人が死に、家が絶えかねない",
-	&"wildfire": "森が焼け、木材と実りが失われる",
-	&"monster_incursion": "魔物が溢れ、武を頼む者が台頭する",
-	&"bountiful_harvest": "実りが溢れ、飢えが遠のく",
-	&"mineral_strike": "鉱脈が開け、職人と商人が潤う",
-	&"blessed_grove": "森が茂り、木材が満ちる",
-}
+const ORACLE := "神託"
+const DIALS := "世界の理"
+const CALAMITIES := "災厄と恵み"
+const RECORDS := "史録と設定"
+const PAGES := [ORACLE, DIALS, CALAMITIES, RECORDS]
 
 ## How long a calamity card waits for the second tap that confirms it.
-const ARM_SECONDS := 3.0
+const ARM_SECONDS := 5.0
+const PILLS_BOTTOM := 8.0 + Palette.TOUCH_MIN
 
-@onready var _rows: VBoxContainer = $Scroll/Rows
+var page := ORACLE
 
+var _pages: Dictionary = {}
+var _pills: Dictionary = {}
+## Where each page was left, so coming back to one is coming back to it.
+var _left_at: Dictionary = {}
+var _strip: ProphecyStrip
+var _dials: Array[DialCard] = []
 var _sliders: Array[HSlider] = []
-var _values: Array[Label] = []
-var _gainers: Array[Label] = []
 var _cards: Dictionary = {}
 var _armed: StringName = &""
 var _armed_left := 0.0
-var _might_value: Label
-var _might_bar: ProgressBar
-var _might_note: Label
 var _oracle_box: VBoxContainer
-var _feats_label: Label
+var _feats_title: Label
+var _feats_latest: Label
+var _settings: GodSettings
 var _sheet: Sheet
-var _sections: Dictionary = {}
-var _jump: HBoxContainer
+## The sheet of offers while it is up, what it shows, and whether that changed
+## under the reader: the years go on while the god makes up its mind.
+var _offers_sheet: Sheet
+var _shown: Array = []
+var _offers_moved := false
+## The offer opened in the sheet, and the term chosen on it.
+var _open_offer := -1
+var _open_term := ProphecyBook.Term.PLAIN
+## Something changed while a finger was down: the cards are not taken from under it.
+var _stale := false
+
 @onready var _scroll: ScrollContainer = $Scroll
+@onready var _rows: VBoxContainer = $Scroll/Rows
 
 
 func _ready() -> void:
-	for child in _rows.get_children():
-		child.queue_free()
-	_rows.add_theme_constant_override("separation", 12)
-	_build_jump_bar()
-	_build_header()
-	_rows.add_child(_might_card())
-	_rows.add_child(_section("神託", "未来を告げ、理と災厄で世をそちらへ導く。成就すれば神威が満ちる"))
-	_oracle_box = VBoxContainer.new()
-	_oracle_box.add_theme_constant_override("separation", 10)
-	_rows.add_child(_oracle_box)
-	_rows.add_child(_section("世界の理", "つまみを左右になぞって動かす。上げ下げすると、誰かが力を得る"))
-	for i in DIALS.size():
-		_rows.add_child(_dial_card(i))
-	_rows.add_child(_section("災厄と恵み", "世界全体に及ぶ。一つの地だけに下すなら、地図でその地を選ぶ"))
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 10)
-	for definition in GodPowerAPI.available_disasters():
-		grid.add_child(_calamity_card(definition))
-	_rows.add_child(grid)
-	_rows.add_child(_section("史録", ""))
-	_rows.add_child(_feats_card())
-	_rows.add_child(_section("設定", ""))
-	_rows.add_child(_settings_card())
-	var note := Label.new()
-	note.text = "神が触れられるのは世界だけであり、人の営みではない。誰が王となり、どの組織が興り、どこで袂を分かつかは、すべて人の側が決める。"
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.add_theme_font_size_override("font_size", 14)
-	note.add_theme_color_override("font_color", Palette.TEXT_DIM)
-	_rows.add_child(note)
+	_build_pills()
+	_strip = ProphecyStrip.new()
+	_strip.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_strip.offset_left = 12
+	_strip.offset_right = -12
+	_strip.offset_top = PILLS_BOTTOM + 8
+	_strip.pressed.connect(open_page.bind(ORACLE))
+	_strip.resized.connect(_place_scroll)
+	add_child(_strip)
+	for title: String in PAGES:
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 12)
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_rows.add_child(box)
+		_pages[title] = box
+	_build_oracle(_pages[ORACLE])
+	_build_dials(_pages[DIALS])
+	_build_calamities(_pages[CALAMITIES])
+	_build_records(_pages[RECORDS])
 
 	EventBus.game_loaded.connect(_sync)
 	EventBus.world_reset.connect(_sync)
 	EventBus.power_recalculated.connect(func(_t): if is_visible_in_tree(): _sync())
-	Oracle.might_changed.connect(func(_v): _sync_might())
-	Oracle.prophecies_changed.connect(func(): if is_visible_in_tree(): _sync_oracle())
+	Oracle.might_changed.connect(func(_v): if is_visible_in_tree(): _sync_calamities())
+	Oracle.prophecies_changed.connect(func(): if is_visible_in_tree(): _sync())
 	Oracle.feat_unlocked.connect(func(_f): _sync_feats())
-	_sync()
+	open_page(ORACLE)
 
 
 func on_shown() -> void:
 	_sync()
 
 
+## The shell's way of showing one thing: {"prophecy": id} opens its story.
+func focus_on(focus: Dictionary) -> void:
+	if not focus.has("prophecy"):
+		return
+	open_page(ORACLE)
+	for p: Dictionary in Oracle.record:
+		if int(p.get("id", -1)) == int(focus["prophecy"]):
+			_open_tale(p)
+			return
+
+
 func _process(delta: float) -> void:
+	if _stale and not _held():
+		_sync()
 	if _armed == &"":
 		return
 	_armed_left -= delta
 	if _armed_left <= 0.0:
 		_disarm()
+		return
+	(_cards[_armed]["card"] as CalamityCard).burn(_armed_left / ARM_SECONDS)
 
 
-# ------------------------------------------------------------------ layout
+func _held() -> bool:
+	return Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 
-func _build_header() -> void:
+
+# ------------------------------------------------------------------- pages
+
+func _build_pills() -> void:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
-	row.add_child(GlyphIcon.make(&"sun", Palette.ACCENT, 52))
-	var words := VBoxContainer.new()
-	words.add_theme_constant_override("separation", -2)
-	var title := Label.new()
-	title.text = "神の御業"
-	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", Palette.ACCENT)
-	words.add_child(title)
-	var sub := Label.new()
-	sub.text = "四つの理と七つの災厄、そして神託。それが神の持つすべて。"
-	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sub.add_theme_font_size_override("font_size", 14)
-	sub.add_theme_color_override("font_color", Palette.TEXT_MUTED)
-	words.add_child(sub)
-	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(words)
-	_rows.add_child(row)
-
-
-## The panel is long — might, prophecies, four dials, seven calamities, the
-## record, the settings — so its parts are one tap away from the top, wherever
-## the reader has scrolled to.
-func _build_jump_bar() -> void:
-	_jump = HBoxContainer.new()
-	_jump.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_jump.offset_left = 12
-	_jump.offset_right = -12
-	_jump.offset_top = 8
-	_jump.offset_bottom = 48
-	_jump.add_theme_constant_override("separation", 6)
-	add_child(_jump)
-	_scroll.offset_top = 56
-	for title in ["神託", "世界の理", "災厄と恵み", "設定"]:
+	row.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	row.offset_left = 12
+	row.offset_right = -12
+	row.offset_top = 8
+	row.offset_bottom = PILLS_BOTTOM
+	row.add_theme_constant_override("separation", 6)
+	add_child(row)
+	for title: String in PAGES:
 		var pill := Button.new()
 		pill.text = title
+		pill.toggle_mode = true
 		pill.focus_mode = Control.FOCUS_NONE
 		pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pill.custom_minimum_size = Vector2(0, 38)
-		pill.add_theme_font_size_override("font_size", 15)
-		Palette.style_pill(pill, false)
-		pill.pressed.connect(_jump_to.bind(title))
-		_jump.add_child(pill)
-	_scroll.get_v_scroll_bar().value_changed.connect(func(_v): _sync_jump_bar())
-	# The sections only know where they are once the panel has been laid out.
-	_rows.sort_children.connect(_sync_jump_bar, CONNECT_DEFERRED)
+		pill.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
+		pill.add_theme_font_size_override("font_size", Palette.FONT_BODY)
+		pill.pressed.connect(open_page.bind(title))
+		row.add_child(pill)
+		_pills[title] = pill
 
 
-func _jump_to(title: String) -> void:
-	var section: Control = _sections.get(title)
-	if section == null:
+func open_page(title: String) -> void:
+	if title != page:
+		_left_at[page] = _scroll.scroll_vertical
+		_disarm()
+	page = title
+	for name: String in PAGES:
+		(_pages[name] as Control).visible = name == title
+		Palette.style_pill(_pills[name], name == title)
+	_strip.visible = title in [DIALS, CALAMITIES]
+	_place_scroll()
+	_sync()
+	_scroll.set_deferred("scroll_vertical", int(_left_at.get(title, 0)))
+
+
+func _place_scroll() -> void:
+	_scroll.offset_top = PILLS_BOTTOM + 8.0 + (_strip.size.y + 8.0 if _strip.visible else 0.0)
+
+
+## Only the page that is open is brought up to date; the others are when opened.
+func _sync() -> void:
+	if _held() and is_visible_in_tree():
+		_stale = true
 		return
-	var target := maxf(0.0, section.position.y - 4.0)
-	create_tween().tween_property(_scroll, "scroll_vertical", int(target), 0.25) \
-		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_stale = false
+	if _strip.visible:
+		_strip.sync()
+	match page:
+		ORACLE:
+			_sync_oracle()
+		DIALS:
+			for card in _dials:
+				card.sync(Oracle.prophecies)
+		CALAMITIES:
+			_sync_calamities()
+		RECORDS:
+			_sync_feats()
+			_settings.sync()
+	if is_instance_valid(_offers_sheet) and _offers_sheet.is_in_group(Sheet.GROUP):
+		_refresh_offers()
 
 
-## Lights the pill for the part of the panel the reader is now in.
-func _sync_jump_bar() -> void:
-	if _jump == null or _jump.get_child_count() == 0:
-		return
-	var at := float(_scroll.scroll_vertical) + _scroll.size.y * 0.3
-	var current: String = (_jump.get_child(0) as Button).text
-	for i in _jump.get_child_count():
-		var pill: Button = _jump.get_child(i)
-		var section: Control = _sections.get(pill.text)
-		if section != null and section.position.y > 0.0 and section.position.y <= at:
-			current = pill.text
-	for i in _jump.get_child_count():
-		var pill: Button = _jump.get_child(i)
-		Palette.style_pill(pill, pill.text == current)
-		pill.button_pressed = false
-
-
-func _section(title: String, note: String) -> Control:
+static func _heading(title: String, note: String = "") -> Control:
 	var box := VBoxContainer.new()
-	_sections[title] = box
 	box.add_theme_constant_override("separation", 0)
-	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 6)
-	box.add_child(spacer)
-	var head := Label.new()
-	head.text = title
-	head.add_theme_font_size_override("font_size", 20)
-	head.add_theme_color_override("font_color", Palette.TEXT)
-	box.add_child(head)
+	box.add_child(Palette.label(title, Palette.FONT_TITLE, Palette.TEXT))
 	if not note.is_empty():
-		var sub := Label.new()
-		sub.text = note
-		sub.add_theme_font_size_override("font_size", 13)
-		sub.add_theme_color_override("font_color", Palette.TEXT_DIM)
-		box.add_child(sub)
+		box.add_child(ProphecyCard._wrapped(note, Palette.FONT_CAPTION, Palette.TEXT_MUTED))
 	return box
-
-
-static func _card_style(accent: Color, lit := false) -> StyleBoxFlat:
-	var box := StyleBoxFlat.new()
-	box.bg_color = Palette.PANEL_RAISED if not lit else Palette.PANEL_RAISED.lerp(accent, 0.18)
-	box.border_color = accent if lit else Color(accent, 0.35)
-	box.border_width_left = 4
-	box.border_width_top = 1 if not lit else 2
-	box.border_width_right = 1 if not lit else 2
-	box.border_width_bottom = 1 if not lit else 2
-	box.set_corner_radius_all(12)
-	box.content_margin_left = 14
-	box.content_margin_right = 14
-	box.content_margin_top = 12
-	box.content_margin_bottom = 12
-	return box
-
-
-# ------------------------------------------------------------------- might
-
-func _might_card() -> Control:
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _card_style(Palette.ACCENT))
-	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 6)
-	card.add_child(rows)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 10)
-	head.add_child(GlyphIcon.make(&"sparkle", Palette.ACCENT, 28))
-	var label := Label.new()
-	label.text = "神威"
-	label.add_theme_font_size_override("font_size", 19)
-	label.add_theme_color_override("font_color", Palette.TEXT)
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(label)
-	_might_value = Label.new()
-	_might_value.add_theme_font_size_override("font_size", 26)
-	_might_value.add_theme_color_override("font_color", Palette.ACCENT)
-	head.add_child(_might_value)
-	rows.add_child(head)
-	_might_bar = ProgressBar.new()
-	_might_bar.show_percentage = false
-	_might_bar.custom_minimum_size = Vector2(0, 8)
-	_might_bar.max_value = Oracle.MAX_MIGHT
-	var back := StyleBoxFlat.new()
-	back.bg_color = Palette.BG
-	back.set_corner_radius_all(4)
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Palette.ACCENT
-	fill.set_corner_radius_all(4)
-	_might_bar.add_theme_stylebox_override("background", back)
-	_might_bar.add_theme_stylebox_override("fill", fill)
-	rows.add_child(_might_bar)
-	_might_note = Label.new()
-	_might_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_might_note.add_theme_font_size_override("font_size", 13)
-	_might_note.add_theme_color_override("font_color", Palette.TEXT_DIM)
-	rows.add_child(_might_note)
-	return card
-
-
-func _sync_might() -> void:
-	if _might_value == null:
-		return
-	if Oracle.free_mode():
-		_might_value.text = "∞"
-		_might_bar.value = Oracle.MAX_MIGHT
-		_might_note.text = "制約なし：災厄に神威はいらない（設定で戻せる）"
-	else:
-		_might_value.text = "%d / %d" % [int(Oracle.might), int(Oracle.MAX_MIGHT)]
-		_might_bar.value = Oracle.might
-		_might_note.text = "年に%dずつ満ちる。神託が成就すれば大きく満ちる。災厄を下すと費える。" \
-			% int(Oracle.MIGHT_PER_YEAR)
-	for id in _cards:
-		_sync_card(id)
 
 
 # ---------------------------------------------------------------- prophecy
 
+func _build_oracle(into: VBoxContainer) -> void:
+	into.add_child(MightRow.make(true))
+	_oracle_box = VBoxContainer.new()
+	_oracle_box.add_theme_constant_override("separation", 12)
+	into.add_child(_oracle_box)
+
+
 func _sync_oracle() -> void:
-	if _oracle_box == null:
-		return
 	for child in _oracle_box.get_children():
+		_oracle_box.remove_child(child)
 		child.queue_free()
 	var tick := SimClock.current_tick
-	for p in Oracle.prophecies:
-		_oracle_box.add_child(ProphecyCard.build(p, tick, "active", Callable(), _follow))
+	if Oracle.chain > 0:
+		_oracle_box.add_child(_chain_row())
+	for p: Dictionary in Oracle.prophecies:
+		_oracle_box.add_child(ProphecyCard.active(p, tick, _go_to_lever, _follow))
+	if Oracle.prophecies.is_empty():
+		_oracle_box.add_child(ProphecyCard._wrapped(
+			"未来をひとつ告げ、理と災厄で世をそちらへ傾ける。成就すれば神威を授かる。",
+			Palette.FONT_BODY, Palette.TEXT_MUTED))
 	if Oracle.prophecies.size() < Oracle.MAX_ACTIVE:
 		var speak := Button.new()
 		speak.text = "神託を下す　（%d / %d）" % [Oracle.prophecies.size(), Oracle.MAX_ACTIVE]
-		speak.focus_mode = Control.FOCUS_NONE
-		speak.custom_minimum_size = Vector2(0, 58)
-		speak.add_theme_font_size_override("font_size", 19)
-		var box := StyleBoxFlat.new()
-		box.bg_color = Color(Palette.ACCENT, 0.14)
-		box.border_color = Palette.ACCENT
-		box.set_border_width_all(1)
-		box.set_corner_radius_all(12)
-		for state in ["normal", "hover", "pressed", "focus"]:
-			speak.add_theme_stylebox_override(state, box)
-		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-			speak.add_theme_color_override(state, Palette.ACCENT)
+		Palette.style_action(speak, Oracle.prophecies.is_empty())
+		speak.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
 		speak.pressed.connect(_open_offers)
 		_oracle_box.add_child(speak)
-	# The last few settled, so the outcome of a prophecy can still be read after
-	# the news of it has gone.
-	if not Oracle.record.is_empty():
-		var hits := Oracle.fulfilled_count()
-		var tally := Label.new()
-		tally.text = "この世界での神託　成就 %d　・　外れ %d" % [hits, Oracle.record.size() - hits]
-		tally.add_theme_font_size_override("font_size", 14)
-		tally.add_theme_color_override("font_color", Palette.TEXT_MUTED)
-		_oracle_box.add_child(tally)
-	var settled := Oracle.record.slice(maxi(0, Oracle.record.size() - 2))
-	settled.reverse()
-	for p in settled:
-		_oracle_box.add_child(ProphecyCard.build(p, tick, "past"))
+	if Oracle.record.is_empty():
+		return
+	# The last one settled, and the way to all of them.
+	_oracle_box.add_child(_heading("預言書"))
+	var last: Dictionary = Oracle.record.back()
+	_oracle_box.add_child(ProphecyCard.past(last, _open_tale.bind(last)))
+	var kept := Oracle.fulfilled_count()
+	var book := Button.new()
+	book.text = "すべて読む　（成就 %d・外れ %d）" % [kept, Oracle.record.size() - kept]
+	Palette.style_action(book, false)
+	book.pressed.connect(func(): _put_up(ProphecySheets.open_book(self, _follow)))
+	_oracle_box.add_child(book)
+
+
+## 連なり: beads on a string, as many as count toward the next reward.
+func _chain_row() -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var beads := Control.new()
+	beads.custom_minimum_size = Vector2(24 * Oracle.CHAIN_COUNTS, 32)
+	beads.draw.connect(func():
+		var y := beads.size.y * 0.5
+		beads.draw_line(Vector2(8, y), Vector2(beads.size.x - 8, y), Color(Palette.ACCENT, 0.5), 2.0)
+		for i in Oracle.CHAIN_COUNTS:
+			var at := Vector2(12 + 24 * i, y)
+			beads.draw_circle(at, 8.0, Palette.ACCENT if i < Oracle.chain else Palette.BG, true, -1.0, true)
+			beads.draw_arc(at, 8.0, 0, TAU, 24, Palette.ACCENT, 1.5, true))
+	row.add_child(beads)
+	var words := ProphecyCard._wrapped("連なり %d　次の成就は神威 %d%%増し。破られた誓いだけが、これを断つ。"
+		% [Oracle.chain, roundi(Oracle.chain_bonus() * 100.0)], Palette.FONT_CAPTION, Palette.TEXT)
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(words)
+	return row
+
+
+func _put_up(sheet: Sheet) -> void:
+	if is_instance_valid(_sheet):
+		_sheet.close()
+	_sheet = sheet
+
+
+func _open_tale(p: Dictionary) -> void:
+	_put_up(ProphecySheets.open_tale(self, p, _follow))
 
 
 func _open_offers() -> void:
-	if _sheet != null and is_instance_valid(_sheet):
-		_sheet.close()
-	_sheet = Sheet.open(self, "神託を下す",
-		"どれか一つを告げる。告げた未来へ、理と災厄で世を導く。外れても失うものはない。")
+	_open_offer = -1
+	_open_term = ProphecyBook.Term.PLAIN
+	_offers_moved = false
+	_put_up(Sheet.open(self, "神託を下す", "ひとつ選び、期限を決めて告げる。誓えば、賭けになる。"))
+	_offers_sheet = _sheet
+	_fill_offers()
+
+
+## The same sheet as the world now stands. The offer that was open stays open if
+## it is still there to be made.
+func _refresh_offers() -> void:
+	var opened: Dictionary = _shown[_open_offer] if _open_offer >= 0 and _open_offer < _shown.size() else {}
+	var offers := Oracle.current_offers()
+	if offers != _shown:
+		_offers_moved = true
+		_open_offer = offers.find(opened)
+		if _open_offer < 0:
+			_open_term = ProphecyBook.Term.PLAIN
+	if _open_offer >= 0 and not ProphecyBook.terms(offers[_open_offer], SimClock.current_tick).has(_open_term):
+		_open_term = ProphecyBook.Term.PLAIN
 	_fill_offers()
 
 
 func _fill_offers() -> void:
-	if _sheet == null or not is_instance_valid(_sheet):
+	if not is_instance_valid(_sheet):
 		return
 	_sheet.clear()
 	var tick := SimClock.current_tick
 	var offers := Oracle.current_offers()
+	_shown = offers.duplicate()
+	if _offers_moved:
+		_sheet.body.add_child(ProphecyCard._wrapped("時が流れ、告げられる未来が改まった。",
+			Palette.FONT_BODY, Palette.ACCENT))
 	for i in offers.size():
-		_sheet.body.add_child(ProphecyCard.build(offers[i], tick, "offer",
-			_declare.bind(i), _follow))
+		var open := i == _open_offer
+		_sheet.body.add_child(ProphecyCard.offer(offers[i], tick, open,
+			_open_term if open else ProphecyBook.Term.PLAIN,
+			_choose.bind(i, ProphecyBook.Term.PLAIN), func(term: int): _choose(i, term), _speak.bind(offers[i]), _follow))
 	if offers.is_empty():
-		var none := Label.new()
-		none.text = "いまの世に告げられる未来は見当たらない。時を進めてまた来よう。"
-		none.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		none.add_theme_color_override("font_color", Palette.TEXT_DIM)
-		_sheet.body.add_child(none)
+		_sheet.body.add_child(ProphecyCard._wrapped("いまの世に告げられる未来は見当たらない。時を進めてまた来よう。",
+			Palette.FONT_BODY, Palette.TEXT_MUTED))
 	var reroll := Button.new()
 	var price := 0 if Oracle.free_mode() else int(Oracle.REROLL_COST)
 	reroll.text = "別の未来を見る　（神威 %d）" % price
-	reroll.focus_mode = Control.FOCUS_NONE
-	reroll.custom_minimum_size = Vector2(0, 50)
-	reroll.add_theme_font_size_override("font_size", 16)
+	Palette.style_action(reroll, false)
 	reroll.disabled = Oracle.might < float(price)
 	reroll.pressed.connect(func():
+		# The oracle says it has new ones, and the sheet is filled again; that the
+		# god asked for them needs no telling.
 		if Oracle.reroll():
+			_offers_moved = false
+			_open_offer = -1
 			_fill_offers())
 	_sheet.body.add_child(reroll)
+	# What has been foretold already, so the next one is chosen beside it.
+	if not Oracle.prophecies.is_empty():
+		_sheet.body.add_child(Palette.label("いま告げている神託", Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+		for p: Dictionary in Oracle.prophecies:
+			_sheet.body.add_child(ProphecyStrip.line_for(p))
 
 
-func _declare(index: int) -> void:
-	if Oracle.declare(index) and _sheet != null and is_instance_valid(_sheet):
-		_sheet.close()
-	_sync_oracle()
+func _choose(index: int, term: int) -> void:
+	_open_offer = index
+	_open_term = term
+	_offers_moved = false
+	_fill_offers()
+
+
+func _speak(sworn: bool, offer: Dictionary) -> void:
+	var sheet := _offers_sheet
+	_offers_sheet = null
+	if Oracle.declare(Oracle.offers.find(offer), sworn, _open_term):
+		if is_instance_valid(sheet):
+			sheet.close()
+	else:
+		_offers_sheet = sheet
+	_sync()
 
 
 func _follow(id: StringName) -> void:
-	if _sheet != null and is_instance_valid(_sheet):
-		_sheet.close()
+	# A story opened over the book: neither stays behind when the reader goes.
+	for node in get_children():
+		if node is Sheet:
+			(node as Sheet).close()
 	reveal_requested.emit(id)
 
 
-# ------------------------------------------------------------------- feats
-
-func _feats_card() -> Control:
-	var button := Button.new()
-	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(0, 64)
-	button.add_theme_stylebox_override("normal", _card_style(Palette.ACCENT_SOFT))
-	button.add_theme_stylebox_override("hover", _card_style(Palette.ACCENT_SOFT))
-	button.add_theme_stylebox_override("pressed", _card_style(Palette.ACCENT, true))
-	button.add_theme_stylebox_override("focus", _card_style(Palette.ACCENT_SOFT))
-	var row := HBoxContainer.new()
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = 16
-	row.offset_right = -16
-	row.add_theme_constant_override("separation", 12)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(row)
-	var icon := GlyphIcon.make(&"scroll", Palette.ACCENT, 30)
-	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(icon)
-	_feats_label = Label.new()
-	_feats_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_feats_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_feats_label.size_flags_vertical = Control.SIZE_FILL
-	_feats_label.add_theme_font_size_override("font_size", 17)
-	_feats_label.add_theme_color_override("font_color", Palette.TEXT)
-	_feats_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(_feats_label)
-	button.pressed.connect(func(): _sheet = FeatsSheet.open(self))
-	return button
-
-
-func _sync_feats() -> void:
-	if _feats_label != null:
-		_feats_label.text = "これまでに見届けたもの　%d / %d" % [Oracle.unlocked_count(), Feats.ALL.size()]
+## From a prophecy to the tool that would serve it.
+func _go_to_lever(lever: Dictionary) -> void:
+	var card: Control
+	if lever["kind"] == Levers.DIAL:
+		open_page(DIALS)
+		for dial in _dials:
+			if dial.dial["id"] == lever["id"]:
+				card = dial
+	else:
+		open_page(CALAMITIES)
+		card = _cards.get(lever["id"], {}).get("card")
+	if card == null:
+		return
+	# Once the page has been laid out.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_scroll.ensure_control_visible(card)
+	_flash(card)
 
 
 # ------------------------------------------------------------------- dials
 
-func _dial_card(index: int) -> Control:
-	var dial: Dictionary = DIALS[index]
-	var colour: Color = dial["colour"]
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _card_style(colour))
-	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 4)
-	card.add_child(rows)
-
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 12)
-	head.add_child(GlyphIcon.make(dial["glyph"], colour, 36))
-	var names := VBoxContainer.new()
-	names.add_theme_constant_override("separation", -2)
-	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var name_label := Label.new()
-	name_label.text = dial["label"]
-	name_label.add_theme_font_size_override("font_size", 21)
-	name_label.add_theme_color_override("font_color", Palette.TEXT)
-	names.add_child(name_label)
-	var hint := Label.new()
-	hint.text = dial["hint"]
-	hint.add_theme_font_size_override("font_size", 13)
-	hint.add_theme_color_override("font_color", Palette.TEXT_DIM)
-	names.add_child(hint)
-	head.add_child(names)
-	var value := Label.new()
-	value.add_theme_font_size_override("font_size", 18)
-	value.add_theme_color_override("font_color", colour.lightened(0.25))
-	head.add_child(value)
-	_values.append(value)
-	rows.add_child(head)
-
-	var slider := HSlider.new()
-	slider.min_value = 0.0
-	slider.max_value = dial["max"]
-	slider.step = 0.05
-	slider.custom_minimum_size = Vector2(0, 40)
-	_style_slider(slider, colour)
-	slider.value_changed.connect(_on_dial_changed.bind(index))
-	DialGrip.attach(slider)
-	rows.add_child(slider)
-	_sliders.append(slider)
-
-	var gainers := Label.new()
-	gainers.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	gainers.add_theme_font_size_override("font_size", 14)
-	gainers.add_theme_color_override("font_color", Palette.TEXT_MUTED)
-	rows.add_child(gainers)
-	_gainers.append(gainers)
-	return card
-
-
-func _style_slider(slider: HSlider, colour: Color) -> void:
-	var track := StyleBoxFlat.new()
-	track.bg_color = Palette.BG
-	track.set_corner_radius_all(4)
-	track.content_margin_top = 4
-	track.content_margin_bottom = 4
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = colour
-	fill.set_corner_radius_all(4)
-	fill.content_margin_top = 4
-	fill.content_margin_bottom = 4
-	slider.add_theme_stylebox_override("slider", track)
-	slider.add_theme_stylebox_override("grabber_area", fill)
-	slider.add_theme_stylebox_override("grabber_area_highlight", fill)
-	var knob := _knob(colour.lightened(0.35))
-	slider.add_theme_icon_override("grabber", knob)
-	slider.add_theme_icon_override("grabber_highlight", knob)
-
-
-## A round grabber, drawn into a texture once rather than shipped as an image.
-static func _knob(colour: Color) -> Texture2D:
-	var side := 28
-	var image := Image.create(side, side, false, Image.FORMAT_RGBA8)
-	var centre := Vector2(side, side) * 0.5
-	for y in side:
-		for x in side:
-			var d := Vector2(x + 0.5, y + 0.5).distance_to(centre)
-			var a := clampf(side * 0.5 - d, 0.0, 1.0)
-			var ring := clampf(side * 0.5 - 3.0 - d, 0.0, 1.0)
-			var c := colour if ring > 0.0 else Palette.INK
-			image.set_pixel(x, y, Color(c, a))
-	return ImageTexture.create_from_image(image)
+func _build_dials(into: VBoxContainer) -> void:
+	into.add_child(ProphecyCard._wrapped("つまみを左右になぞるか、－＋で動かす。白い線が平年。",
+		Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	for i in DialCard.DIALS.size():
+		var card := DialCard.make(i)
+		card.turned.connect(_on_dial_changed.bind(i))
+		card.follow_requested.connect(_follow)
+		into.add_child(card)
+		_dials.append(card)
+		_sliders.append(card.slider)
 
 
 func _on_dial_changed(value: float, index: int) -> void:
-	GodPowerAPI.call(DIALS[index]["set"], value)
-	_values[index].text = _reading(index, value)
-
-
-## The dial as a word. Measured against 1.0, which is an ordinary year, not
-## against the top of the slider — "half way along" for a dial that runs to three
-## is a good year, not a lean one.
-func _reading(index: int, value: float) -> String:
-	var words: Array = DIALS[index]["words"]
-	var bands: Array = DIALS[index]["bands"]
-	var at := words.size() - 1
-	for i in bands.size():
-		if value < float(bands[i]):
-			at = i
-			break
-	return "%s　×%.2f" % [words[at], value]
-
-
-## Whoever in the world is fed by this dial right now, read off the same driver
-## tables power is scored with: those whose power rises with it, and those whose
-## power rises when it falls.
-func _who_gains(world_var: StringName) -> Dictionary:
-	var up: Array[String] = []
-	var down: Array[String] = []
-	for org in GameState.active_organizations():
-		var profile := ContentRegistry.get_power_profile(org.archetype_id)
-		if profile == null:
-			continue
-		for driver in profile.drivers:
-			if driver.world_var_path != world_var or driver.weight <= 0.0:
-				continue
-			if driver.invert:
-				down.append(org.display_name)
-			else:
-				up.append(org.display_name)
-			break
-	return {"up": up, "down": down}
-
-
-func _sync() -> void:
-	_sync_jump_bar()
-	_sync_might()
-	_sync_oracle()
-	_sync_feats()
-	for i in _sliders.size():
-		var current: float = GodPowerAPI.get_dial(DIALS[i]["get"])
-		_sliders[i].set_value_no_signal(current)
-		_values[i].text = _reading(i, current)
-		var gains := _who_gains(DIALS[i]["world"])
-		var parts: Array[String] = []
-		if not gains["up"].is_empty():
-			parts.append("上げると　%s" % "・".join(gains["up"].slice(0, 3)))
-		if not gains["down"].is_empty():
-			parts.append("下げると　%s" % "・".join(gains["down"].slice(0, 3)))
-		_gainers[i].text = "\n".join(parts) if not parts.is_empty() \
-			else "いまこれに頼る組織はない"
-	for id in _cards:
-		_sync_card(id)
+	GodPowerAPI.call(DialCard.DIALS[index]["set"], value)
 
 
 # -------------------------------------------------------------- calamities
 
+func _build_calamities(into: VBoxContainer) -> void:
+	into.add_child(MightRow.make(false))
+	for good: bool in [true, false]:
+		into.add_child(_heading("恵み" if good else "災厄",
+			"札に触れ、もう一度押すと下る。世界全体に及ぶ。一つの地だけに下すなら、地図でその地を開く。" if good else ""))
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 10)
+		grid.add_theme_constant_override("v_separation", 10)
+		for definition in GodPowerAPI.available_disasters():
+			if definition.is_benevolent == good:
+				grid.add_child(_calamity_card(definition))
+		into.add_child(grid)
+
+
 func _calamity_card(definition: DisasterDefinition) -> Control:
-	var tint: Color = Palette.GOOD if definition.is_benevolent else Palette.DANGER
-	var card := PanelContainer.new()
-	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	card.custom_minimum_size = Vector2(0, 132)
-	card.add_theme_stylebox_override("panel", _card_style(tint))
-	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 3)
-	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(rows)
-
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 10)
-	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	head.add_child(GlyphIcon.make(Glyph.DISASTER_GLYPHS.get(definition.definition_id, &"sun"),
-		tint, 34))
-	var name_label := Label.new()
-	name_label.text = definition.display_name
-	name_label.add_theme_font_size_override("font_size", 19)
-	name_label.add_theme_color_override("font_color", Palette.TEXT)
-	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(name_label)
-	rows.add_child(head)
-
-	var effect := Label.new()
-	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	effect.add_theme_font_size_override("font_size", 13)
-	effect.add_theme_color_override("font_color", Palette.TEXT_MUTED)
-	effect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rows.add_child(effect)
-
-	var status := Label.new()
-	status.add_theme_font_size_override("font_size", 13)
-	status.add_theme_color_override("font_color", tint.lightened(0.2))
-	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rows.add_child(status)
-
-	var cost := Label.new()
-	cost.add_theme_font_size_override("font_size", 13)
-	cost.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rows.add_child(cost)
-
+	var card := CalamityCard.make(definition)
 	card.gui_input.connect(_on_card_input.bind(card, definition))
-	_cards[definition.definition_id] = {"card": card, "effect": effect, "status": status,
-		"cost": cost, "definition": definition, "tint": tint}
-	_sync_card(definition.definition_id)
+	_cards[definition.definition_id] = {"card": card}
 	return card
 
 
+func _sync_calamities() -> void:
+	if page != CALAMITIES:
+		return
+	for id: StringName in _cards:
+		_sync_card(id)
+
+
 func _sync_card(id: StringName) -> void:
-	var entry: Dictionary = _cards[id]
-	var definition: DisasterDefinition = entry["definition"]
-	var armed := _armed == id
-	(entry["card"] as PanelContainer).add_theme_stylebox_override("panel",
-		_card_style(entry["tint"], armed))
-	(entry["effect"] as Label).text = "もう一度押すと下る" if armed \
-		else EFFECT_LINES.get(id, "")
-	var remaining := _remaining(id)
-	(entry["status"] as Label).text = "進行中　あと%d季" % remaining if remaining > 0 \
-		else "%d季にわたる" % definition.duration_ticks
-	var price := Oracle.cost_of(id)
-	var affordable := Oracle.can_afford(id)
-	var cost: Label = entry["cost"]
-	cost.text = "神威 %d" % price if price > 0 else "神威 —"
-	if not affordable:
-		cost.text += "　足りない"
-	cost.add_theme_color_override("font_color", Palette.ACCENT if affordable else Palette.TEXT_DIM)
-	(entry["card"] as Control).modulate = Color.WHITE if affordable or armed else Color(1, 1, 1, 0.55)
-
-
-func _remaining(id: StringName) -> int:
-	var left := 0
-	for inst in GameState.world.active_disasters:
-		if inst.definition_id == id and inst.target_settlement_id == &"":
-			left = maxi(left, inst.start_tick + inst.duration_ticks - SimClock.current_tick)
-	return left
+	(_cards[id]["card"] as CalamityCard).sync(_armed == id, Oracle.prophecies)
 
 
 ## A tap, read once: a swipe across the cards on the way down the panel is not
@@ -674,12 +444,13 @@ func _on_card_input(event: InputEvent, card: Control, definition: DisasterDefini
 		if previous != &"":
 			_sync_card(previous)
 		_sync_card(id)
+		(card as CalamityCard).burn(1.0)
 		return
 	_disarm()
 	if not Oracle.call_down(id):
 		_refuse(card)
 		return
-	_flash(_cards[id]["card"])
+	_flash(card)
 	_sync_card(id)
 
 
@@ -687,7 +458,7 @@ func _on_card_input(event: InputEvent, card: Control, definition: DisasterDefini
 func _refuse(card: Control) -> void:
 	var start := card.position.x
 	var tween := card.create_tween()
-	for offset in [-8.0, 8.0, -5.0, 5.0, 0.0]:
+	for offset: float in [-8.0, 8.0, -5.0, 5.0, 0.0]:
 		tween.tween_property(card, "position:x", start + offset, 0.05)
 
 
@@ -701,141 +472,60 @@ func _disarm() -> void:
 func _flash(card: Control) -> void:
 	var tween := card.create_tween()
 	card.modulate = Color(1.8, 1.6, 1.2)
-	tween.tween_property(card, "modulate", Color.WHITE, 0.45)
+	tween.tween_property(card, "modulate", Color.WHITE, 0.6)
 
 
-# ---------------------------------------------------------------- settings
+# --------------------------------------------------- the record, the settings
 
-func _settings_card() -> Control:
+func _build_records(into: VBoxContainer) -> void:
+	into.add_child(_heading("史録"))
+	into.add_child(_feats_card())
+	into.add_child(_heading("設定"))
+	_settings = GodSettings.new()
+	_settings.rules_changed.connect(_sync)
+	_settings.display_changed.connect(_ask_shell.bind(&"notify_display_changed"))
+	_settings.asked.connect(_ask_shell)
+	into.add_child(_settings)
+	into.add_child(ProphecyCard._wrapped("神が触れられるのは世界だけであり、人の営みではない。誰が王となり、どの組織が興り、どこで袂を分かつかは、すべて人の側が決める。",
+		Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+
+
+func _feats_card() -> Control:
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _card_style(Palette.TEXT_MUTED))
-	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 10)
-	card.add_child(rows)
-
-	var pause := CheckButton.new()
-	pause.text = "大事件で時を止める"
-	pause.button_pressed = UiSettings.auto_pause()
-	pause.focus_mode = Control.FOCUS_NONE
-	pause.add_theme_font_size_override("font_size", 17)
-	pause.toggled.connect(UiSettings.set_auto_pause)
-	rows.add_child(pause)
-	var pause_note := Label.new()
-	pause_note.text = "政変や事件が起きたとき、読み終えるまで時を止める。"
-	pause_note.add_theme_font_size_override("font_size", 13)
-	pause_note.add_theme_color_override("font_color", Palette.TEXT_DIM)
-	rows.add_child(pause_note)
-
-	var free := CheckButton.new()
-	free.text = "神威の制約をなくす"
-	free.button_pressed = Oracle.free_mode()
-	free.focus_mode = Control.FOCUS_NONE
-	free.add_theme_font_size_override("font_size", 17)
-	free.toggled.connect(func(on: bool):
-		Oracle.set_free_mode(on)
-		_sync())
-	rows.add_child(free)
-	var free_note := Label.new()
-	free_note.text = "災厄を神威なしで下せるようにする。一つの地に下せるのは、やはり同時に二つまで。"
-	free_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	free_note.add_theme_font_size_override("font_size", 13)
-	free_note.add_theme_color_override("font_color", Palette.TEXT_DIM)
-	rows.add_child(free_note)
-
-	rows.add_child(_rule())
-	var bars := CheckButton.new()
-	bars.text = "全画面にする（時計やボタンの帯を隠す）"
-	bars.button_pressed = SafeArea.wants_fullscreen()
-	bars.focus_mode = Control.FOCUS_NONE
-	bars.add_theme_font_size_override("font_size", 17)
-	bars.toggled.connect(func(on: bool):
-		UiSettings.set_value("hide_system_bars", on)
-		_display_changed())
-	rows.add_child(bars)
-	rows.add_child(_nudge_row("上の余白", "margin_top"))
-	rows.add_child(_nudge_row("下の余白", "margin_bottom"))
-	var display_note := Label.new()
-	display_note.text = "画面の端が隠れたり、押しにくい所があるときは余白を広げる。"
-	display_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	display_note.add_theme_font_size_override("font_size", 13)
-	display_note.add_theme_color_override("font_color", Palette.TEXT_DIM)
-	rows.add_child(display_note)
-	rows.add_child(_rule())
-
-	# Worlds are made and changed by main; these only ask.
-	var worlds := HBoxContainer.new()
-	worlds.add_theme_constant_override("separation", 10)
-	var shelf := WorldShelf.make_button("世界の棚", false)
-	shelf.pressed.connect(_ask_shell.bind(&"request_shelf"))
-	worlds.add_child(shelf)
-	var new_world := WorldShelf.make_button("新しい世界を興す", false)
-	new_world.pressed.connect(_ask_shell.bind(&"request_new_world"))
-	worlds.add_child(new_world)
-	rows.add_child(worlds)
+	card.custom_minimum_size.y = Palette.TOUCH_MIN
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.add_theme_stylebox_override("panel", ProphecyCard.frame(Palette.ACCENT, 0.0, 0.5))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	card.add_child(row)
+	var icon := GlyphIcon.make(&"scroll", Palette.ACCENT, 34)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(icon)
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.add_theme_constant_override("separation", 0)
+	row.add_child(words)
+	_feats_title = Palette.label("", Palette.FONT_BODY + 1, Palette.TEXT)
+	words.add_child(_feats_title)
+	_feats_latest = Palette.label("", Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+	words.add_child(_feats_latest)
+	row.add_child(Palette.label("›", Palette.FONT_HEAD, Palette.ACCENT))
+	card.gui_input.connect(func(event: InputEvent):
+		if Touch.tapped(card, event):
+			_put_up(FeatsSheet.open(self)))
 	return card
 
 
-func _rule() -> Control:
-	var rule := ColorRect.new()
-	rule.color = Color(1, 1, 1, 0.07)
-	rule.custom_minimum_size = Vector2(0, 1)
-	return rule
+func _sync_feats() -> void:
+	var seen := Oracle.unlocked_count()
+	_feats_title.text = "%s　——　見届けたもの %d / %d" % [Feats.rank_name(seen), seen, Feats.ALL.size()]
+	var latest := Oracle.latest_feat()
+	_feats_latest.text = "いちばん新しいのは「%s」" % latest["title"] if not latest.is_empty() \
+		else "世に起きたことを見届けると、ここに残る。"
 
 
-## A margin the reader can widen by hand, for a phone whose bars or corners
-## reach further in than it admits.
-func _nudge_row(title: String, key: String) -> Control:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	var label := Label.new()
-	label.text = title
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	label.add_theme_font_size_override("font_size", 17)
-	label.add_theme_color_override("font_color", Palette.TEXT)
-	row.add_child(label)
-	var value := Label.new()
-	value.custom_minimum_size = Vector2(56, 0)
-	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	value.add_theme_font_size_override("font_size", 17)
-	value.add_theme_color_override("font_color", Palette.ACCENT)
-	var refresh_value := func(): value.text = "+%d" % SafeArea.nudge(key)
-	refresh_value.call()
-	var less := _step_button("－")
-	less.pressed.connect(func():
-		SafeArea.set_nudge(key, SafeArea.nudge(key) - SafeArea.NUDGE_STEP)
-		refresh_value.call()
-		_display_changed())
-	var more := _step_button("＋")
-	more.pressed.connect(func():
-		SafeArea.set_nudge(key, SafeArea.nudge(key) + SafeArea.NUDGE_STEP)
-		refresh_value.call()
-		_display_changed())
-	row.add_child(less)
-	row.add_child(value)
-	row.add_child(more)
-	return row
-
-
-func _step_button(text: String) -> Button:
-	var button := Button.new()
-	button.text = text
-	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(56, 44)
-	button.add_theme_font_size_override("font_size", 20)
-	return button
-
-
-## The arrangement of the screen belongs to main; the panel only says it changed.
-func _display_changed() -> void:
-	var shell := get_parent()
-	while shell != null and not shell.has_method("notify_display_changed"):
-		shell = shell.get_parent()
-	if shell != null:
-		shell.notify_display_changed()
-
-
-## Asks for a world, or for the shelf, rather than reaching for either: they
-## belong to main, not to a screen.
+## Asks for a world, for the shelf, or for the screen to be laid out afresh,
+## rather than reaching for any of them: they belong to main, not to a screen.
 func _ask_shell(what: StringName) -> void:
 	var shell := get_parent()
 	while shell != null and not shell.has_method(what):

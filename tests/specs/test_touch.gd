@@ -54,6 +54,8 @@ func _god_panel(shell: Control) -> void:
 	await _frames(4)
 	var panel: Control = shell._screens["god"]
 	var scroll: ScrollContainer = panel.get_node("Scroll")
+	panel.open_page(panel.CALAMITIES)
+	await _frames(4)
 	var id: StringName = panel._cards.keys()[0]
 	var card: Control = panel._cards[id]["card"]
 	var running := GameState.world.active_disasters.size()
@@ -81,6 +83,8 @@ func _god_panel(shell: Control) -> void:
 		"a second tap should call it down, once")
 	check_eq(panel._armed, &"", "calling it down should disarm the card")
 
+	panel.open_page(panel.DIALS)
+	await _frames(4)
 	# A swipe that starts on a dial scrolls the panel and leaves the dial alone.
 	var slider: HSlider = panel._sliders[0]
 	await _bring_into_view(scroll, slider)

@@ -74,11 +74,12 @@ func _ready() -> void:
 	_refresh()
 
 
-## Below the might, in the shell's coordinates: gains rise from here and come to
-## rest against its lower edge.
+## Beside the might, in the shell's coordinates, for a gain or a loss to rise from:
+## over the name of the realm, which can wait a second, and clear of everything
+## that answers a finger, on this bar and on the screen below it.
 func might_anchor() -> Vector2:
 	return _might.global_position - get_parent().get_parent().global_position \
-		+ Vector2(-8, _might.size.y + 88)
+		+ Vector2(-140, _might.size.y + 4)
 
 
 func _on_world_changed() -> void:

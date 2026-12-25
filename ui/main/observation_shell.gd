@@ -97,7 +97,7 @@ func _build_fx() -> void:
 		if p["state"] == "fulfilled":
 			_fx.wash(Palette.ACCENT, 0.3, 1.0)
 			_fx.burst(Palette.ACCENT, &"sun")
-			_fx.rise("神威 +%d" % int(p["reward"]), Palette.ACCENT, _status.might_anchor()))
+			_fx.rise("神威 +%d" % ProphecyTale.paid(p), Palette.ACCENT, _status.might_anchor()))
 	Oracle.feat_unlocked.connect(func(_feat: Dictionary):
 		if SimClock.seeking:
 			return
@@ -250,6 +250,7 @@ func show_tab(id: String) -> void:
 ##   settlement  StringName  a town on the map
 ##   event       StringName  the HistoryEvent it is about
 ##   war         StringName  a WarState's war_id
+##   prophecy    int         a settled prophecy's id, for the god's own screen
 ##
 ## The screen gets it through two methods, neither of which it has to have:
 ##   focus_on(focus: Dictionary) -> void     show this. Called a frame after the

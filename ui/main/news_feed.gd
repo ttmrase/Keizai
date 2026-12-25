@@ -99,19 +99,26 @@ func _on_event(e: HistoryEvent) -> void:
 
 
 ## The god's own news: a prophecy fulfilled is as large a moment as any rupture,
-## and is announced like one.
+## and is announced like one, and so is an oath broken. A prophecy that was only
+## spoken fails in a line. Each leads to its story in the god's book.
 func _on_prophecy(p: Dictionary) -> void:
 	var fulfilled: bool = p["state"] == "fulfilled"
-	var year := int(int(p["resolved"]) / SimConfig.TICKS_PER_YEAR)
+	var sworn := bool(p.get("sworn", false))
+	var item := {"tab": "god", "subject": &"", "prophecy": int(p.get("id", -1)), "oracle": "resolved",
+		"year": int(int(p["resolved"]) / SimConfig.TICKS_PER_YEAR)}
+	if fulfilled or sworn:
+		var ended := String(p.get("end", ""))
+		item.merge({"weight": Weight.MAJOR, "kicker": ProphecyTale.span(p),
+			"text": "「%s」\n%s%s" % [p["text"], ended + "\n" if not ended.is_empty() else "",
+				ProphecyTale.outcome(p)]})
 	if fulfilled:
-		_queue({"weight": Weight.MAJOR, "label": "神託成就", "colour": Palette.ACCENT,
-			"glyph": &"sun", "tab": "god", "subject": &"", "year": year,
-			"kicker": "%d年　告げた未来が来た" % year,
-			"text": "「%s」\n神威 +%d" % [p["text"], int(p["reward"])], "oracle": "resolved"})
+		item.merge({"label": "神託成就", "colour": Palette.ACCENT, "glyph": &"sun"})
+	elif sworn:
+		item.merge({"label": "誓い破れる", "colour": Palette.DANGER, "glyph": &"candle"})
 	else:
-		_queue({"weight": Weight.NOTABLE, "label": "神託外れ", "colour": Palette.TEXT_MUTED,
-			"glyph": &"scroll", "tab": "god", "subject": &"", "year": year,
-			"text": "「%s」は果たされなかった" % p["text"], "oracle": "resolved"})
+		item.merge({"weight": Weight.NOTABLE, "label": "神託外れ", "colour": Palette.TEXT_MUTED,
+			"glyph": &"scroll", "text": "「%s」は果たされなかった" % p["text"]})
+	_queue(item)
 
 
 ## The race between a prophecy and its deadline, told as it turns: when the
@@ -552,6 +559,8 @@ func dismiss() -> bool:
 ## the event a screen could look for in what it shows.
 static func focus_of(item: Dictionary) -> Dictionary:
 	var focus := {"tab": String(item["tab"])}
+	if item.has("prophecy"):
+		focus["prophecy"] = item["prophecy"]
 	var subject := StringName(item.get("subject", &""))
 	if GameState.get_person(subject) != null:
 		focus["person"] = subject

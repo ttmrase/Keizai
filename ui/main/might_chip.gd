@@ -58,11 +58,18 @@ func _draw() -> void:
 	var value := "∞" if Oracle.free_mode() else "%d" % int(Oracle.might)
 	draw_string(font, Vector2(rect.position.x + 34, rect.get_center().y + 2), value,
 		HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 40, 22, Palette.ACCENT)
-	# One pip per prophecy slot: lit while a prophecy is waiting.
+	# One pip per prophecy slot: lit while a prophecy is waiting, squared like a
+	# seal if it is sworn; and strung together while the god is on a run of them.
+	var y := rect.end.y - 11.0
+	var middle := rect.get_center().x
+	if Oracle.chain > 0:
+		draw_line(Vector2(middle - 24, y), Vector2(middle + 24, y), Color(Palette.ACCENT, 0.55), 1.5)
 	for i in Oracle.MAX_ACTIVE:
-		var lit := i < Oracle.prophecies.size()
-		var centre := Vector2(rect.get_center().x + (i - (Oracle.MAX_ACTIVE - 1) * 0.5) * 14, rect.end.y - 11)
-		if lit:
-			draw_circle(centre, 3.8, Palette.ACCENT)
+		var centre := Vector2(middle + (i - (Oracle.MAX_ACTIVE - 1) * 0.5) * 15, y)
+		if i >= Oracle.prophecies.size():
+			draw_circle(centre, 3.6, Palette.PANEL)
+			draw_arc(centre, 3.6, 0, TAU, 12, Color(Palette.ACCENT, 0.55), 1.0)
+		elif bool(Oracle.prophecies[i].get("sworn", false)):
+			draw_rect(Rect2(centre - Vector2(4.5, 4.5), Vector2(9, 9)), ProphecyCard.OATH)
 		else:
-			draw_arc(centre, 3.6, 0, TAU, 12, Color(Palette.ACCENT, 0.45), 1.0)
+			draw_circle(centre, 4.2, Palette.ACCENT)

@@ -57,6 +57,7 @@ func _ready() -> void:
 	EventBus.power_recalculated.connect(func(tick: int): PowerHistory.sample(tick))
 	_run_world()
 	SimClock.set_time_scale(0.0)
+	_foretell()
 
 	if _phone:
 		SafeArea.pretend = PHONE_MARGINS
@@ -116,11 +117,6 @@ func _ready() -> void:
 	title.queue_free()
 	await _settle()
 
-	# Two prophecies spoken, so the god's panel shows what one looks like.
-	Oracle.current_offers()
-	Oracle.declare(0)
-	Oracle.declare(0)
-
 	for tab in shell.TABS:
 		shell.show_tab(tab["id"])
 		await _settle()
@@ -130,27 +126,7 @@ func _ready() -> void:
 	shell.show_tab("god")
 	await _settle()
 	var god: Control = shell._screens["god"]
-	god._open_offers()
-	for i in 20:
-		await get_tree().process_frame
-	await _capture("%s/oracle_offers.png" % _out_dir)
-	god._sheet.close()
-	await _settle()
-	var god_scroll: ScrollContainer = god.get_node("Scroll")
-	god_scroll.scroll_vertical = 1240
-	await _settle()
-	await _capture("%s/god_calamities.png" % _out_dir)
-	god_scroll.scroll_vertical = 0
-	god_scroll.scroll_vertical = 100000
-	await _settle()
-	await _capture("%s/god_settings.png" % _out_dir)
-	god_scroll.scroll_vertical = 0
-	var feats := FeatsSheet.open(god)
-	for i in 20:
-		await get_tree().process_frame
-	await _capture("%s/feats.png" % _out_dir)
-	feats.close()
-	await _settle()
+	await _capture_god(god)
 	# The legend for a screen, and the light a fulfilled prophecy is given.
 	shell.show_tab("map")
 	await _settle()
@@ -234,17 +210,14 @@ func _ready() -> void:
 	news._close_banner(0.0)
 	news._clear()
 	await _settle()
-	var spoken: Dictionary = Oracle.prophecies[0].duplicate() if not Oracle.prophecies.is_empty() \
-		else {"text": "30年のうちに、真商人会が世で最も力ある組織となる", "reward": 64}
-	spoken["state"] = "fulfilled"
-	spoken["resolved"] = SimClock.current_tick
-	news._on_prophecy(spoken)
-	for i in 40:
-		await get_tree().process_frame
-	await _capture("%s/news_prophecy.png" % _out_dir)
-	news._close_banner(0.0)
-	news._clear()
-	await _settle()
+	for p: Dictionary in Oracle.record.slice(-2):
+		news._on_prophecy(p)
+		for i in 40:
+			await get_tree().process_frame
+		await _capture("%s/news_prophecy%s.png" % [_out_dir, "" if p["state"] == "fulfilled" else "_broken"])
+		news._close_banner(0.0)
+		news._clear()
+		await _settle()
 
 	await _capture_lineage(shell)
 
@@ -457,6 +430,137 @@ func _capture_region(map: Control) -> void:
 	map._on_overlay(0)
 	GameState.world.active_disasters.clear()
 	Oracle.might = might
+
+
+## A god part-way through its work: an oath kept, another broken, and two
+## prophecies running. The world itself is left as it was found, so that every
+## other screen is the same from run to run: the years are set back rather than
+## lived, and what the stories tell of the world is what really happened in them.
+func _foretell() -> void:
+	var tick := SimClock.current_tick
+	Oracle.might = 150.0
+	for i in range(HistoryLog.backbone.size() - 1, -1, -1):
+		var e := HistoryLog.backbone[i]
+		var split := GameState.get_organization(StringName((e.payload.get("organization", {}) as Dictionary)
+			.get("parent_org_id", "")))
+		if e.event_type == HistoryEvent.EventType.SCHISM and split != null and split.is_active() \
+				and split.kind in [Organization.OrgKind.GUILD, Organization.OrgKind.FACTION]:
+			var kept := _spoken(ProphecyBook._make(ProphecyBook.BRANCH, String(split.org_id), split.formal_name(),
+				0.0, tick, 40, 40, "40年のうちに、%sが割れて新たな一派が生まれる" % split.formal_name(),
+				"境遇が急に変わると、組織の中の考えが割れる"), true, e.tick - 74)
+			kept["acts"] = [{"tick": e.tick - 70, "kind": Levers.DIAL, "id": "monster", "from": 100, "to": 220},
+				{"tick": e.tick - 22, "kind": Levers.CALAMITY, "id": "monster_incursion", "place": ""}]
+			kept["trail"] = [22, 25, 31, 44, 52, 58, 71, 80, 88, 95]
+			kept["by_event"] = String(e.event_id)
+			Oracle.chain = 2
+			Oracle._resolve(kept, true, e.tick)
+			break
+	var broken := _spoken(_offer(ProphecyBook.THRONE), true, tick - 36 * 4)
+	broken["acts"] = [{"tick": tick - 120, "kind": Levers.CALAMITY, "id": "drought", "place": ""},
+		{"tick": tick - 60, "kind": Levers.DIAL, "id": "harvest", "from": 100, "to": 40},
+		{"tick": tick - 20, "kind": Levers.DIAL, "id": "harvest", "from": 40, "to": 120}]
+	broken["deadline"] = tick
+	Oracle._resolve(broken, false, tick)
+	Oracle.might = 118.0
+	Oracle.chain = 3
+	_spoken(_offer(ProphecyBook.INCIDENT, String(Incidents.KIND_UPRISING)), true, tick - 48)["trail"] = [0, 0, 0, 0]
+	_spoken(_offer(ProphecyBook.HEGEMONY), false, tick - 102)
+	Oracle.current_offers()
+
+
+## An offer of a kind, about `target` if one is named.
+func _offer(kind: String, target := "") -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var offer := ProphecyBook._candidate(kind, rng, SimClock.current_tick)
+	for attempt in 40:
+		if target.is_empty() or String(offer.get("target", "")) == target:
+			break
+		offer = ProphecyBook._candidate(kind, rng, SimClock.current_tick)
+	return offer
+
+
+## One prophecy, spoken as if at `at`. The oath is put on it by hand: how near the
+## thing stands today, which may refuse one, says nothing about how it stood then.
+func _spoken(offer: Dictionary, sworn: bool, at: int) -> Dictionary:
+	Oracle.offers.push_front(offer)
+	if not Oracle.declare(0):
+		push_error("screenshot: could not speak %s" % offer)
+	var p: Dictionary = Oracle.prophecies.back()
+	p["sworn"] = sworn
+	p["stake"] = ProphecyBook.stake_of(p) if sworn else 0
+	p["deadline"] = int(p["deadline"]) - (int(p["declared"]) - at)
+	p["declared"] = at
+	return p
+
+
+## The god's desk, page by page, and the sheets that open from it.
+func _capture_god(god: Control) -> void:
+	god._open_offers()
+	await _sheet_up("oracle_offers")
+	god._choose(0, ProphecyBook.Term.PLAIN)
+	await _sheet_up("oracle_offer_open")
+	for i in Oracle.offers.size():
+		if Oracle.oath_refused(Oracle.offers[i], ProphecyBook.Term.QUICK).is_empty():
+			god._choose(i, ProphecyBook.Term.QUICK)
+			break
+	await _sheet_up("oracle_offer_oath")
+	god._sheet.close()
+	await _settle()
+	god._scroll.scroll_vertical = 100000
+	await _settle()
+	await _capture("%s/god_bottom.png" % _out_dir)
+	god._scroll.scroll_vertical = 0
+	for p: Dictionary in Oracle.record.slice(-2):
+		god._open_tale(p)
+		await _sheet_up("god_tale%s" % ("" if p["state"] == "fulfilled" else "_broken"))
+		god._sheet.close()
+		await _settle()
+	god._put_up(ProphecySheets.open_book(god))
+	await _sheet_up("god_book")
+	god._sheet.close()
+	await _settle()
+	god.open_page(god.DIALS)
+	await _settle()
+	await _capture("%s/god_dials.png" % _out_dir)
+	god.open_page(god.CALAMITIES)
+	await _settle()
+	await _capture("%s/god_calamities.png" % _out_dir)
+	# A blessing as if it were running, but not sent: every screen after this one
+	# would show its news.
+	var running := DisasterInstance.new()
+	running.definition_id = &"mineral_strike"
+	running.start_tick = SimClock.current_tick - 6
+	running.duration_ticks = ContentRegistry.get_disaster(&"mineral_strike").duration_ticks
+	GameState.world.active_disasters.append(running)
+	god._armed = &"drought"
+	god._armed_left = 3.0
+	god._sync()
+	for i in 4:
+		await get_tree().process_frame
+	await _capture("%s/god_armed.png" % _out_dir)
+	god._disarm()
+	GameState.world.active_disasters.erase(running)
+	for i in 90:
+		await get_tree().process_frame
+	god.open_page(god.RECORDS)
+	await _settle()
+	await _capture("%s/god_settings.png" % _out_dir)
+	god._put_up(FeatsSheet.open(god))
+	await _sheet_up("feats")
+	god._sheet.close()
+	god.open_page(god.ORACLE)
+	await _settle()
+	var help := HelpSheet.open(god, "god")
+	await _sheet_up("help_god")
+	help.close()
+	await _settle()
+
+
+func _sheet_up(name: String) -> void:
+	for i in 20:
+		await get_tree().process_frame
+	await _capture("%s/%s.png" % [_out_dir, name])
 
 
 ## The frame around the screens: the clock running ahead and what it stops on,

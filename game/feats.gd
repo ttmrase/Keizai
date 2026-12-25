@@ -102,6 +102,27 @@ const ALL := [
 		"text": "廃れた思想が後の世の思想家の手で蘇る"},
 ]
 
+## The feats by what they are about, for a list that can be read. One added to ALL
+## and forgotten here is shown at the end, under そのほか.
+const GROUPS := [
+	{"title": "家", "ids": ["first_branch", "extinction", "five_centuries", "great_house", "duke"]},
+	{"title": "国と戦", "ids": ["regime", "refounding", "dynasty", "civil_war", "restoration",
+		"revolution", "partition", "reunification"]},
+	{"title": "破局", "ids": ["excommunication", "assassination", "capital_seizure", "uprising", "four_ruptures"]},
+	{"title": "宮廷", "ids": ["hereditary_office", "regency", "heir_succession", "first_intrigue", "revenge_three"]},
+	{"title": "信仰と思想", "ids": ["new_god", "faiths_divided", "first_doctrine", "creed", "revival"]},
+	{"title": "人と世", "ids": ["centenarian", "first_great", "great_pair", "all_fields",
+		"great_population", "golden_peace", "millennium"]},
+	{"title": "神", "ids": ["first_prophecy", "ten_prophecies", "bold_prophecy", "failed_prophecy",
+		"seven_calamities", "wrath", "idle_god", "many_worlds"]},
+]
+
+## The feats that are a count, and how many it takes: Oracle.progress_of answers
+## how far each has come.
+const COUNTED := {"ten_prophecies": 10, "four_ruptures": 4, "seven_calamities": 7, "many_worlds": 3,
+	"idle_god": 200, "golden_peace": 100, "millennium": 1000}
+const COUNTED_IN_YEARS := ["idle_god", "golden_peace", "millennium"]
+
 ## What a god is called, by how much it has witnessed. A name and nothing more:
 ## it buys no power, it only says how long this god has been at it.
 const RANKS := [
@@ -121,6 +142,37 @@ static func find(id: String) -> Dictionary:
 		if feat["id"] == id:
 			return feat
 	return {}
+
+
+## [{title, feats}] in the order they are shown.
+static func grouped() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var placed := {}
+	for group: Dictionary in GROUPS:
+		var feats: Array[Dictionary] = []
+		for id: String in group["ids"]:
+			var feat := find(id)
+			if not feat.is_empty():
+				feats.append(feat)
+				placed[id] = true
+		out.append({"title": group["title"], "feats": feats})
+	var rest: Array[Dictionary] = []
+	for feat: Dictionary in ALL:
+		if not placed.has(feat["id"]):
+			rest.append(feat)
+	if not rest.is_empty():
+		out.append({"title": "そのほか", "feats": rest})
+	return out
+
+
+## How far a god has come from the name it bears toward the next, 0 to 1.
+static func rank_share(unlocked: int) -> float:
+	var from := 0
+	for rank: Array in RANKS:
+		if unlocked < int(rank[0]):
+			return float(unlocked - from) / float(int(rank[0]) - from)
+		from = int(rank[0])
+	return 1.0
 
 
 static func rank_name(unlocked: int) -> String:
