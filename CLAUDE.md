@@ -73,9 +73,11 @@ tools/run_tests.sh --fast                   # ~1–2 min: boundary, determinism,
 tools/run_tests.sh -j 3 offices intrigue    # named specs, one process each
 tools/run_tests.sh                          # all of them, ~40 min on 4 cores
 godot --headless --path . res://tools/Census.tscn -- --seeds=41,42 --years=600 --mode=quiet   # counts + ms/tick
-xvfb-run -a --server-args="-screen 0 720x1600x24" godot --path . --resolution 720x1600 \
-  res://tools/Screenshot.tscn -- --phone --cache --out=/tmp/shots --ticks=2600   # every screen as PNG; look at them
+tools/screenshots.sh /tmp/shots             # every screen as PNG at phone size (needs xvfb); look at them
 ```
+
+Tests and screenshots each run with a user:// directory of their own
+(`XDG_DATA_HOME`), so parallel runs do not share save slots.
 
 - A new `class_name` is only known after `--import`.
 - GDScript here treats warnings as errors: give loop variables and values read

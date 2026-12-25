@@ -6,9 +6,11 @@
 #   tools/run_tests.sh --fast          # the specs that finish in about a minute
 #
 # One process per spec is the point: a single process running all of them takes
-# hours and shares static state between worlds. Logs go to $OUT (default
-# /tmp/keizai-tests): <spec>.log each, and summary.txt with "<spec> exit N".
-# Exit status is the number of specs that did not pass.
+# hours and shares static state between worlds. Each spec also gets its own
+# user:// directory (XDG_DATA_HOME), so specs that save a game cannot trip over
+# each other or over a game being played on this machine. Logs go to $OUT
+# (default /tmp/keizai-tests): <spec>.log each, and summary.txt with
+# "<spec> exit N". Exit status is the number of specs that did not pass.
 set -u
 JOBS=3
 OUT="${OUT:-/tmp/keizai-tests}"
@@ -37,7 +39,7 @@ mkdir -p "$OUT"
 "$GODOT" --headless --path . --import >/dev/null 2>&1
 "$GODOT" --headless --path . --import >/dev/null 2>&1
 printf '%s\n' "${specs[@]}" | xargs -P "$JOBS" -I{} sh -c \
-	"timeout 3600 '$GODOT' --headless --path . res://tests/TestRunner.tscn -- --spec={} > '$OUT/{}.log' 2>&1; echo \"{} exit \$?\" >> '$OUT/summary.txt'"
+	"rm -rf '$OUT/data/{}'; mkdir -p '$OUT/data/{}'; XDG_DATA_HOME='$OUT/data/{}' timeout 3600 '$GODOT' --headless --path . res://tests/TestRunner.tscn -- --spec={} > '$OUT/{}.log' 2>&1; echo \"{} exit \$?\" >> '$OUT/summary.txt'; rm -rf '$OUT/data/{}'"
 failed=$(grep -cv ' exit 0$' "$OUT/summary.txt")
 grep -h -E '^\s+(PASS|FAIL)|^\s+- ' "$OUT"/*.log 2>/dev/null | sed 's/^/  /'
 echo "$(grep -c ' exit 0$' "$OUT/summary.txt") passed, $failed failed (logs in $OUT)"
