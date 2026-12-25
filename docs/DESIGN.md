@@ -1595,7 +1595,7 @@ the wave in all three runs; only the quoted sentences differed.
 quarrel at court, a disputed succession that ended in somebody leaving, a
 dispossessing revolt, a split house and a suppressed doctrine receive a name as
 they are recorded (`payload.event_name`, `systems/event_names.gd`):
-「エデ谷の乱」「トティ失脚事件」「ハロ騒動」「第二次バシ野の戦い」. The name is
+「エレ谷の乱」「トティ失脚事件」「ハロ騒動」「第二次バシ野の戦い」. The name is
 coined by hash from the place, the house or the person, tries another
 ingredient before it takes an ordinal, and is never renamed afterwards. About
 74 events in 600 years of an eventful world are named, one every eight years.
