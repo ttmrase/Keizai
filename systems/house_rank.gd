@@ -170,8 +170,7 @@ static func context(fresh := false) -> Dictionary:
 			for id in Offices.in_law_houses(GameState.get_current_leader(polity.org_id)):
 				in_laws[id] = true
 	var history := {}
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
+	for p in GameState.people_with_office():
 		for record in p.office_history:
 			var house_id := StringName(record.get("house", ""))
 			var list: Array = history.get(house_id, [])

@@ -47,8 +47,10 @@ func _evaluate_pressures(tick: int) -> void:
 	# Snapshot: firing a rule creates organizations, and a newborn branch should
 	# not be evaluated in the same pass that created it.
 	var orgs := GameState.active_organizations()
+	var by_kind := _pressures_by_kind()
+	_archetypes = _count_archetypes()
 	for org in orgs:
-		for rule in ContentRegistry.rules():
+		for rule: TriggerRule in by_kind.get(org.kind, []):
 			if not _applies(rule, org):
 				continue
 			if tick - int(org.last_fired_tick.get(rule.rule_id, -999999)) < rule.cooldown_ticks:
@@ -59,16 +61,41 @@ func _evaluate_pressures(tick: int) -> void:
 			# apart far more readily than one led out of a house of courtiers.
 			if rng.randf() > rule.chance_per_tick * HouseCharacter.schism_affinity(org):
 				continue
-			if _fire(rule, org, tick):
+			var fired := _fire(rule, org, tick)
+			_archetypes = _count_archetypes()    # it may have founded or ended something
+			if fired:
 				org.last_fired_tick[rule.rule_id] = tick
 				break   # one upheaval per organization per pass
 
 
+## The rules that press on each kind of body, in rule order, so that a guild is
+## not put to every rule about houses. Successions are left out: those are
+## handled by _fill_empty_seats.
+func _pressures_by_kind() -> Dictionary:
+	var out := {}
+	for rule in ContentRegistry.rules():
+		if rule.rule_type == TriggerRule.RuleType.SUCCESSION:
+			continue
+		if not out.has(rule.applies_to_kind):
+			out[rule.applies_to_kind] = []
+		out[rule.applies_to_kind].append(rule)
+	return out
+
+
+## archetype -> how many active bodies are of it, for the pass under way: the
+## same count as WorldStateQuery's count.archetype.*, taken once for every rule
+## that asks and again whenever a rule has acted.
+var _archetypes: Dictionary[StringName, int] = {}
+
+
+func _count_archetypes() -> Dictionary[StringName, int]:
+	var out: Dictionary[StringName, int] = {}
+	for org in GameState.active_organizations():
+		out[org.archetype_id] = int(out.get(org.archetype_id, 0)) + 1
+	return out
+
+
 func _applies(rule: TriggerRule, org: Organization) -> bool:
-	if rule.rule_type == TriggerRule.RuleType.SUCCESSION:
-		return false          # handled by _fill_empty_seats
-	if rule.applies_to_kind != org.kind:
-		return false
 	# A state at war is settled by the war: no splinter, no lost province, no
 	# quarrel on the side while it lasts.
 	if org.kind == Organization.OrgKind.POLITICAL_SYSTEM and CivilWar.is_at_war(org.org_id):
@@ -80,9 +107,7 @@ func _applies(rule: TriggerRule, org: Organization) -> bool:
 		if org.member_count < rule.min_parent_members:
 			return false
 		if rule.max_instances_of_archetype > 0 and rule.branch_archetype_id != &"":
-			var existing := WorldStateQuery.get_value(
-				StringName("count.archetype." + String(rule.branch_archetype_id)))
-			if existing >= rule.max_instances_of_archetype:
+			if int(_archetypes.get(rule.branch_archetype_id, 0)) >= rule.max_instances_of_archetype:
 				return false
 	return true
 

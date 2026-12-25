@@ -72,10 +72,7 @@ static func _gather(houses: Array[Organization]) -> Dictionary:
 	var members_in := {}        # "house|org" -> true
 
 	var tick := SimClock.current_tick
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		if not p.is_alive():
-			continue
+	for p in GameState.living_people():
 		var house := p.house_org_id
 		if house == &"":
 			continue

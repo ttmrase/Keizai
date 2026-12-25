@@ -11,10 +11,16 @@ extends Node
 ## that compaction never touches.
 
 ## Events still in memory, newest last.
-var buffer: Array[HistoryEvent] = []
+var buffer: Array[HistoryEvent] = []:
+	set(value):
+		buffer = value
+		_forget_by_id()
 ## Every lineage-critical event this session, kept so traceability survives
 ## compaction of the ordinary chronicle.
-var backbone: Array[HistoryEvent] = []
+var backbone: Array[HistoryEvent] = []:
+	set(value):
+		backbone = value
+		_forget_by_id()
 var total_recorded: int = 0
 
 const _LINEAGE_CRITICAL_TYPES := [
@@ -125,19 +131,42 @@ func events_for_org(org_id: StringName, limit: int = 50) -> Array[HistoryEvent]:
 
 
 func find_event(event_id: StringName) -> HistoryEvent:
-	for e in buffer:
-		if e.event_id == event_id:
-			return e
-	for e in backbone:
-		if e.event_id == event_id:
-			return e
-	return null
+	_settle_by_id()
+	return _by_id.get(event_id)
+
+
+## event_id -> event, the one in the buffer where both logs hold it. Made the
+## first time somebody asks and added to from where it left off afterwards; a log
+## that was replaced or cut (a load, a compaction, a new world) starts it over.
+var _by_id: Dictionary[StringName, HistoryEvent] = {}
+var _by_id_buffer := 0
+var _by_id_backbone := 0
+
+
+func _settle_by_id() -> void:
+	if buffer.size() < _by_id_buffer or backbone.size() < _by_id_backbone:
+		_forget_by_id()
+	for i in range(_by_id_buffer, buffer.size()):
+		if not _by_id.has(buffer[i].event_id):
+			_by_id[buffer[i].event_id] = buffer[i]
+	for i in range(_by_id_backbone, backbone.size()):
+		if not _by_id.has(backbone[i].event_id):
+			_by_id[backbone[i].event_id] = backbone[i]
+	_by_id_buffer = buffer.size()
+	_by_id_backbone = backbone.size()
+
+
+func _forget_by_id() -> void:
+	_by_id = {}
+	_by_id_buffer = 0
+	_by_id_backbone = 0
 
 
 func reset() -> void:
 	buffer.clear()
 	backbone.clear()
 	total_recorded = 0
+	_forget_by_id()
 
 
 ## Trims the ordinary chronicle down to the hot window, folding older ordinary

@@ -55,10 +55,9 @@ const OFFICE_BASIS_LABELS := {
 
 static func refresh_all(tick: int) -> void:
 	var bodies := _political_bodies()
-	var tenure_by_house := _tenure_by_house(tick)
 
 	for org in bodies:
-		_settle_patron(org, tenure_by_house.get(org.org_id, {}), tick)
+		_settle_patron(org, _tenure_by_house(org, tick), tick)
 	for org in bodies:
 		_settle_support_base(org)
 
@@ -82,20 +81,18 @@ static func _political_bodies() -> Array[Organization]:
 
 # ------------------------------------------------------- house owns an office
 
-## org_id -> {house_id -> ticks that house has held the seat}. One sweep over the
-## population; almost nobody has a role history, so the inner loop rarely runs.
-static func _tenure_by_house(tick: int) -> Dictionary:
+## house_id -> ticks that house has held this body's seat. A person counts for the
+## house they belong to now, so this is added up afresh from the seat's own record
+## rather than carried forward.
+static func _tenure_by_house(org: Organization, tick: int) -> Dictionary:
 	var out := {}
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		if p.role_history.is_empty() or p.house_org_id == &"":
+	for entry: Array in GameState.tenures_of(org.org_id):
+		var p: NotableIndividual = entry[0]
+		if p.house_org_id == &"":
 			continue
-		for t in p.role_history:
-			var ended: int = t.end_tick if t.end_tick >= 0 else tick
-			var held := maxi(1, ended - t.start_tick)
-			var by_house: Dictionary = out.get(t.org_id, {})
-			by_house[p.house_org_id] = int(by_house.get(p.house_org_id, 0)) + held
-			out[t.org_id] = by_house
+		var t: RoleTenure = entry[1]
+		var ended: int = t.end_tick if t.end_tick >= 0 else tick
+		out[p.house_org_id] = int(out.get(p.house_org_id, 0)) + maxi(1, ended - t.start_tick)
 	return out
 
 

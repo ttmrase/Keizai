@@ -294,8 +294,7 @@ static func _wealth_of_realm(polity: Organization) -> float:
 
 ## Who commanded a state's armies in the war that ended this season.
 static func _commander(polity_id: String, key: String, tick: int) -> NotableIndividual:
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
+	for p in GameState.people_with_office():
 		for record in p.office_history:
 			if String(record.get("office", "")) == key and String(record.get("polity", "")) == polity_id \
 					and int(record.get("end", -1)) == tick:
@@ -444,8 +443,9 @@ static func _judge_founders(tick: int) -> void:
 			_mark_judged(faith, "founder")
 
 	var leader := _most_powerful()
+	var first_guilds := _first_of_archetypes(GUILD_FOUNDER_ARCHETYPES)
 	for archetype in GUILD_FOUNDER_ARCHETYPES:
-		var first_guild := _first_of_archetype(archetype)
+		var first_guild: Organization = first_guilds.get(archetype)
 		if first_guild == null or _judged(first_guild, "founder"):
 			continue
 		if not first_guild.is_active():
@@ -577,32 +577,33 @@ static func _mark_judged(org: Organization, key: String) -> void:
 static func _first_holding(org_id: StringName) -> Dictionary:
 	var best: NotableIndividual = null
 	var best_tenure: RoleTenure = null
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		for t in p.role_history:
-			if t.org_id != org_id:
-				continue
-			if best_tenure == null or t.start_tick < best_tenure.start_tick \
-					or (t.start_tick == best_tenure.start_tick
-						and String(p.person_id) < String(best.person_id)):
-				best = p
-				best_tenure = t
+	for entry: Array in GameState.tenures_of(org_id):
+		var p: NotableIndividual = entry[0]
+		var t: RoleTenure = entry[1]
+		if best_tenure == null or t.start_tick < best_tenure.start_tick \
+				or (t.start_tick == best_tenure.start_tick
+					and String(p.person_id) < String(best.person_id)):
+			best = p
+			best_tenure = t
 	if best == null:
 		return {}
 	var ended := best_tenure.end_tick if best_tenure.end_tick >= 0 else SimClock.current_tick
 	return {"person": best, "years": int((ended - best_tenure.start_tick) / SimConfig.TICKS_PER_YEAR)}
 
 
-static func _first_of_archetype(archetype: StringName) -> Organization:
-	var best: Organization = null
+## archetype -> the first body of that kind the world ever had, for the ones
+## asked about. One pass over the organizations, however many are asked for.
+static func _first_of_archetypes(wanted: Dictionary) -> Dictionary:
+	var out := {}
 	for id in GameState.organizations:
 		var org: Organization = GameState.organizations[id]
-		if org.archetype_id != archetype:
+		if not wanted.has(org.archetype_id):
 			continue
+		var best: Organization = out.get(org.archetype_id)
 		if best == null or org.founding_tick < best.founding_tick \
 				or (org.founding_tick == best.founding_tick and String(org.org_id) < String(best.org_id)):
-			best = org
-	return best
+			out[org.archetype_id] = org
+	return out
 
 
 static func _most_powerful() -> Organization:
@@ -627,15 +628,17 @@ static func _judge_thinkers(tick: int) -> void:
 			countries[String(a.get("polity", ""))] = true
 			var end := int(a.get("end", -1))
 			years += int(((end if end >= 0 else tick) - int(a.get("start", 0))) / SimConfig.TICKS_PER_YEAR)
-		var heirs := Doctrines.descendants_count(d.doctrine_id)
 		var why := ""
 		# Textbook founders only: a doctrine that ruled, not merely one argued over.
 		if countries.size() >= THOUGHT_CREEDS and years >= THOUGHT_CREEDS_YEARS:
 			why = "その教えは%dつの国の国是となり、のべ%d年続いた" % [countries.size(), years]
 		elif years >= THOUGHT_CREED_YEARS:
 			why = "その教えは%d年にわたり国是であり続けた" % years
-		elif heirs >= THOUGHT_DESCENDANTS and years >= THOUGHT_DESCENDANTS_YEARS:
-			why = "その教えは国是となり、そこから%dの思想が生まれた" % heirs
+		elif years >= THOUGHT_DESCENDANTS_YEARS:
+			# Counted last and only here: it walks the whole tree of thought.
+			var heirs := Doctrines.descendants_count(d.doctrine_id)
+			if heirs >= THOUGHT_DESCENDANTS:
+				why = "その教えは国是となり、そこから%dの思想が生まれた" % heirs
 		if why == "":
 			continue
 		_recognise(founder, "thought", "%sの祖" % d.name,

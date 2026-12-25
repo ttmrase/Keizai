@@ -60,11 +60,10 @@ static func _settle_membership(active: Array[Organization], tick: int) -> void:
 	for org in active:
 		power_by_kind[org.kind] = float(power_by_kind.get(org.kind, 0.0)) + maxf(1.0, org.power_score)
 
-	# One pass over the population, rather than one per house.
+	# One pass over the living, rather than one per house.
 	var living_by_house := {}
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		if p.is_alive() and p.house_org_id != &"":
+	for p in GameState.living_people():
+		if p.house_org_id != &"":
 			living_by_house[p.house_org_id] = int(living_by_house.get(p.house_org_id, 0)) + 1
 
 	for org in active:

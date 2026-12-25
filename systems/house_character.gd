@@ -120,9 +120,8 @@ static func refresh_all(tick: int) -> void:
 	if tick % REDEFINE_INTERVAL != 0:
 		return
 	var by_house := {}
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		if p.role_history.is_empty() or p.house_org_id == &"":
+	for p in GameState.people_with_roles():
+		if p.house_org_id == &"":
 			continue
 		for t in p.role_history:
 			var org := GameState.get_organization(t.org_id)

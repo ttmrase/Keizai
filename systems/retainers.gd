@@ -287,9 +287,8 @@ static func _try_revolt(house: Organization, tick: int) -> bool:
 ## family. One sweep, so the check below is a lookup.
 static func _descent_from_retainers() -> Dictionary:
 	var out := {}
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		if not p.is_alive() or p.house_org_id == &"":
+	for p in GameState.living_people():
+		if p.house_org_id == &"":
 			continue
 		var house := GameState.get_organization(p.house_org_id)
 		if house == null or house.standing != Organization.Standing.NOBLE:

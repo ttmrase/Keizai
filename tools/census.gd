@@ -8,10 +8,19 @@ extends Node
 ##
 ## --mode=quiet leaves the world alone; --mode=eventful pushes it the way the
 ## test harness's eventful_world does, repeatedly.
+##
+## Two more columns, only when asked for:
+##   --centuries  ms/tick of each century, to see whether an old world costs more
+##   --hash       a fingerprint of the finished world and its chronicle, to prove
+##                that a change made for speed moved nothing
 
 var _seeds: Array[int] = [11, 12, 13, 14, 15]
 var _years := 1000
 var _mode := "quiet"
+var _centuries := false
+var _hash := false
+var _century_ms: Array[float] = []
+var _century_ticks: Array[int] = []
 
 
 func _ready() -> void:
@@ -24,6 +33,10 @@ func _ready() -> void:
 			_years = int(arg.split("=")[1])
 		elif arg.begins_with("--mode="):
 			_mode = arg.split("=")[1]
+		elif arg == "--centuries":
+			_centuries = true
+		elif arg == "--hash":
+			_hash = true
 	ContentRegistry.ensure_loaded()
 	var total_ms := 0
 	var total_ticks := 0
@@ -38,14 +51,23 @@ func _ready() -> void:
 		total_ms += ms
 		total_ticks += ticks
 		_report(world_seed, ms, ticks)
+		if _centuries:
+			print("  百年ごとの ms/tick: %s" % " ".join(range(_century_ms.size()).map(
+				func(i: int) -> String: return "%.2f" % (_century_ms[i] / maxf(1.0, _century_ticks[i])))))
+		if _hash:
+			print("  hash state %s chronicle %s" % [
+				exact_text([GameState.to_dict(), RngService.to_dict()]).sha256_text(),
+				_chronicle_hash()])
 	print("== %s: %d seeds × %d年, %.3f ms/tick ==" % [_mode, _seeds.size(), _years,
 		float(total_ms) / maxf(1.0, float(total_ticks))])
 	get_tree().quit(0)
 
 
 func _run(ticks: int) -> void:
+	_century_ms.clear()
+	_century_ticks.clear()
 	if _mode != "eventful":
-		SimClock.advance_n_ticks_instant(ticks)
+		_advance(ticks)
 		return
 	# The harness's eventful world, over and over: a hard stretch, then relief.
 	var chunk := 2000
@@ -65,9 +87,45 @@ func _run(ticks: int) -> void:
 				GodPowerAPI.trigger_disaster(&"plague", &"", 1.2)
 			3:
 				GodPowerAPI.set_monster_spawn_rate(0.4)
-		SimClock.advance_n_ticks_instant(step)
+		_advance(step)
 		done += step
 		round_index += 1
+
+
+## The same ticks either way; with --centuries the clock is read at each century.
+func _advance(ticks: int) -> void:
+	if not _centuries:
+		SimClock.advance_n_ticks_instant(ticks)
+		return
+	var per_century := 100 * SimConfig.TICKS_PER_YEAR
+	while ticks > 0:
+		var century := int(SimClock.current_tick / per_century)
+		var step := mini(ticks, (century + 1) * per_century - SimClock.current_tick)
+		var started := Time.get_ticks_usec()
+		SimClock.advance_n_ticks_instant(step)
+		while _century_ms.size() <= century:
+			_century_ms.append(0.0)
+			_century_ticks.append(0)
+		_century_ms[century] += float(Time.get_ticks_usec() - started) / 1000.0
+		_century_ticks[century] += step
+		ticks -= step
+
+
+## Every digit of every float. JSON rounds to fifteen by default, and a sum added
+## up in another order differs only past that — until it tips a decision
+## centuries later.
+static func exact_text(value: Variant) -> String:
+	return JSON.stringify(value, "", true, true)
+
+
+## Every event in order, its words and its payload.
+func _chronicle_hash() -> String:
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	for e in HistoryLog.buffer:
+		ctx.update(("%s|%d|%s|%s|%s\n" % [e.event_id, e.tick, e.type_name(), e.description,
+			exact_text(e.payload)]).to_utf8_buffer())
+	return ctx.finish().hex_encode()
 
 
 func _report(world_seed: int, ms: int, ticks: int) -> void:

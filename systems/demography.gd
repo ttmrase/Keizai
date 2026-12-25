@@ -42,8 +42,10 @@ static func _step_deaths(tick: int) -> void:
 	# Snapshot first: recording a death mutates state through HistoryLog.
 	var living := GameState.living_people()
 	for p in living:
-		var age := p.age_years(tick)
-		var annual: float = 0.006 + pow(maxf(0.0, age - 45.0) / 45.0, 3.2) * 0.55
+		var age := int((tick - p.birth_tick) / SimConfig.TICKS_PER_YEAR)
+		var annual := 0.006
+		if age > 45:
+			annual += pow((age - 45.0) / 45.0, 3.2) * 0.55
 		annual *= mortality_mod
 		var per_tick: float = annual / float(SimConfig.TICKS_PER_YEAR)
 		if age >= SimConfig.MAX_AGE_YEARS or rng.randf() < per_tick:
@@ -90,7 +92,7 @@ static func _step_marriages(tick: int) -> void:
 	if singles.size() < 2:
 		return
 	# When the houses are thin, matches are made quickly rather than waited on.
-	var living := GameState.living_people().size()
+	var living := GameState.living_count()
 	var urgency: float = 1.0 if living >= NOTABLE_TARGET \
 		else 1.0 + (1.0 - float(living) / float(NOTABLE_TARGET)) * 3.0
 	for i in singles.size():
@@ -125,7 +127,9 @@ static func _step_marriages(tick: int) -> void:
 static func _eligible_singles(tick: int) -> Array[NotableIndividual]:
 	var out: Array[NotableIndividual] = []
 	for p in GameState.living_people():
-		if p.is_adult(tick) and p.age_years(tick) < 62 and living_spouse(p) == null:
+		var age := int((tick - p.birth_tick) / SimConfig.TICKS_PER_YEAR)
+		if age >= SimConfig.ADULT_AGE_YEARS and age < 62 \
+				and (p.spouse_ids.is_empty() or living_spouse(p) == null):
 			out.append(p)
 	return out
 
@@ -195,10 +199,12 @@ static func _step_births(tick: int) -> void:
 	for mother in GameState.living_people():
 		if mother.sex != "f":
 			continue
-		var age := mother.age_years(tick)
+		var age := int((tick - mother.birth_tick) / SimConfig.TICKS_PER_YEAR)
 		if age < SimConfig.ADULT_AGE_YEARS or age > 45:
 			continue
 		if mother.children_ids.size() >= MAX_CHILDREN:
+			continue
+		if mother.spouse_ids.is_empty():
 			continue
 		# The current husband, not the first one she ever had.
 		var father := living_spouse(mother)
@@ -224,7 +230,7 @@ static func _age_fertility(age: int) -> float:
 ## Pushes fertility down when there are too many named figures to follow, and up
 ## when the houses are close to dying out.
 static func _crowding_factor() -> float:
-	var living := GameState.living_people().size()
+	var living := GameState.living_count()
 	if living > CROWDING_SOFT_CAP:
 		return maxf(0.08, float(CROWDING_SOFT_CAP) / float(living))
 	if living < NOTABLE_TARGET:

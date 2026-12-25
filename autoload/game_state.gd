@@ -83,11 +83,8 @@ func get_current_leader(org_id: StringName) -> NotableIndividual:
 ## people, and a roll of past leaders is just a different way of reading them.
 func leader_roll(org_id: StringName) -> Array:
 	var out: Array = []
-	for id in people:
-		var p: NotableIndividual = people[id]
-		for t in p.role_history:
-			if t.org_id == org_id:
-				out.append({"person": p, "tenure": t})
+	for entry: Array in tenures_of(org_id):
+		out.append({"person": entry[0], "tenure": entry[1]})
 	out.sort_custom(func(a, b):
 		var sa: int = a["tenure"].start_tick
 		var sb: int = b["tenure"].start_tick
@@ -117,7 +114,11 @@ func organizations_of_kind(kind: Organization.OrgKind, only_active := true) -> A
 
 
 var _kind_index: Dictionary = {}
-var _kind_index_key: Array = []
+## Every active organization, in the order of `organizations`.
+var _active_index: Array[Organization] = []
+var _kind_index_size := -1
+var _kind_index_dissolutions := -1
+var _kind_index_world: WorldState = null
 
 
 ## Bumped whenever an organization stops being active, so the index is rebuilt.
@@ -125,25 +126,31 @@ var _dissolutions := 0
 
 
 func _settle_kind_index() -> void:
-	var key := [organizations.size(), _dissolutions, world]
-	if key == _kind_index_key:
+	if _kind_index_size == organizations.size() and _kind_index_dissolutions == _dissolutions \
+			and _kind_index_world == world:
 		return
-	_kind_index_key = key
+	_kind_index_size = organizations.size()
+	_kind_index_dissolutions = _dissolutions
+	_kind_index_world = world
 	_kind_index = {}
+	_active_index = []
 	for id in organizations:
 		var o: Organization = organizations[id]
 		if not o.is_active():
 			continue
+		_active_index.append(o)
 		if not _kind_index.has(o.kind):
 			_kind_index[o.kind] = [] as Array[Organization]
 		(_kind_index[o.kind] as Array[Organization]).append(o)
 
 
 func active_organizations() -> Array[Organization]:
+	_settle_kind_index()
 	var out: Array[Organization] = []
-	for id in organizations:
-		if organizations[id].is_active():
-			out.append(organizations[id])
+	for o in _active_index:
+		# As in organizations_of_kind: dissolved without the record drops out here.
+		if o.is_active():
+			out.append(o)
 	return out
 
 
@@ -168,60 +175,209 @@ func child_organizations(org_id: StringName) -> Array[Organization]:
 	return out
 
 
-func living_people() -> Array[NotableIndividual]:
-	# Read several times a season (deaths, matches, births, crowding) over a
-	# record that keeps everybody who ever lived. Kept as an index of the living,
-	# rebuilt when somebody is born or dies; anyone found dead is dropped here.
-	var key := [people.size(), _deaths, world]
-	if key != _living_key:
-		_living_key = key
-		_living = []
-		for id in people:
-			if people[id].is_alive():
-				_living.append(people[id])
-	var out: Array[NotableIndividual] = []
+# ------------------------------------------------------- indexes over people
+#
+# `people` keeps everybody who ever lived and only grows, so nothing that runs
+# every season may walk it: a world a thousand years old has twenty dead for
+# every person living. What the systems ask for again and again — the living,
+# a house's people, who held a seat — is kept beside it instead. Every list is in
+# the order of `people`: demography draws its dice in that order, and a family's
+# standing is a sum of floats taken in that order, so another order would be
+# another history.
+#
+# The lists are built by one walk the first time somebody asks and then kept up
+# by apply(): a birth, a death, a seat taken, an office given. A new or a loaded
+# world drops them. Code that writes these fields without the record (only tests
+# do) calls forget_indexes().
+
+var _people_world: WorldState = null
+var _people_indexed := -1
+## person_id -> their place in the order of `people`.
+var _ordinals: Dictionary[StringName, int] = {}
+var _living: Array[NotableIndividual] = []
+var _living_stale := false
+## Everyone who ever led a body, and everyone who ever held a great office.
+var _with_roles: Array[NotableIndividual] = []
+var _with_office: Array[NotableIndividual] = []
+## org_id -> [[person, tenure], ...]
+var _tenures: Dictionary[StringName, Array] = {}
+## house_id -> its people among the living. Rebuilt when somebody moves house.
+var _members_index: Dictionary[StringName, Array] = {}
+var _members_stale := true
+
+
+func forget_indexes() -> void:
+	_people_world = null
+	_people_indexed = -1
+	_members_stale = true
+	_all_members_key = []
+	_kind_index_size = -1
+
+
+func _people_settled() -> bool:
+	return _people_indexed == people.size() and _people_world == world
+
+
+func _settle_people() -> void:
+	if _people_settled():
+		return
+	_people_world = world
+	_people_indexed = people.size()
+	_ordinals = {}
+	_living = []
+	_living_stale = false
+	_with_roles = []
+	_with_office = []
+	_tenures = {}
+	_members_stale = true
+	for id in people:
+		_index_person(people[id])
+
+
+## Adds somebody at the end of the order: their place there is their birth.
+func _index_person(p: NotableIndividual) -> void:
+	_ordinals[p.person_id] = _ordinals.size()
+	if p.is_alive():
+		_living.append(p)
+		if not _members_stale and p.house_org_id != &"":
+			_add_member(p)
+	if not p.role_history.is_empty():
+		_with_roles.append(p)
+		for t in p.role_history:
+			if not _tenures.has(t.org_id):
+				_tenures[t.org_id] = []
+			_tenures[t.org_id].append([p, t])
+	if not p.office_history.is_empty():
+		_with_office.append(p)
+
+
+func _add_member(p: NotableIndividual) -> void:
+	if not _members_index.has(p.house_org_id):
+		_members_index[p.house_org_id] = []
+	_members_index[p.house_org_id].append(p)
+
+
+## A seat just taken by somebody already in the order.
+func _index_tenure(p: NotableIndividual, t: RoleTenure) -> void:
+	if not _people_settled():
+		return
+	if p.role_history.size() == 1:
+		_insert_in_order(_with_roles, p)
+	if not _tenures.has(t.org_id):
+		_tenures[t.org_id] = []
+	var held: Array = _tenures[t.org_id]
+	var place: int = _ordinals[p.person_id]
+	var at := held.size()
+	while at > 0 and _ordinals[(held[at - 1][0] as NotableIndividual).person_id] > place:
+		at -= 1
+	held.insert(at, [p, t])
+
+
+## New office-holders are nearly always among the latest born, so the walk back
+## from the end is a short one.
+func _insert_in_order(list: Array[NotableIndividual], p: NotableIndividual) -> void:
+	var place: int = _ordinals[p.person_id]
+	var at := list.size()
+	while at > 0 and _ordinals[list[at - 1].person_id] > place:
+		at -= 1
+	list.insert(at, p)
+
+
+func _settle_living() -> void:
+	_settle_people()
+	if not _living_stale:
+		return
+	_living_stale = false
+	var still: Array[NotableIndividual] = []
 	for p in _living:
 		if p.is_alive():
+			still.append(p)
+	_living = still
+
+
+## Everyone alive, in the order of `people`. A copy, so a caller may record
+## deaths and births while going through it.
+func living_people() -> Array[NotableIndividual]:
+	_settle_living()
+	return _living.duplicate()
+
+
+func living_count() -> int:
+	_settle_living()
+	return _living.size()
+
+
+## Everyone who ever led a body, living or dead, in the order of `people`.
+## A copy. Far fewer than everybody, but it does grow with the age of the world.
+func people_with_roles() -> Array[NotableIndividual]:
+	_settle_people()
+	return _with_roles.duplicate()
+
+
+## Everyone who ever held a great office, living or dead, in the order of
+## `people`. A copy, and it too grows with the age of the world.
+func people_with_office() -> Array[NotableIndividual]:
+	_settle_people()
+	return _with_office.duplicate()
+
+
+## Every time this seat was held: [person, RoleTenure], by the order of `people`
+## and then the order of that person's own record. The list is a copy.
+func tenures_of(org_id: StringName) -> Array:
+	_settle_people()
+	return _tenures.get(org_id, []).duplicate()
+
+
+func house_members(house_id: StringName, only_living := true) -> Array[NotableIndividual]:
+	# Every succession, every marriage match and every retainer asks this. A
+	# person who has died or left the house since the index was made is filtered
+	# out here.
+	var out: Array[NotableIndividual] = []
+	if not only_living:
+		for p: NotableIndividual in _all_members(house_id):
+			if p.house_org_id == house_id:
+				out.append(p)
+		return out
+	_settle_people()
+	if _members_stale:
+		_settle_living()
+		_members_stale = false
+		_members_index = {}
+		for p in _living:
+			if p.house_org_id != &"":
+				_add_member(p)
+	for p: NotableIndividual in _members_index.get(house_id, []):
+		if p.house_org_id == house_id and p.is_alive():
 			out.append(p)
 	return out
 
 
-var _living: Array[NotableIndividual] = []
-var _living_key: Array = []
-var _deaths := 0
-
-
-func house_members(house_id: StringName, only_living := true) -> Array[NotableIndividual]:
-	# Every succession, every marriage match and every retainer asks this, and
-	# each used to read the whole population. Kept as an index, rebuilt when
-	# somebody is born, dies into the record or changes house; a person who has
-	# left a house since is filtered out here.
+## The dead as well as the living, for the screens that read a family's whole
+## record. No season asks for this, so it is only made when a screen does.
+func _all_members(house_id: StringName) -> Array:
 	var key := [people.size(), _house_moves, world]
-	if key != _members_key:
-		_members_key = key
-		_members_index = {}
+	if key != _all_members_key:
+		_all_members_key = key
+		_all_members_index = {}
 		for id in people:
 			var p: NotableIndividual = people[id]
 			if p.house_org_id == &"":
 				continue
-			if not _members_index.has(p.house_org_id):
-				_members_index[p.house_org_id] = []
-			_members_index[p.house_org_id].append(p)
-	var out: Array[NotableIndividual] = []
-	for p in _members_index.get(house_id, []):
-		if p.house_org_id == house_id and (not only_living or p.is_alive()):
-			out.append(p)
-	return out
+			if not _all_members_index.has(p.house_org_id):
+				_all_members_index[p.house_org_id] = []
+			_all_members_index[p.house_org_id].append(p)
+	return _all_members_index.get(house_id, [])
 
 
-var _members_index: Dictionary = {}
-var _members_key: Array = []
+var _all_members_index: Dictionary = {}
+var _all_members_key: Array = []
 ## Bumped whenever somebody moves into a house (see HouseNaming).
 var _house_moves := 0
 
 
 func note_house_move() -> void:
 	_house_moves += 1
+	_members_stale = true
 
 
 ## Every seat in the world currently held by somebody of this family — the guild
@@ -356,7 +512,13 @@ func _apply_org_created(e: HistoryEvent) -> void:
 func _apply_birth(e: HistoryEvent) -> void:
 	var p := NotableIndividual.from_dict(e.payload.get("person", {}))
 	p.birth_event_id = e.event_id
+	var in_order := _people_settled() and not people.has(p.person_id)
 	people[p.person_id] = p
+	if in_order:
+		_index_person(p)
+		_people_indexed = people.size()
+	else:
+		forget_indexes()
 	for parent_id in [p.father_id, p.mother_id]:
 		var parent: NotableIndividual = people.get(parent_id)
 		if parent != null and not parent.children_ids.has(p.person_id):
@@ -402,7 +564,7 @@ func _apply_death(e: HistoryEvent) -> void:
 		return
 	p.death_tick = e.tick
 	p.death_event_id = e.event_id
-	_deaths += 1
+	_living_stale = true
 	# Every seat, not the first one found: a monarch usually also heads their own
 	# house, and closing only one leaves the other open forever — which reads, in
 	# the roll of that body's leaders, as somebody still in office two centuries
@@ -688,6 +850,8 @@ func _apply_office(e: HistoryEvent) -> void:
 			polity.office_lines[key] = line
 			person.office_history.append({"office": key, "polity": String(polity.org_id),
 				"house": house, "start": e.tick, "end": -1})
+			if person.office_history.size() == 1 and _people_settled():
+				_insert_in_order(_with_office, person)
 		"vacate":
 			if polity != null:
 				_close_office(polity, key, e.tick, String(p.get("reason", "")))
@@ -968,6 +1132,7 @@ func _open_tenure(person: NotableIndividual, org: Organization, e: HistoryEvent)
 	t.start_tick = e.tick
 	t.start_event_id = e.event_id
 	person.role_history.append(t)
+	_index_tenure(person, t)
 
 
 # ------------------------------------------------------- continuous economy
@@ -1158,6 +1323,7 @@ func reset() -> void:
 	_next_org_seq = 0
 	_next_person_seq = 0
 	_next_disaster_seq = 0
+	forget_indexes()
 
 
 func to_dict() -> Dictionary:
@@ -1210,3 +1376,4 @@ func from_dict(d: Dictionary) -> void:
 	for id in d.get("doctrines", {}):
 		doctrines[StringName(id)] = Doctrine.from_dict(d["doctrines"][id])
 	_next_doctrine_seq = int(d.get("next_doctrine_seq", doctrines.size()))
+	forget_indexes()

@@ -91,6 +91,7 @@ func _check_a_family_can_own_an_office() -> void:
 		planted += 1
 		if planted >= 2:
 			break
+	GameState.forget_indexes()    # written past the record, so the index is told
 	check_gt(float(planted), 0.0, "the house should have members to plant a history with")
 
 	SocialTies.refresh_all(SimClock.current_tick)

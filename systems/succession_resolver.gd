@@ -624,10 +624,9 @@ static func _previous_leader_id(org: Organization) -> StringName:
 	# most recently closed a tenure here.
 	var best_tick := -1
 	var best_id := &""
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		for t in p.role_history:
-			if t.org_id == org.org_id and t.end_tick > best_tick:
-				best_tick = t.end_tick
-				best_id = p.person_id
+	for entry: Array in GameState.tenures_of(org.org_id):
+		var t: RoleTenure = entry[1]
+		if t.end_tick > best_tick:
+			best_tick = t.end_tick
+			best_id = (entry[0] as NotableIndividual).person_id
 	return best_id
