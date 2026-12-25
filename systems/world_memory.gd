@@ -31,9 +31,19 @@ static func forget() -> void:
 	Doctrines._sympathy_signature = []
 	Doctrines._sympathy = {}
 	Doctrines._living = []
+	ChronicleText._names_world = null
+	ChronicleText._names_people = -1
+	ChronicleText._bearers = {}
 	# What the screens and the history book remember.
 	EraBook._cache = {}
 	EraBook._cache_seed = -1
 	PowerHistory.clear()
 	Heraldry._assigned = {}
 	Heraldry._world_seed = -1
+	Lineaments._genes = {}
+	Lineaments._world = null
+	Lineaments._world_seed = -1
+	Portrait._meshes = {}
+	Portrait._first_titles = {}
+	Portrait._world = null
+	Portrait._world_seed = -1

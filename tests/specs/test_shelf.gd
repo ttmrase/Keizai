@@ -13,6 +13,9 @@ const NOT_OF_A_WORLD := {
 	"SafeArea": "the phone's shape",
 	"Crest._cut": "shapes of devices, not whose they are",
 	"Grudges._version": "only ever counts up, so it tells two readings apart",
+	"Lineaments._gene_hash": "hashes of the gene names, the same in every world",
+	"Portrait.built": "a count of drawings made, kept for measuring",
+	"Portrait.spoiled": "a count of shapes that would not draw, kept for measuring",
 }
 
 const A := 0

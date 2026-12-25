@@ -122,10 +122,8 @@ static func _index_names() -> void:
 	_names_world = GameState.world
 	_names_people = GameState.people.size()
 	_bearers = {}
-	for id in GameState.people:
-		var p: NotableIndividual = GameState.people[id]
-		if p.is_alive():
-			_write_down(p)
+	for p in GameState.living_people():
+		_write_down(p)
 
 
 ## Called by Demography once a birth is on the record.
