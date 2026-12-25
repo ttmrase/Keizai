@@ -1505,3 +1505,165 @@ fought at a state's court, and sharing a guild, faction or faith counts only as
 an opening; a demoted family is not moved to a remote estate (左遷 here means
 losing the seat); doctrines do not travel with emigrating people, only with
 their homes; support is kept per great family and faction, not per town.
+
+## Fifteenth iteration: a history worth staying in
+
+The fourteen iterations before this one made the simulation; this one is for
+the person holding the phone. It began with an audit — every screen looked at
+at phone size, two 600-year worlds read from the first page to the last, the
+tick profiled, and ideas collected — and was then built in waves, each wave
+several packages made side by side in separate working trees and merged
+afterwards. The god's powers were not widened: four dials, seven calamities and
+blessings, and speech. What is new is where the hand can fall (one place), what
+speech can stake (an oath), and how much of what the people do can be seen,
+followed and remembered.
+
+### First wave: the ground under everything else
+
+**An old world costs what a young one does.** The number of living people is
+flat (about 250), but seats, houses and standings were being worked out by
+walking everybody who ever lived — 4,917 people by year 1,000. `GameState` now
+keeps the living, each house's living members, everyone who ever held a seat or
+an office, each seat's holders and the active bodies as indexes beside the
+record, in the order of `people` (demography draws its dice in that order and a
+house's standing is a floating-point sum in it, so another order would be
+another history). They are kept up inside `apply()` and dropped on reset and
+load. `HistoryLog.find_event` is a lookup. Measured side by side on seed 42
+quiet: years 0–300 went from 9–11 ms a season to about 5, years 700–1,000 from
+24 to about 6; the final state and every event, hashed, are equal before and
+after at 200, 1,000 and 2,000 years. `tests/specs/test_indexes.gd` checks each
+index against the scan it replaced and fails any file under `systems/` or
+`autoload/` that loops over `GameState.people` again.
+
+**A loaded world lives its own history.** Loading used to send a world down a
+different history from the next season on: the snapshot was JSON, and JSON
+rounded the 64-bit state of the random streams. The snapshot is now binary
+(`snapshot.bin`); a save is written beside the old one, read back, and only
+then swapped in, with the previous copy kept, so a failed write is reported and
+costs nothing. `test_save_roundtrip` compares a straight run with a
+save-load-continue run, field for field. Old saves load and carry on from the
+state they were rounded to.
+
+On top of that the player has a shelf: up to six worlds, each continued with a
+tap, renamed or given up from a menu. A new world takes a seed (a number, any
+word, or a world code `KZ1-<8 hex>-<S|M|L>-<C|N|H>`), a size (6, 8 or 12
+regions) and a start (calm, usual, harsh — these scale numbers already drawn
+and draw nothing extra, so the usual 8-region world of a seed is byte for byte
+what it was). Only `main/main.gd` makes, opens and deletes worlds. Because two
+worlds on the shelf can share a seed, a tick and ids, every static cache of
+world data is cleared in `systems/world_memory.gd`; `test_shelf` scans every
+script for `static var` and fails on one that is neither cleared there nor
+listed with a reason.
+
+**The frame.** The back button undoes one thing at a time — a running seek, a
+sheet, a followed step, then the map, then a question before leaving — and a
+strip names the way back after following something. `ObservationShell.reveal`
+takes an id or a focus (`tab, org, person, doctrine, settlement, event, war`);
+a screen may implement `focus_on`, `current_focus` and `go_back(keep_record)`.
+「次の転機」 runs the clock to the next change of ruler, new doctrine or faith,
+split, great person, major event or prophecy news, at most a century, and leaves
+the world paused on a whole season; turning points come at a median of seven to
+eight years. Ticks have a 12 ms budget per frame. `Palette` gained four text
+sizes (16, 18, 22, 26 units), a 64-unit touch minimum and `style_action`.
+
+**The chronicle says who and why.** Every sentence now lives in
+`systems/chronicle_text.gd`, which only reads state. A fallen regime names the
+claimant, their leader, the ground and the deposed ruler; a seizure says on
+whose watch and whether the land had been held before; a succession names the
+heir's tie to the last head. Somebody whose surname changed is noted once
+(「（ナニ家の出）」). Variants are picked by a hash of the world seed, the tick
+and the subject — never by a random stream, so a world is always told in the
+same words and telling it differently changes nothing. In seed 42 the exact
+sentences used three times or more fell from 42 to 0 and distinct sentence
+shapes rose from 293 to 938.
+
+**Faces.** Every person has a cameo in profile, drawn from seventeen genes that
+come allele by allele from both parents (`ui/theme/lineaments.gd`,
+`portrait.gd`); traits can skip a generation, nothing is saved, and old worlds
+gain faces at once. In a 400-year world 93% of people are closer to their
+parents than to a stranger. The gene names, the hashed strings and the bit
+layout are a contract pinned by `test_portraits`: change them and every face in
+every existing world changes. The lineage chart draws only what is on screen
+(17 cards a redraw where it drew 2,940).
+
+After the merge the count tables of the Census were identical to those before
+the wave in all three runs; only the quoted sentences differed.
+
+### Second wave: the story
+
+**Events have names.** A war, a battle, a rupture, a fallen regime, a settled
+quarrel at court, a disputed succession that ended in somebody leaving, a
+dispossessing revolt, a split house and a suppressed doctrine receive a name as
+they are recorded (`payload.event_name`, `systems/event_names.gd`):
+「エデ谷の乱」「トティ失脚事件」「ハロ騒動」「第二次バシ野の戦い」. The name is
+coined by hash from the place, the house or the person, tries another
+ingredient before it takes an ordinal, and is never renamed afterwards. About
+74 events in 600 years of an eventful world are named, one every eight years.
+What is left unnamed on purpose: a claimant who stood aside, quarrels that
+faded, splits inside a house that is not noble. Nothing new is saved — names
+come from an index over the record, and a great person's stored citation stays
+plain with the name added on reading — so the state of a world is what it was.
+
+`game/sagas.gd` reads everything that lies between two houses as one thread
+(因縁) by following links the record already holds: a disputed succession, the
+branch it caused, the quarrels at court that came of the grudge, the land taken,
+the war they fought on opposite sides. A thread opens as a timeline with faces
+at the age people were then, and says how it stands today or how it ended.
+
+**A person is a life.** `game/biography.gd` writes a life from the record —
+about 170 characters for anyone who held a seat, a sentence or three for others,
+headed paragraphs for a house — and `game/life_index.gd` keeps the index of
+events per person and per body that it reads. About one seat-holder in eight
+has an epithet, earned by the first striking thing they did and picked by hash
+(返り討ちの, 下剋上の, 恋に生きた, 座を譲らなかった …). A death before sixty can
+be put down to plague, famine, monsters or unrest where the world knows it,
+without a draw. The detail sheet of the lineage tab is rebuilt around this: a
+face or arms, the life, chips for the career and the family, kin to walk
+through, three heights. The chart of everybody is gone — at 48,000 units wide
+its lines could not be followed — and charts are bounded instead.
+
+**The chronicle by its turning points, and 年表.** The chronicle opens on 転機:
+what the skip button would stop for, as cards, with what came of each in the
+same season folded under it and a sheet that walks back through what led to it
+(up to eight earlier events, three links deep, using only links the record
+holds). すべて keeps every entry and folds routine births, marriages and deaths
+into a line per year. A page that is being read stands still while time runs;
+new entries are counted on a pill. 年表 lays the whole history out as bands
+over one year axis — states with the houses that ruled them, wars, calamities,
+faiths, creeds, the great, noble houses — with a graph underneath. Bands are
+derived from the record; the graph's numbers are sampled every five years into
+`WorldState.annals` by `systems/annals.gd`, the wave's only saved addition.
+
+**A place is a record, and the hand can fall on one land.** Tapping a town
+opens a region sheet: the lord with a face and how the land came to them,
+meters with their direction, what is happening there, and 土地の物語, every lord
+the record knows (`game/land_record.gd`). From it 「この地に下す」 lays one of
+the seven calamities and blessings on that place alone, at about 60% of the
+world-wide price, two at once at most. It changes the place's yields, monsters,
+common mortality and unrest: the god names land, never people. This is the one
+place where the god's reach grew, so it was measured. A scripted god aiming at
+the land of one side of a war turned 17% of the wars that side would have lost,
+against 3% for world-wide calls at the same might — a lean, not a decision.
+The same god, striking the tensest towns, at first forced uprisings (9 in 60
+runs, each on a struck town); a regional calamity's hardship is therefore
+capped below the line at which a town counts toward an uprising
+(`SimConfig.HARDSHIP_CEILING`), so the hand can bring a place to the brink and
+its own hunger and quarrels must take it over: 0 in the same 60 runs.
+World-wide calls and untouched worlds are unchanged to the hash.
+
+**The god's desk, and oaths.** The god's screen is four pages. A prophecy card
+names the dials and calamities that bear on it only where the people's side is
+what is missing (`game/levers.gd`), and keeps the story of what the god did
+while it ran. A prophecy can be sworn: 40% of the reward is staked and never
+returns, a kept oath pays double, a broken one ends the run of kept prophecies
+(each adds 15%, up to 60%); a term can be short (×0.6 years, ×1.6 reward), plain
+or long. Nothing in the world knows of an oath — the same seed with no
+prophecy, a plain one and a sworn one ends in the same state. Futures that
+happen by themselves or that the dials alone can force cannot be sworn, and an
+offer that has come true on the table, lain there ten years, or been barred by
+a cooldown for all its years is withdrawn, so no stake is taken for a wager
+that could not be won.
+
+After the merge: 41 specs pass; the count tables of the Census equal those
+before the wave in all three runs (the state hash moved once, for the annals
+table), and a season costs no more than before.
