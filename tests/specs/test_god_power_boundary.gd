@@ -78,6 +78,10 @@ const FORBIDDEN := [
 	".annals =",
 	".annals.append(",
 	".annals_stride =",
+	# A calamity reaches a place through GodPowerAPI and the record, never by
+	# being put on the list of those running.
+	"active_disasters.append(",
+	"_strike_one_place(",
 ]
 
 ## Anything on GodPowerAPI naming one of these would be a way to command society

@@ -10,7 +10,11 @@ duration_ticks = 20
 effects = {
 "mortality": 1.6
 }
+regional_effects = {
+"mortality": 1.6,
+"hardship": 0.3
+}
 envelope = 1
 chronicle_template = "{place}に{name}が広がり、多くの命が失われた。"
 is_benevolent = false
-targeted = false
+targeted = true

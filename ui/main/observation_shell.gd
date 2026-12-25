@@ -133,6 +133,11 @@ func _build_fx() -> void:
 		if def == null:
 			return
 		var colour := Palette.GOOD if def.is_benevolent else Palette.DANGER
+		# Laid on one place, it is that place's business: the map shows where, and
+		# the whole sky does not turn for it.
+		if e.payload.has("target_settlement_id"):
+			_fx.wash(colour, 0.12, 0.6)
+			return
 		_fx.wash(colour, 0.3, 0.9)
 		_fx.omen(Glyph.DISASTER_GLYPHS.get(def.definition_id, &"sun"), colour)
 		if not def.is_benevolent:

@@ -56,6 +56,22 @@ const CALAMITY_COST := {
 	&"blessed_grove": 15,
 }
 
+## The same laid on one place: about six tenths of it. The place feels the whole
+## of it, so it is not priced by how little of the world it is.
+const REGIONAL_COST := {
+	&"drought": 18,
+	&"plague": 27,
+	&"wildfire": 15,
+	&"monster_incursion": 21,
+	&"bountiful_harvest": 12,
+	&"mineral_strike": 12,
+	&"blessed_grove": 9,
+}
+## How many of these can run at once, on one place or on two — whatever they
+## cost, and also when they cost nothing. Without this, enough cheap calls side by side
+## are a world-wide one that also chooses who is spared.
+const MAX_REGIONAL := 2
+
 var annals_path := "user://annals.cfg"
 
 # ---- this world (saved with it)
@@ -111,6 +127,64 @@ func call_down(definition_id: StringName) -> bool:
 		return false
 	_spend(float(cost_of(definition_id)))
 	_note_call(definition_id, SimClock.current_tick)
+	return true
+
+
+## The same, for one place.
+func regional_cost_of(definition_id: StringName) -> int:
+	return 0 if free_mode() else int(REGIONAL_COST.get(definition_id, 18))
+
+
+## Every calamity and blessing now running on one place alone, oldest first.
+func regional_running() -> Array[DisasterInstance]:
+	var out: Array[DisasterInstance] = []
+	for inst in GameState.world.active_disasters:
+		if inst.target_settlement_id != &"" and inst.is_active(SimClock.current_tick):
+			out.append(inst)
+	return out
+
+
+## Why nothing more can be laid on any one place, naming those that hold the
+## god's hands; empty while something can.
+func hands_full() -> String:
+	var running := regional_running()
+	if running.size() < MAX_REGIONAL:
+		return ""
+	var places: Array[String] = []
+	for inst in running:
+		var s: SettlementState = GameState.world.settlements.get(inst.target_settlement_id)
+		if s != null and not places.has(s.display_name):
+			places.append(s.display_name)
+	return "神の手は%sでふさがっている" % "と".join(places)
+
+
+## Why this cannot be called down on that place now, in words for the reader;
+## empty when it can.
+func why_not_upon(definition_id: StringName, settlement_id: StringName) -> String:
+	var def := ContentRegistry.get_disaster(definition_id)
+	if def == null or not def.targeted or not GameState.world.settlements.has(settlement_id):
+		return "この地には下せない"
+	for inst in regional_running():
+		if inst.definition_id == definition_id and inst.target_settlement_id == settlement_id:
+			return "すでにこの地に及んでいる"
+	var full := hands_full()
+	if not full.is_empty():
+		return full
+	var short := float(regional_cost_of(definition_id)) - might
+	if short > 0.0:
+		return "神威が%d足りない" % ceili(short)
+	return ""
+
+
+## Calls a calamity or blessing down on one place. The god names the ground;
+## whoever holds it when it falls bears it.
+func call_down_upon(definition_id: StringName, settlement_id: StringName) -> bool:
+	if not why_not_upon(definition_id, settlement_id).is_empty():
+		return false
+	if GodPowerAPI.trigger_disaster(definition_id, settlement_id, 1.0) == null:
+		return false
+	_spend(float(regional_cost_of(definition_id)))
+	_note_call(definition_id, SimClock.current_tick, true)
 	return true
 
 
@@ -488,16 +562,20 @@ func _feats_from_world(tick: int) -> void:
 				break
 
 
-func _note_call(definition_id: StringName, tick: int) -> void:
+## A call on one place counts among the seven, and the god who made it has not
+## been idle; but it is not the wrath of a god against the world.
+func _note_call(definition_id: StringName, tick: int, regional := false) -> void:
 	calls_by_kind[String(definition_id)] = int(calls_by_kind.get(String(definition_id), 0)) + 1
 	if calls_by_kind.size() >= CALAMITY_COST.size():
 		_unlock("seven_calamities")
+	last_call_tick = tick
+	if regional:
+		return
 	call_ticks.append(tick)
 	while not call_ticks.is_empty() and tick - int(call_ticks[0]) > 10 * SimConfig.TICKS_PER_YEAR:
 		call_ticks.pop_front()
 	if call_ticks.size() >= 4:
 		_unlock("wrath")
-	last_call_tick = tick
 
 
 func _note_prophecy(p: Dictionary, fulfilled: bool) -> void:

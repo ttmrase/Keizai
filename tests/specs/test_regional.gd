@@ -1,0 +1,333 @@
+extends Spec
+
+## 神の指 — a calamity laid on one place: that it bites there, that the rest of
+## the world and the people with names do not feel it, that the oracle prices,
+## counts and refuses it, and that it goes on exactly across a save.
+
+const SLOT := 9
+const SEED := 2031
+const QUIET_TICKS := 240
+
+
+func run() -> void:
+	Oracle.set_free_mode(false)
+	_check_drought_stays_where_it_falls()
+	_check_plague_takes_the_nameless()
+	_check_monsters_raid_one_place()
+	_check_blessings()
+	_check_nothing_piles_up()
+	_check_brink()
+	_check_pressure_is_a_share()
+	_check_the_door()
+	_check_the_record()
+	_check_the_era_book()
+	_check_oracle()
+	_check_feats()
+	_check_saved()
+	_check_old_save()
+	SaveManager.delete_save(SLOT)
+	finish()
+
+
+func _world() -> StringName:
+	SimTestHarness.fresh_world(SEED)
+	SimTestHarness.advance(QUIET_TICKS)
+	return _farm()
+
+
+func _farm() -> StringName:
+	for id in GameState.world.settlements:
+		if GameState.world.settlements[id].industry == Industry.FARMING:
+			return id
+	return GameState.world.settlements.keys()[0]
+
+
+func _at(id: StringName) -> SettlementState:
+	return GameState.world.settlements[id]
+
+
+## The same world lived twice, once with the call and once without, `ticks` on:
+## [struck, untouched], each a dictionary of settlement id -> its numbers.
+func _twice(definition: StringName, ticks: int, everywhere := false) -> Array:
+	var out: Array = []
+	for called: bool in [true, false]:
+		var id := _world()
+		if called:
+			GodPowerAPI.trigger_disaster(definition, &"" if everywhere else id, 1.0)
+		SimTestHarness.advance(ticks)
+		var numbers := {}
+		for other in GameState.world.settlements:
+			numbers[other] = GameState.world.settlements[other].to_dict()
+		numbers["harvest"] = GameState.world.global_harvest_modifier
+		numbers["monsters"] = GameState.world.global_monster_population
+		numbers["mortality"] = Demography._mortality_modifier()
+		out.append(numbers)
+	return out
+
+
+func _check_drought_stays_where_it_falls() -> void:
+	var both := _twice(&"drought", 14)
+	var id := _farm()
+	check(float(both[0][id]["food_stock"]) < float(both[1][id]["food_stock"]) * 0.93,
+		"a drought here should eat into the stores (%.0f against %.0f)"
+			% [both[0][id]["food_stock"], both[1][id]["food_stock"]])
+	check_gt(float(both[0][id]["unrest"]), float(both[1][id]["unrest"]) + 0.2,
+		"and the place should feel it")
+	check_eq(both[0]["harvest"], both[1]["harvest"], "the harvest of the world should be as it was")
+	for other: StringName in GameState.world.settlements:
+		if other != id:
+			check_near(float(both[0][other]["unrest"]), float(both[1][other]["unrest"]), 0.02,
+				"%s should hardly notice" % _at(other).display_name)
+
+
+func _check_plague_takes_the_nameless() -> void:
+	var both := _twice(&"plague", 10)
+	var id := _farm()
+	check(float(both[0][id]["population"]) < float(both[1][id]["population"]) * 0.985,
+		"a plague here should thin the town")
+	for other: StringName in GameState.world.settlements:
+		if other != id:
+			check_near(float(both[0][other]["population"]) / float(both[1][other]["population"]), 1.0,
+				0.01, "%s should be spared" % _at(other).display_name)
+	# Asked in one world, a season apart: the call itself must not move it.
+	id = _world()
+	var before := Demography._mortality_modifier()
+	GodPowerAPI.trigger_disaster(&"plague", id, 3.0)
+	check_eq(Demography._mortality_modifier(), before,
+		"a plague on one place should not shorten the lives of the named")
+	GodPowerAPI.trigger_disaster(&"plague", &"", 1.0)
+	check_gt(Demography._mortality_modifier(), before, "a plague on the world still does")
+
+
+func _check_monsters_raid_one_place() -> void:
+	var both := _twice(&"monster_incursion", 6)
+	var id := _farm()
+	check_gt(float(both[0][id]["unrest"]), float(both[1][id]["unrest"]) + 0.08,
+		"monsters called down on a place should frighten it")
+	check(float(both[0][id]["population"]) < float(both[1][id]["population"]), "and kill there")
+	check_near(float(both[0]["monsters"]), float(both[1]["monsters"]), 1.0,
+		"and leave the wilds of the world as they were")
+
+
+func _check_blessings() -> void:
+	var id := _farm()
+	var both := _twice(&"mineral_strike", 24)
+	check_gt(float(both[0][id]["local_ore"]), float(both[1][id]["local_ore"]), "a strike should yield ore")
+	check_gt(float(both[0][id]["wealth"]), float(both[1][id]["wealth"]), "and make the place richer")
+	both = _twice(&"blessed_grove", 24)
+	check_gt(float(both[0][id]["local_wood"]), float(both[1][id]["local_wood"]), "a grove should yield wood")
+	# A good harvest is a mercy: an angry place calms sooner under it.
+	var calmed: Array[float] = []
+	for blessed: bool in [true, false]:
+		id = _world()
+		_at(id).unrest = 0.7
+		if blessed:
+			GodPowerAPI.trigger_disaster(&"bountiful_harvest", id, 1.0)
+		SimTestHarness.advance(12)
+		calmed.append(_at(id).unrest)
+	check(calmed[0] < calmed[1] - 0.1, "a blessed harvest should calm an angry place (%.2f against %.2f)"
+		% [calmed[0], calmed[1]])
+	# And a calamity never does.
+	for struck: bool in [true, false]:
+		id = _world()
+		_at(id).unrest = 0.95
+		if struck:
+			GodPowerAPI.trigger_disaster(&"drought", id, 1.0)
+		SimTestHarness.advance(12)
+		calmed.append(_at(id).unrest)
+	check(calmed[2] >= calmed[3], "a drought should never calm a place faster than nothing would")
+
+
+func _check_nothing_piles_up() -> void:
+	var id := _world()
+	for i in 3:
+		GodPowerAPI.trigger_disaster(&"wildfire", id, 3.0)
+	GodPowerAPI.trigger_disaster(&"drought", id, 3.0)
+	SimTestHarness.advance(1)
+	var here: Dictionary = GameState._disaster_modifiers(SimClock.current_tick)["regions"][id]
+	check(float(here["wood"]) >= 0.0 and float(here["harvest"]) >= 0.0,
+		"however hard a place is struck, it never yields less than nothing")
+	var once: Dictionary = {}
+	GameState.world.active_disasters = GameState.world.active_disasters.slice(0, 1)
+	once = GameState._disaster_modifiers(SimClock.current_tick)["regions"][id]
+	check_near(float(here["hardship"]), float(once["hardship"]), 0.0001,
+		"three fires on one place should be felt as one")
+
+
+## A calamity on one place brings it to the brink of rising; only what the place
+## itself suffers takes it over.
+func _check_brink() -> void:
+	check_gt(Incidents.UPRISING_UNREST, SimConfig.HARDSHIP_CEILING,
+		"hardship alone should not make a place rise")
+	var reached := {}
+	for how: String in ["untouched", "struck", "struck and starving"]:
+		var id := _world()
+		if how != "untouched":
+			GodPowerAPI.trigger_disaster(&"drought", id, 3.0)
+		for t in 40:
+			# Its people have a fear of their own already, well short of the line.
+			GameState.world.global_monster_threat_level = 0.6
+			# The realm feeds its own, so hunger here is hunger everywhere.
+			for other in GameState.world.settlements:
+				_at(other).food_stock = 0.0 if how == "struck and starving" else 5000.0
+			if how == "struck and starving":
+				GameState.world.global_harvest_modifier = 0.0
+			GameState.step_resources(SimClock.current_tick + 1)
+		reached[how] = _at(id).unrest
+	check(float(reached["struck"]) > float(reached["untouched"]) + 0.05,
+		"a tense place should be brought nearer the line: %s" % reached)
+	check(float(reached["struck"]) < Incidents.UPRISING_UNREST, "but not over it while it is fed: %s" % reached)
+	check_gt(float(reached["struck and starving"]), Incidents.UPRISING_UNREST, "hunger does take it over")
+
+
+func _check_pressure_is_a_share() -> void:
+	var id := _world()
+	var towns := float(GameState.world.settlements.size())
+	var before := GameState.world.recent_disaster_pressure
+	GodPowerAPI.trigger_disaster(&"drought", id, 1.0)
+	check_near(GameState.world.recent_disaster_pressure - before, 1.0 / towns, 0.0001,
+		"one place's calamity weighs one place's share")
+	SimTestHarness.advance(10)
+	check(GameState.world.peak_disaster_magnitude <= 1.0 / towns + 0.0001 \
+		and GameState.world.peak_disaster_magnitude > 0.0, "and so does its magnitude")
+	before = GameState.world.recent_disaster_pressure
+	GodPowerAPI.trigger_disaster(&"drought", &"", 1.0)
+	check_near(GameState.world.recent_disaster_pressure - before, 1.0, 0.0001,
+		"a world-wide one weighs what it always did")
+
+
+func _check_the_door() -> void:
+	_world()
+	var before := HistoryLog.total_recorded
+	check(GodPowerAPI.trigger_disaster(&"drought", &"no_such_place", 1.0) == null,
+		"a place that does not exist should be refused")
+	check_eq(HistoryLog.total_recorded, before, "and leave nothing in the record")
+	check(GameState.world.active_disasters.is_empty(), "or in the world")
+
+
+func _check_the_record() -> void:
+	for definition in GodPowerAPI.available_disasters():
+		var id := _world()
+		var e := GodPowerAPI.trigger_disaster(definition.definition_id, id, 1.0)
+		check(definition.targeted, "%s should be able to be aimed" % definition.display_name)
+		check(e.description.begins_with(_at(id).display_name),
+			"%s should be told of the place: %s" % [definition.display_name, e.description])
+		check(not e.description.contains("世界") and not e.description.contains("{"),
+			"and of nowhere else: %s" % e.description)
+		check_eq(LandRecord.place_of(e), id, "the record should say where")
+		check(LandRecord.events_at(id, 3).has(e), "and the place should remember it")
+		var item := NewsFeed.classify(e)
+		check_eq(NewsFeed.focus_of(item).get("settlement"), id, "the headline should lead there")
+		e = GodPowerAPI.trigger_disaster(definition.definition_id, &"", 1.0)
+		check(e.description.contains("世界"), "without a place it is still the world's")
+		check(not e.payload.has("target_settlement_id"), "and its record is what it was")
+	# It ends when it said it would.
+	var id := _world()
+	GodPowerAPI.trigger_disaster(&"wildfire", id, 1.0)
+	SimTestHarness.advance(ContentRegistry.get_disaster(&"wildfire").duration_ticks + 1)
+	check(GameState.world.active_disasters.is_empty(), "a fire should burn out in its time")
+
+
+## Told by the name of the place, once however often it was struck, and never as
+## something that befell the world or that names the age.
+func _check_the_era_book() -> void:
+	var id := _world()
+	EraBook._cache.clear()
+	for i in 2:
+		GodPowerAPI.trigger_disaster(&"drought", id, 1.0)
+	var lines: Array = EraBook.chapter(EraBook.current_index())["lines"]
+	var said := "%sの干魃があった" % _at(id).display_name
+	check(lines.has(said), "the age should tell of it: %s" % [lines])
+	check(not "".join(lines).contains("世を襲った"), "and not as the world's: %s" % [lines])
+	EraBook._cache.clear()
+	GodPowerAPI.trigger_disaster(&"plague", &"", 1.0)
+	lines = EraBook.chapter(EraBook.current_index())["lines"]
+	check("".join(lines).contains("世を襲った"), "a world-wide one still is: %s" % [lines])
+	EraBook._cache.clear()
+
+
+func _check_oracle() -> void:
+	var id := _world()
+	var ids := GameState.world.settlements.keys()
+	var other: StringName = ids[0] if ids[0] != id else ids[1]
+	var third: StringName = ids[2] if ids[2] != id and ids[2] != other else ids[3]
+	for definition: StringName in Oracle.CALAMITY_COST:
+		var share := float(Oracle.REGIONAL_COST[definition]) / float(Oracle.CALAMITY_COST[definition])
+		check_near(share, 0.6, 0.02, "%s on one place should cost six tenths" % definition)
+
+	Oracle.might = 10.0
+	check(Oracle.why_not_upon(&"drought", id).contains("足りない"), "too little might should be said")
+	check(not Oracle.call_down_upon(&"drought", id), "and refused")
+	check_near(Oracle.might, 10.0, 0.0001, "a refusal costs nothing")
+	check(GameState.world.active_disasters.is_empty(), "and does nothing")
+
+	Oracle.might = 100.0
+	check(Oracle.call_down_upon(&"drought", id), "with might enough it should be called down")
+	check_near(Oracle.might, 82.0, 0.0001, "at its price")
+	check(not Oracle.why_not_upon(&"drought", id).is_empty(), "not twice on the same place")
+	check(not Oracle.call_down_upon(&"drought", id), "however it is asked")
+	check(Oracle.call_down_upon(&"plague", other), "a second place can be struck")
+	var why := Oracle.why_not_upon(&"wildfire", third)
+	check(why.contains(_at(id).display_name) and why.contains(_at(other).display_name),
+		"a third is refused, by the names of the two: %s" % why)
+	check(not Oracle.call_down_upon(&"wildfire", third), "and does not happen")
+	Oracle.set_free_mode(true)
+	check(not Oracle.call_down_upon(&"wildfire", third), "nor when calamities are free")
+	SimTestHarness.advance(30)
+	Oracle.might = 0.0
+	check(Oracle.call_down_upon(&"wildfire", third), "once those have ended it can be, for nothing")
+	Oracle.set_free_mode(false)
+	check(Oracle.why_not_upon(&"no_such", id) != "" and Oracle.why_not_upon(&"drought", &"nowhere") != "",
+		"what is not there is refused too")
+	# The world-wide calls are not held to the two places.
+	Oracle.might = 100.0
+	check(Oracle.call_down(&"drought"), "a world-wide call goes by its own rules")
+
+
+func _check_feats() -> void:
+	Oracle.use_annals("user://test_regional_annals.cfg")
+	DirAccess.remove_absolute("user://test_regional_annals.cfg")
+	Oracle.use_annals("user://test_regional_annals.cfg")
+	_world()
+	var ids := GameState.world.settlements.keys()
+	var i := 0
+	for definition: StringName in Oracle.REGIONAL_COST:
+		Oracle.might = 100.0
+		check(Oracle.call_down_upon(definition, ids[i % ids.size()]), "calling %s" % definition)
+		GameState.world.active_disasters.clear()
+		i += 1
+	check(Oracle.is_unlocked("seven_calamities"), "all seven laid on single places are still all seven")
+	check(not Oracle.is_unlocked("wrath"), "but they are not a god's wrath against the world")
+	check_eq(Oracle.last_call_tick, SimClock.current_tick, "and the god has not been idle")
+	for n in 4:
+		Oracle.might = 100.0
+		Oracle.call_down(&"blessed_grove")
+	check(Oracle.is_unlocked("wrath"), "four on the whole world are")
+
+
+## Straight on, or saved and loaded half-way through it: the same world.
+func _check_saved() -> void:
+	var id := _world()
+	Oracle.might = 100.0
+	Oracle.call_down_upon(&"drought", id)
+	SimTestHarness.advance(7)
+	check(SaveManager.save_game(SLOT), "saving under a drought")
+	SimTestHarness.advance(120)
+	var straight := _fingerprint()
+	WorldGenerator.generate(5)
+	check(SaveManager.load_game(SLOT), "loading under it")
+	check_eq(Oracle.regional_running().size(), 1, "the drought should still be running")
+	check_eq(Oracle.regional_running()[0].target_settlement_id, id, "where it was")
+	SimTestHarness.advance(120)
+	check_eq(_fingerprint(), straight, "and go on to the very same world")
+
+
+func _fingerprint() -> String:
+	return var_to_bytes([GameState.to_dict(), RngService.to_dict(), Oracle.to_dict()]) \
+		.hex_encode().sha256_text()
+
+
+func _check_old_save() -> void:
+	var inst := DisasterInstance.from_dict({"definition_id": "drought", "magnitude": 1.0,
+		"start_tick": 3.0, "duration_ticks": 28.0})
+	check_eq(inst.target_settlement_id, &"", "a calamity saved without a place is the world's")

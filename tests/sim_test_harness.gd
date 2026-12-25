@@ -25,17 +25,11 @@ static func eventful_world(world_seed: int, ticks: int) -> void:
 	GodPowerAPI.set_monster_spawn_rate(2.2)
 	advance(int(ticks * 0.25))
 	GodPowerAPI.set_harvest_modifier(0.35)
-	GodPowerAPI.trigger_disaster(&"drought", _first_settlement_id(), 1.5)
+	GodPowerAPI.trigger_disaster(&"drought", &"", 1.5)
 	advance(int(ticks * 0.25))
 	GodPowerAPI.set_harvest_modifier(1.2)
 	GodPowerAPI.set_ore_supply_rate(2.4)
-	GodPowerAPI.trigger_disaster(&"plague", _first_settlement_id(), 1.2)
+	GodPowerAPI.trigger_disaster(&"plague", &"", 1.2)
 	advance(int(ticks * 0.25))
 	GodPowerAPI.set_monster_spawn_rate(0.4)
 	advance(ticks - int(ticks * 0.75))
-
-
-static func _first_settlement_id() -> StringName:
-	for id in GameState.world.settlements:
-		return id
-	return &""

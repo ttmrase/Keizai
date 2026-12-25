@@ -10,7 +10,11 @@ duration_ticks = 36
 effects = {
 "wood": 1.2
 }
+regional_effects = {
+"wood": 1.2
+}
 envelope = 0
 chronicle_template = "{place}の森が{name}となり、木々が豊かに茂った。"
+regional_template = "{place}の木々が見る間に茂り、{name}と呼ばれるようになった。"
 is_benevolent = true
-targeted = false
+targeted = true

@@ -55,6 +55,13 @@ const UNREST_FROM_MONSTERS := 0.55
 ## old one does what it is told slowly.
 const UNREST_FROM_FAITH := 0.34
 const UNREST_ADJUST_RATE := 0.012
+## Where a calamity or a blessing has been called down on one place alone, the
+## mood there moves this many times as fast: at the ordinary pace most of them
+## would be over before anybody had noticed.
+const REGIONAL_MOOD_RATE := 2.5
+## The angriest the hardship of such a calamity can by itself make a place. Below
+## Incidents.UPRISING_UNREST, and it has to stay there.
+const HARDSHIP_CEILING := 0.55
 
 # --- Monsters ---
 const MONSTER_BASE_GROWTH := 0.012

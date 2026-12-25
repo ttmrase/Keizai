@@ -67,6 +67,11 @@ static func _mortality_modifier(burdens: Dictionary = {}) -> float:
 		mod += (0.6 - world.global_harvest_modifier) * 1.2
 		burdens["famine"] = (0.6 - world.global_harvest_modifier) * 1.2
 	for inst in world.active_disasters:
+		# A plague called down on one place takes the people there, who are
+		# numbers. It does not reach for the named: that would be a way to aim at
+		# a family.
+		if inst.target_settlement_id != &"":
+			continue
 		var def := ContentRegistry.get_disaster(inst.definition_id)
 		if def != null and def.effects.has("mortality"):
 			mod += float(def.effects["mortality"]) * inst.magnitude * 0.5

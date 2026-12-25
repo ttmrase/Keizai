@@ -10,7 +10,11 @@ duration_ticks = 24
 effects = {
 "harvest": 0.8
 }
+regional_effects = {
+"harvest": 0.8,
+"relief": 0.2
+}
 envelope = 0
 chronicle_template = "{place}に{name}の年が訪れた。"
 is_benevolent = true
-targeted = false
+targeted = true

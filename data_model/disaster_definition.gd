@@ -17,13 +17,31 @@ enum Envelope { PLATEAU, SPIKE, RAMP }
 @export var display_name: String = ""
 @export var duration_ticks: int = 24
 @export var effects: Dictionary = {}
+## What it does when it is called down on one settlement, and only there. The
+## same multiplicative keys (harvest / ore / wood / mortality), plus three that
+## a single place feels and a whole world does not:
+##   raid     — added to the monster threat this one place lives under, 0..1
+##   hardship — added to what its unrest climbs toward: a calamity that lands on
+##       one valley alone is felt there even where the granaries of the realm
+##       keep the hunger out
+##   relief   — taken off it, the same way
+## Left empty, `effects` is used.
+@export var regional_effects: Dictionary = {}
 @export var envelope: Envelope = Envelope.PLATEAU
 ## Optional hand-authored intensity shape. When set it overrides `envelope`.
 @export var intensity_curve: Curve
 @export var chronicle_template: String = "{name} strikes {place}."
 @export var is_benevolent: bool = false
-## Whether the player must pick a target settlement, or it applies world-wide.
+## How a call on one settlement is told, where the world-wide sentence would read
+## badly with a town's name in it. Empty: `chronicle_template`.
+@export var regional_template: String = ""
+## Whether it may be aimed at one settlement. Called without one it is
+## world-wide, whatever this says.
 @export var targeted: bool = true
+
+
+func effects_upon_one() -> Dictionary:
+	return regional_effects if not regional_effects.is_empty() else effects
 
 
 ## Intensity at 0..1 progress through the disaster's life.

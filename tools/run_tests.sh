@@ -16,7 +16,7 @@ JOBS=3
 OUT="${OUT:-/tmp/keizai-tests}"
 GODOT="${GODOT:-godot}"
 command -v "$GODOT" >/dev/null 2>&1 || GODOT=/opt/godot/godot
-FAST="smoke god_power_boundary power_calculator upheaval disasters oracle touch reachable save_roundtrip shelf determinism indexes"
+FAST="smoke god_power_boundary power_calculator upheaval disasters oracle touch reachable save_roundtrip shelf determinism indexes regional"
 specs=()
 while [ $# -gt 0 ]; do
 	case "$1" in

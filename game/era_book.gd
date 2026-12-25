@@ -119,6 +119,7 @@ static func _empty_tally(index: int) -> Dictionary:
 		"extinctions": [],
 		"calamities": {},
 		"blessings": {},
+		"struck_places": [],
 		"wars": [],
 		"greats": [],
 		"hereditary": [],
@@ -235,7 +236,15 @@ static func _tally(t: Dictionary, e: HistoryEvent) -> void:
 		HistoryEvent.EventType.DISASTER_OCCURRED:
 			var id := String(e.payload.get("definition_id", ""))
 			var def := ContentRegistry.get_disaster(StringName(id))
-			if def != null:
+			# One valley's drought is not the age's: it is told by the place's name,
+			# and names no chapter.
+			if def != null and e.payload.has("target_settlement_id"):
+				var place: SettlementState = GameState.world.settlements.get(
+					StringName(e.payload["target_settlement_id"]))
+				var struck := "%sの%s" % [place.display_name if place != null else "ある地", def.display_name]
+				if not t["struck_places"].has(struck):
+					t["struck_places"].append(struck)
+			elif def != null:
 				var bucket: Dictionary = t["blessings"] if def.is_benevolent else t["calamities"]
 				bucket[id] = int(bucket.get(id, 0)) + 1
 	if moment and t["moments"].size() < MAX_MOMENTS:
@@ -417,6 +426,9 @@ static func _lines(t: Dictionary) -> Array[String]:
 	var kind := _disaster_names(t["blessings"])
 	if not kind.is_empty():
 		lines.append("%sに恵まれた" % "・".join(kind))
+
+	if not t["struck_places"].is_empty():
+		lines.append("%sがあった" % _some(t["struck_places"], "件"))
 
 	if lines.size() <= 1 and t["incidents"].is_empty() and t["house_branches"].is_empty():
 		lines.append("大きな出来事のない、穏やかな時が流れた")

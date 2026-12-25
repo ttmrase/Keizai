@@ -85,7 +85,7 @@ func _ready() -> void:
 	_rows.add_child(_section("世界の理", "つまみを左右になぞって動かす。上げ下げすると、誰かが力を得る"))
 	for i in DIALS.size():
 		_rows.add_child(_dial_card(i))
-	_rows.add_child(_section("災厄と恵み", "二度押すと下る。世界全体に及び、神威を費やす"))
+	_rows.add_child(_section("災厄と恵み", "世界全体に及ぶ。一つの地だけに下すなら、地図でその地を選ぶ"))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 10)
@@ -290,7 +290,7 @@ func _sync_might() -> void:
 	if Oracle.free_mode():
 		_might_value.text = "∞"
 		_might_bar.value = Oracle.MAX_MIGHT
-		_might_note.text = "制約なし：災厄はいくらでも下せる（設定で戻せる）"
+		_might_note.text = "制約なし：災厄に神威はいらない（設定で戻せる）"
 	else:
 		_might_value.text = "%d / %d" % [int(Oracle.might), int(Oracle.MAX_MIGHT)]
 		_might_bar.value = Oracle.might
@@ -653,7 +653,7 @@ func _sync_card(id: StringName) -> void:
 func _remaining(id: StringName) -> int:
 	var left := 0
 	for inst in GameState.world.active_disasters:
-		if inst.definition_id == id:
+		if inst.definition_id == id and inst.target_settlement_id == &"":
 			left = maxi(left, inst.start_tick + inst.duration_ticks - SimClock.current_tick)
 	return left
 
@@ -736,7 +736,7 @@ func _settings_card() -> Control:
 		_sync())
 	rows.add_child(free)
 	var free_note := Label.new()
-	free_note.text = "災厄を神威なしでいくらでも下せるようにする。神託はそのまま。"
+	free_note.text = "災厄を神威なしで下せるようにする。一つの地に下せるのは、やはり同時に二つまで。"
 	free_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	free_note.add_theme_font_size_override("font_size", 13)
 	free_note.add_theme_color_override("font_color", Palette.TEXT_DIM)

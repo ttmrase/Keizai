@@ -37,13 +37,72 @@ uniform vec4 sea : source_color = vec4(0.055, 0.09, 0.12, 1.0);
 uniform vec4 sea_light : source_color = vec4(0.12, 0.19, 0.24, 1.0);
 uniform vec4 gold : source_color = vec4(0.83, 0.65, 0.28, 1.0);
 
-// The calamity in progress, if any: 0 none, 1 drought, 2 plague, 3 fire,
-// 4 monsters, 5 blessing.
+// The world-wide calamity in progress, if any: 0 none, 1 drought, 2 plague,
+// 3 fire, 4 monsters, 5 blessing. And the ones laid on a single region each.
 uniform int fx_kind = 0;
 uniform float fx_strength = 0.0;
+uniform int site_fx_kind[16];
+uniform float site_fx_strength[16];
 
 float noise_at(vec2 uv) {
 	return texture(noise_tex, uv + noise_shift).r;
+}
+
+// A calamity, drawn on the ground it is on. The colour of the ground is what the
+// map is being asked — whose land, which faith, how angry — so a calamity is
+// told in marks on it (cracks, spots, burning lines, shadow) and in light and
+// dark, and leaves the hue alone. `closing` is where the wild comes in from.
+// Two readings of the noise at scales and angles that never line up, so that
+// marks scattered by it do not fall into rows.
+float scattered(vec2 uv, float scale) {
+	vec2 turned = mat2(vec2(0.819, 0.574), vec2(-0.574, 0.819)) * uv;
+	return 0.5 * (noise_at(uv * scale) + noise_at(turned * scale * 0.73 + vec2(0.31, 0.17)));
+}
+
+vec3 struck(vec3 ground, int kind, float strength, vec2 map_uv, float closing) {
+	if (kind == 1) {
+		// Drought: bleached a little, and cracked.
+		float lum = dot(ground, vec3(0.33));
+		ground = mix(ground, vec3(lum) * vec3(1.1, 1.0, 0.86), strength * 0.16);
+		float crack = abs(scattered(map_uv, 11.0) - 0.5);
+		ground *= 1.0 + 0.22 * strength * (1.0 - smoothstep(0.014, 0.045, crack));
+		ground = mix(ground, ink.rgb, (1.0 - smoothstep(0.003, 0.016, crack)) * strength * 0.8);
+	} else if (kind == 2) {
+		// Plague: a shadow that drifts, and sickly spots where it lies.
+		float miasma = smoothstep(0.40, 0.72, noise_at(map_uv * 2.6 + vec2(TIME * 0.02, TIME * 0.013)));
+		ground *= 1.0 - 0.42 * miasma * strength;
+		float spot = scattered(map_uv + vec2(TIME * 0.0006, -TIME * 0.0004), 17.0);
+		ground = mix(ground, vec3(0.56, 0.68, 0.26),
+			smoothstep(0.585, 0.625, spot) * (0.35 + 0.65 * miasma) * strength * 0.6);
+	} else if (kind == 3) {
+		// Fire: burning lines that crawl, scorched behind them, and sparks.
+		float along = abs(noise_at(map_uv * 5.0 + vec2(TIME * 0.012, -TIME * 0.02)) - 0.5);
+		float flick = 0.7 + 0.3 * sin(TIME * 7.0 + map_uv.x * 60.0);
+		ground *= 1.0 - 0.38 * (1.0 - smoothstep(0.02, 0.12, along)) * strength;
+		ground = mix(ground, vec3(1.0, 0.52, 0.14),
+			(1.0 - smoothstep(0.004, 0.026, along)) * strength * 0.9 * flick);
+		float spark = noise_at(map_uv * 40.0 + vec2(TIME * 0.03, -TIME * 0.12));
+		ground += vec3(1.0, 0.6, 0.2) * smoothstep(0.80, 0.92, spark) * strength * 0.8;
+	} else if (kind == 4) {
+		// Monsters: the dark closes in from the edges.
+		float wild = clamp(closing + 0.7 * (noise_at(map_uv * 4.0 + vec2(TIME * 0.03)) - 0.5), 0.0, 1.0);
+		float pulse = 0.8 + 0.2 * sin(TIME * 3.1);
+		ground = mix(ground, vec3(0.10, 0.02, 0.03), wild * strength * 0.72 * pulse);
+	} else if (kind == 5) {
+		// Blessing: gold catches the light here and there.
+		float glint = scattered(map_uv + vec2(sin(TIME * 0.4) * 0.0008, TIME * 0.0006), 29.0);
+		ground += gold.rgb * smoothstep(0.615, 0.67, glint) * strength * (0.5 + 0.2 * sin(TIME * 1.7 + map_uv.y * 30.0));
+		ground *= 1.0 + 0.12 * strength;
+	}
+	return ground;
+}
+
+vec3 colour_of(int kind) {
+	if (kind == 1) { return vec3(0.86, 0.70, 0.42); }
+	if (kind == 2) { return vec3(0.56, 0.68, 0.26); }
+	if (kind == 3) { return vec3(1.0, 0.50, 0.14); }
+	if (kind == 4) { return vec3(0.72, 0.16, 0.16); }
+	return gold.rgb;
 }
 
 void fragment() {
@@ -108,7 +167,7 @@ void fragment() {
 	if (unrest > 0.05) {
 		float breath = 0.55 + 0.45 * sin(TIME * 2.4 + float(nearest) * 1.7);
 		vec3 heat = vec3(0.78, 0.25, 0.16);
-		ground = mix(ground, heat, unrest * 0.32 * breath);
+		ground = mix(ground, heat, unrest * 0.18 * breath);
 		float ember = noise_at(map_uv * 30.0 + vec2(0.0, TIME * 0.05));
 		ground += heat * smoothstep(0.82, 0.95, ember) * unrest * 0.8 * breath;
 	}
@@ -123,33 +182,17 @@ void fragment() {
 	vec3 border_ink = ink.rgb;
 	ground = mix(ground, border_ink, border * 0.85);
 
-	// --- calamities, laid over the whole land.
-	if (fx_kind == 1) {
-		// Drought: the colour drains to dust and the ground cracks.
-		float lum = dot(ground, vec3(0.33));
-		ground = mix(ground, vec3(lum) * vec3(1.18, 1.0, 0.72), fx_strength * 0.7);
-		float crack = abs(noise_at(map_uv * 16.0) - 0.5);
-		ground = mix(ground, ink.rgb, (1.0 - smoothstep(0.0, 0.018, crack)) * fx_strength * 0.6);
-	} else if (fx_kind == 2) {
-		// Plague: a sick green that drifts across the land.
-		float miasma = noise_at(map_uv * 2.6 + vec2(TIME * 0.02, TIME * 0.013));
-		ground = mix(ground, vec3(0.42, 0.55, 0.22), smoothstep(0.45, 0.8, miasma) * fx_strength * 0.55);
-	} else if (fx_kind == 3) {
-		// Fire: an orange glow that flickers, and sparks.
-		float flick = noise_at(map_uv * 5.0 + vec2(0.0, -TIME * 0.08));
-		ground = mix(ground, vec3(0.95, 0.45, 0.12), smoothstep(0.5, 0.9, flick) * fx_strength * 0.6);
-		float spark = noise_at(map_uv * 40.0 + vec2(TIME * 0.03, -TIME * 0.12));
-		ground += vec3(1.0, 0.6, 0.2) * smoothstep(0.9, 0.97, spark) * fx_strength;
-	} else if (fx_kind == 4) {
-		// Monsters: the dark closes in from the wild edges of the world.
-		float wild = smoothstep(0.75, 0.25, field) + 0.25 * (noise_at(map_uv * 4.0 + vec2(TIME * 0.03)) - 0.5);
-		float pulse = 0.65 + 0.35 * sin(TIME * 3.1);
-		ground = mix(ground, vec3(0.32, 0.06, 0.08), clamp(wild, 0.0, 1.0) * fx_strength * 0.75 * pulse);
-	} else if (fx_kind == 5) {
-		// Blessing: gold catches the light here and there.
-		float glint = noise_at(map_uv * 34.0 + vec2(sin(TIME * 0.4) * 0.02, TIME * 0.015));
-		ground += gold.rgb * smoothstep(0.86, 0.95, glint) * fx_strength * 0.9;
-		ground = mix(ground, ground * vec3(1.08, 1.05, 0.9), fx_strength * 0.5);
+	// --- calamities: one over the whole land, and one of its own on any region
+	// the god has pointed at, which is also rimmed so its bounds can be seen.
+	if (fx_kind != 0) {
+		ground = struck(ground, fx_kind, fx_strength, map_uv, smoothstep(0.95, 0.35, field));
+	}
+	if (nearest >= 0 && site_fx_kind[nearest] != 0) {
+		int kind = site_fx_kind[nearest];
+		float strength = site_fx_strength[nearest];
+		ground = struck(ground, kind, strength, map_uv, 1.0 - smoothstep(0.0, 0.15, edge));
+		float rim = smoothstep(0.010, 0.016, edge) * (1.0 - smoothstep(0.022, 0.042, edge));
+		ground = mix(ground, colour_of(kind), rim * strength * (0.62 + 0.18 * sin(TIME * 2.0)));
 	}
 
 	vec3 colour = mix(water, ground, land);

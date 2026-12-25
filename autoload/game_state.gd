@@ -1122,7 +1122,9 @@ func _apply_war_transfer(to_org: Organization, e: HistoryEvent) -> void:
 func _apply_disaster(e: HistoryEvent) -> void:
 	var inst := DisasterInstance.from_dict(e.payload.get("disaster", {}))
 	world.active_disasters.append(inst)
-	world.recent_disaster_pressure += 1.0
+	# One valley's calamity frightens one valley's worth of the world.
+	world.recent_disaster_pressure += 1.0 if inst.target_settlement_id == &"" \
+		else 1.0 / maxf(1.0, float(world.settlements.size()))
 
 
 func _open_tenure(person: NotableIndividual, org: Organization, e: HistoryEvent) -> void:
@@ -1151,7 +1153,8 @@ func step_resources(tick: int) -> void:
 	var total_wealth := 0.0
 	var unrest_weighted := 0.0
 
-	var threat := world.global_monster_threat_level
+	# Only the places a calamity was called down on by name have an entry.
+	var regions: Dictionary = mods.get("regions", {})
 	# A realm feeds its mining towns from its farming ones. Without this, any
 	# region whose industry is not food simply starves to the floor and stays
 	# there, which is not a country so much as eight unrelated villages.
@@ -1159,15 +1162,19 @@ func step_resources(tick: int) -> void:
 	for id in world.settlements:
 		var s: SettlementState = world.settlements[id]
 		var pop := s.population
+		var here: Dictionary = regions.get(id, NOWHERE)
+		var threat: float = minf(1.0, world.global_monster_threat_level + float(here.get("raid", 0.0)))
 
 		# What a region produces depends on what it lives on: a mining valley
 		# yields ore and little food, a farming one the reverse.
 		var ore_gain: float = SimConfig.ORE_YIELD_PER_CAPITA * pop * world.ore_supply_rate \
-			* float(mods.get("ore", 1.0)) * Industry.yield_modifier(s.industry, "ore")
+			* float(mods.get("ore", 1.0)) * Industry.yield_modifier(s.industry, "ore") \
+			* float(here.get("ore", 1.0))
 		var wood_gain: float = SimConfig.WOOD_YIELD_PER_CAPITA * pop * world.wood_supply_rate \
-			* float(mods.get("wood", 1.0)) * Industry.yield_modifier(s.industry, "wood")
+			* float(mods.get("wood", 1.0)) * Industry.yield_modifier(s.industry, "wood") \
+			* float(here.get("wood", 1.0))
 		var food_gain: float = SimConfig.FOOD_YIELD_PER_CAPITA * pop * world.global_harvest_modifier \
-			* Industry.yield_modifier(s.industry, "food")
+			* Industry.yield_modifier(s.industry, "food") * float(here.get("harvest", 1.0))
 		var food_use: float = SimConfig.FOOD_CONSUMPTION_PER_CAPITA * pop
 
 		var ore_use: float = pop * SimConfig.ORE_USE_PER_CAPITA + s.local_ore * SimConfig.STOCK_SPOILAGE
@@ -1193,16 +1200,29 @@ func step_resources(tick: int) -> void:
 		var death_rate: float = SimConfig.BASE_DEATH_RATE \
 			+ SimConfig.STARVATION_DEATH_RATE * starvation_severity \
 			+ SimConfig.MONSTER_RAID_DAMAGE * threat
-		death_rate *= float(mods.get("mortality", 1.0))
+		death_rate *= float(mods.get("mortality", 1.0)) * float(here.get("mortality", 1.0))
 		s.population = clampf(pop * (1.0 + birth_rate - death_rate),
 			SimConfig.MIN_POPULATION, SimConfig.MAX_POPULATION)
 
-		var unrest_target: float = clampf(
-			SimConfig.UNREST_FROM_STARVATION * starvation_severity
-				+ SimConfig.UNREST_FROM_MONSTERS * threat
-				+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s),
-			0.0, 1.0)
-		s.unrest = move_toward(s.unrest, unrest_target, SimConfig.UNREST_ADJUST_RATE)
+		var hardship := float(here.get("hardship", 0.0))
+		var relief := float(here.get("relief", 0.0))
+		var troubles: float = SimConfig.UNREST_FROM_STARVATION * starvation_severity \
+			+ SimConfig.UNREST_FROM_MONSTERS * threat \
+			+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s) \
+			- relief
+		# A calamity laid on one place brings it to the brink of rising and no
+		# further. Past that only its own hunger, fear and quarrels take it, or a
+		# god could choose which house the crowd pulls down.
+		if hardship > 0.0 and troubles < SimConfig.HARDSHIP_CEILING:
+			troubles = minf(troubles + hardship, SimConfig.HARDSHIP_CEILING)
+		var unrest_target: float = clampf(troubles, 0.0, 1.0)
+		# Quicker only the way the calamity or the blessing pulls: a drought does
+		# not hurry a rising town back to calm.
+		var pace := SimConfig.UNREST_ADJUST_RATE
+		if (hardship > relief and unrest_target > s.unrest) \
+				or (relief > hardship and unrest_target < s.unrest):
+			pace *= SimConfig.REGIONAL_MOOD_RATE
+		s.unrest = move_toward(s.unrest, unrest_target, pace)
 
 		total_ore += s.local_ore
 		total_wood += s.local_wood
@@ -1290,6 +1310,10 @@ func _disaster_modifiers(tick: int) -> Dictionary:
 		if def == null:
 			continue
 		var intensity := def.intensity_at(inst.progress(tick)) * inst.magnitude
+		if inst.target_settlement_id != &"":
+			peak = maxf(peak, intensity / maxf(1.0, float(world.settlements.size())))
+			_strike_one_place(mods, inst.target_settlement_id, def, intensity)
+			continue
 		peak = maxf(peak, intensity)
 		for key in def.effects:
 			var effect := float(def.effects[key]) * intensity
@@ -1300,6 +1324,28 @@ func _disaster_modifiers(tick: int) -> Dictionary:
 				mods[key] = float(mods.get(key, 1.0)) * (1.0 + effect)
 	world.peak_disaster_magnitude = peak
 	return mods
+
+
+const NOWHERE := {}
+
+
+## Folds a calamity aimed at one settlement into that settlement's own entry of
+## `mods.regions`, touching nothing the rest of the world reads. Yields and
+## deaths multiply as they do world-wide, never past nothing; what a place feels
+## (raid, hardship, relief) does not pile up — two calamities on one valley are
+## as bad as the worse of them, or the god could drown it by calling twice.
+func _strike_one_place(mods: Dictionary, settlement_id: StringName, def: DisasterDefinition,
+		intensity: float) -> void:
+	var regions: Dictionary = mods.get_or_add("regions", {})
+	var here: Dictionary = regions.get_or_add(settlement_id, {})
+	var effects := def.effects_upon_one()
+	for key: String in effects:
+		var effect := float(effects[key]) * intensity
+		match key:
+			"raid", "hardship", "relief":
+				here[key] = maxf(float(here.get(key, 0.0)), effect)
+			"harvest", "ore", "wood", "mortality":
+				here[key] = float(here.get(key, 1.0)) * maxf(0.0, 1.0 + effect)
 
 
 func _expire_disasters(tick: int) -> void:

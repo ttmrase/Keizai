@@ -31,13 +31,18 @@ func get_dial(dial: StringName) -> float:
 	return GameState.world.get(String(dial))
 
 
-## Starts a disaster (or a blessing). Returns the recorded event, or null if the
-## definition id is unknown.
+## Starts a disaster (or a blessing), on one settlement or, with no target, on
+## the whole world. Returns the recorded event, or null if there is no such
+## calamity or no such place.
 func trigger_disaster(definition_id: StringName, target_settlement_id: StringName = &"",
 		magnitude: float = 1.0) -> HistoryEvent:
 	var def := ContentRegistry.get_disaster(definition_id)
 	if def == null:
 		push_warning("GodPowerAPI: unknown disaster '%s'" % definition_id)
+		return null
+
+	if target_settlement_id != &"" and not GameState.world.settlements.has(target_settlement_id):
+		push_warning("GodPowerAPI: unknown settlement '%s'" % target_settlement_id)
 		return null
 
 	var inst := DisasterInstance.new()
@@ -49,20 +54,21 @@ func trigger_disaster(definition_id: StringName, target_settlement_id: StringNam
 	inst.duration_ticks = def.duration_ticks
 
 	var place := "世界"
+	var template := def.chronicle_template
+	var payload := {"disaster": inst.to_dict(), "definition_id": String(def.definition_id)}
 	if inst.target_settlement_id != &"":
-		var s: SettlementState = GameState.world.settlements.get(inst.target_settlement_id)
-		if s != null:
-			place = s.display_name
-
-	var description := def.chronicle_template \
-		.replace("{name}", def.display_name) \
-		.replace("{place}", place)
+		place = GameState.world.settlements[inst.target_settlement_id].display_name
+		if not def.regional_template.is_empty():
+			template = def.regional_template
+		# Said apart from the instance, so a reader of the record can find where
+		# without knowing how a calamity is stored.
+		payload["target_settlement_id"] = String(inst.target_settlement_id)
 
 	return HistoryLog.emit_event(
 		HistoryEvent.EventType.DISASTER_OCCURRED,
 		SimClock.current_tick,
-		description,
-		{"disaster": inst.to_dict(), "definition_id": String(def.definition_id)})
+		template.replace("{name}", def.display_name).replace("{place}", place),
+		payload)
 
 
 func available_disasters() -> Array[DisasterDefinition]:

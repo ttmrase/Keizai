@@ -1,0 +1,787 @@
+class_name RegionSheet
+extends PanelContainer
+
+## One place, read from the ground up: who holds it, how its people are, what is
+## happening there now, what has happened, and everybody who was ever its lord.
+##
+## It rises from the bottom of the map in three heights. Low, it says how the
+## place stands and leaves the map to be used, so a reader can go from town to
+## town; half and full open what lies behind that. The title strip is the grip:
+## a tap raises it a step, a drag puts it where the finger leaves it.
+##
+## Everything named in it leads there (`focus_requested`, in the shell's terms).
+## It writes nothing.
+
+signal focus_requested(focus: Dictionary)
+signal hand_requested
+signal rename_requested
+signal closed
+## It stands at another height, so the map can keep the town in sight.
+signal height_changed
+
+enum Height { LOW, HALF, FULL }
+
+const HALF_SHARE := 0.62
+## Full height leaves the row of overlay buttons in sight.
+const FULL_LEAVES := 68.0
+const EVENTS_SHOWN := 5
+const LORDS_SHOWN := 6
+## A town's last readings are held against now to say which way it is going: one
+## is kept for each reckoning, and the arrow looks this many back.
+const TREND_SAMPLES := 4
+## How much of itself a number has to move over that time to be worth an arrow.
+const TREND_STEP := 0.04
+const FOOD_FULL_SEASONS := 12.0
+
+var settlement_id: StringName = &""
+
+var _height := Height.LOW
+var _rows: VBoxContainer
+var _head: Control
+var _crest: CrestIcon
+var _title: Label
+var _note: Label
+var _scroll: ScrollContainer
+var _body: VBoxContainer
+var _lord_box: VBoxContainer
+var _meters: Dictionary = {}
+var _now_box: VBoxContainer
+var _hand: Button
+var _more: VBoxContainer
+var _all_lords := false
+var _signature: Array = []
+## The lines that count years — an age, a war, a reign — each to be written again
+## as time goes by without building anything anew.
+var _counting: Array[Callable] = []
+## Something was recorded here since the sheet was last built.
+var _stale := true
+## What the record says of it. Reading it walks centuries of entries, so it is
+## read when the place is opened and when something has happened there since.
+var _lords: Array[Dictionary] = []
+var _events: Array[HistoryEvent] = []
+## settlement id -> its last few readings, oldest first. Kept only while the
+## screen is: it says "rising", which nobody asks of a world just opened.
+var _past: Dictionary = {}
+
+var _grip_from := Vector2(-1, -1)
+var _grip_top := 0.0
+var _dragged := false
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.085, 0.075, 0.06, 0.985)
+	box.border_color = Color(Palette.ACCENT, 0.45)
+	box.border_width_top = 2
+	box.corner_radius_top_left = 18
+	box.corner_radius_top_right = 18
+	box.content_margin_left = 16
+	box.content_margin_right = 16
+	box.content_margin_top = 6
+	box.content_margin_bottom = 0
+	box.shadow_color = Color(0, 0, 0, 0.5)
+	box.shadow_size = 14
+	add_theme_stylebox_override("panel", box)
+
+	_rows = VBoxContainer.new()
+	_rows.add_theme_constant_override("separation", 6)
+	add_child(_rows)
+	_build_head()
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# The bar would lie over the figures at the right edge; rows cut off by the
+	# foot of the screen say well enough that there is more.
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_rows.add_child(_scroll)
+	_body = VBoxContainer.new()
+	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body.add_theme_constant_override("separation", 10)
+	_scroll.add_child(_body)
+	_lord_box = VBoxContainer.new()
+	_body.add_child(_lord_box)
+	_build_meters()
+	_now_box = VBoxContainer.new()
+	_now_box.add_theme_constant_override("separation", 6)
+	_body.add_child(_now_box)
+	_hand = Button.new()
+	_hand.text = "この地に下す"
+	Palette.style_action(_hand, true)
+	_hand.pressed.connect(func(): hand_requested.emit())
+	_body.add_child(_hand)
+	_more = VBoxContainer.new()
+	_more.add_theme_constant_override("separation", 8)
+	_body.add_child(_more)
+
+	EventBus.event_recorded.connect(_on_event)
+	EventBus.power_recalculated.connect(func(_tick: int): remember())
+	get_parent_control().resized.connect(_settle)
+	# How tall "low" is depends on what is in it, which is known once laid out.
+	_body.sort_children.connect(func(): if _height == Height.LOW: _settle(), CONNECT_DEFERRED)
+
+
+# ----------------------------------------------------------------- the outside
+
+func open(id: StringName, height := -1) -> void:
+	if id != settlement_id:
+		settlement_id = id
+		_all_lords = false
+		_stale = true
+		_signature = []
+		_scroll.scroll_vertical = 0
+		if not visible:
+			_height = Height.LOW
+	if height >= 0:
+		_height = clampi(height, Height.LOW, Height.FULL) as Height
+	visible = true
+	refresh()
+	_settle()
+
+
+func close() -> void:
+	settlement_id = &""
+	visible = false
+
+
+func height() -> int:
+	return _height
+
+
+## Where its top edge will stand, for whatever must stay clear of it.
+func top_edge() -> float:
+	return get_parent_control().size.y - _tall()
+
+
+## Another world: what is remembered of the last one means nothing here.
+func forget() -> void:
+	_past.clear()
+	_stale = true
+
+
+## Takes down how every place stands, to be held against later.
+func remember() -> void:
+	for id: StringName in GameState.world.settlements:
+		var list: Array = _past.get_or_add(id, [])
+		list.append(_readings(GameState.world.settlements[id]))
+		if list.size() > TREND_SAMPLES:
+			list.pop_front()
+
+
+func refresh() -> void:
+	var s: SettlementState = GameState.world.settlements.get(settlement_id)
+	if s == null:
+		close()
+		return
+	_title.text = s.display_name
+	_crest.house_id = s.ruling_house_id
+	_note.text = _describe(s)
+	_sync_meters(s)
+	_sync_hand()
+	var signature := _what_it_shows(s)
+	if signature == _signature and not _stale:
+		sync_years()
+		return
+	if _stale or _signature.is_empty() or _signature[1] != signature[1]:
+		_lords = LandRecord.lords_of(s.id)
+		_events = LandRecord.events_at(s.id, EVENTS_SHOWN)
+	_signature = signature
+	_stale = false
+	_counting.clear()
+	_fill_lord(s)
+	_fill_now(s)
+	_fill_more(s)
+
+
+## Everything here that grows older while the sheet stays open.
+func sync_years() -> void:
+	for count in _counting:
+		count.call()
+
+
+## A line of text that counts years, kept true by `sync_years`.
+func _counting_line(says: Callable, font_size: int, colour: Color) -> Label:
+	var label := _line("", font_size, colour)
+	var count := func(): label.text = says.call()
+	count.call()
+	_counting.append(count)
+	return label
+
+
+func _on_event(e: HistoryEvent) -> void:
+	if settlement_id == &"" or not visible:
+		return
+	var s: SettlementState = GameState.world.settlements.get(settlement_id)
+	if s != null and (LandRecord.touches(e, settlement_id) or e.subject_org_id == s.ruling_house_id):
+		_stale = true
+
+
+## Whatever would make the built part of the sheet say something else. It is
+## only built again when this changes: a list remade every season would take the
+## row out from under the finger that is pressing it.
+func _what_it_shows(s: SettlementState) -> Array:
+	var lord := RegionalStanding.local_ruler(s.id)
+	var person: NotableIndividual = lord.get("person")
+	var running: Array = []
+	for inst in _running(s.id):
+		running.append([inst.disaster_id, years_left(inst)])
+	var war := CivilWar.war_of(s.controlling_org_id)
+	return [s.id, s.ruling_house_id, person.person_id if person != null else &"", lord.get("title", ""),
+		s.controlling_org_id, s.religion_id, s.dominant_guild_id, s.faction_lean_id, s.starving,
+		running, war.war_id if war != null else &"", _all_lords]
+
+
+# ------------------------------------------------------------------- the grip
+
+func _build_head() -> void:
+	_head = VBoxContainer.new()
+	_head.add_theme_constant_override("separation", 2)
+	_head.mouse_filter = Control.MOUSE_FILTER_STOP
+	_head.gui_input.connect(_on_grip)
+	_rows.add_child(_head)
+	var bar := Control.new()
+	bar.custom_minimum_size = Vector2(0, 10)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.draw.connect(func():
+		var wide := 64.0
+		bar.draw_rect(Rect2((bar.size.x - wide) * 0.5, 3, wide, 5), Color(Palette.TEXT_MUTED, 0.6)))
+	_head.add_child(bar)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_head.add_child(row)
+	_crest = CrestIcon.make(&"", 46)
+	_crest.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_crest)
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
+	words.add_theme_constant_override("separation", -2)
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(words)
+	_title = _line("", Palette.FONT_HEAD, Palette.ACCENT)
+	words.add_child(_title)
+	_note = _line("", Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+	words.add_child(_note)
+	var rename := _small_button("改名")
+	rename.pressed.connect(func(): rename_requested.emit())
+	row.add_child(rename)
+	var shut := _small_button("閉じる")
+	shut.pressed.connect(func(): closed.emit())
+	row.add_child(shut)
+
+
+func _small_button(text: String) -> Button:
+	var button := Button.new()
+	button.text = text
+	Palette.style_action(button, false)
+	button.custom_minimum_size = Vector2(80, Palette.TOUCH_MIN)
+	button.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
+	return button
+
+
+func _on_grip(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_grip_from = event.global_position
+			_grip_top = offset_top
+			_dragged = false
+			return
+		if _grip_from.x < 0.0:
+			return
+		_grip_from = Vector2(-1, -1)
+		if _dragged:
+			_snap()
+		else:
+			set_height((_height + 1) % (Height.FULL + 1))
+	elif event is InputEventMouseMotion and _grip_from.x >= 0.0:
+		var moved: float = event.global_position.y - _grip_from.y
+		_dragged = _dragged or absf(moved) > Touch.SLOP
+		if _dragged:
+			offset_top = clampf(_grip_top + moved, -_full(), -_head.size.y)
+
+
+## Let go of: to the nearest of the three heights, or away if it was pulled down
+## well below the lowest.
+func _snap() -> void:
+	var tall := -offset_top
+	if tall < _low() * 0.62:
+		closed.emit()
+		return
+	var best := Height.LOW
+	for step: Height in [Height.HALF, Height.FULL]:
+		if absf(_tall(step) - tall) < absf(_tall(best) - tall):
+			best = step
+	set_height(best)
+
+
+func set_height(step: int) -> void:
+	_height = clampi(step, Height.LOW, Height.FULL) as Height
+	if _height == Height.LOW:
+		_scroll.scroll_vertical = 0
+	_settle()
+	height_changed.emit()
+
+
+func _settle() -> void:
+	if not visible or _grip_from.x >= 0.0:
+		return
+	offset_bottom = 0.0
+	offset_top = -_tall()
+
+
+func _tall(step := -1) -> float:
+	match step if step >= 0 else int(_height):
+		Height.HALF:
+			return maxf(_share(HALF_SHARE), minf(_low(), _full()))
+		Height.FULL:
+			return _full()
+	return minf(_low(), _share(HALF_SHARE))
+
+
+func _full() -> float:
+	return get_parent_control().size.y - FULL_LEAVES
+
+
+func _share(of: float) -> float:
+	return get_parent_control().size.y * of
+
+
+## Down to the button that acts on the place, which is all a first look needs.
+func _low() -> float:
+	return _head.get_combined_minimum_size().y + 12.0 + _hand.position.y + _hand.size.y + 14.0
+
+
+# ------------------------------------------------------------------ the lord
+
+func _describe(s: SettlementState) -> String:
+	var parts: Array[String] = ["%sの地" % Industry.label(s.industry)]
+	for realm in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		var seat := CivilWar.capital_of(realm)
+		if seat != null and seat.id == s.id:
+			parts.append("%sの都" % realm.short_name())
+	return "　・　".join(parts)
+
+
+func _fill_lord(s: SettlementState) -> void:
+	_empty(_lord_box)
+	var lord := RegionalStanding.local_ruler(s.id)
+	if lord.is_empty():
+		_lord_box.add_child(_line("この地を治める家はない", Palette.FONT_BODY, Palette.TEXT_MUTED))
+		return
+	var house: Organization = lord["house"]
+	var person: NotableIndividual = lord.get("person")
+	var lords := _lords
+	var since := ""
+	if not lords.is_empty() and int(lords.back()["tick"]) >= 0:
+		since = "%sから（%s）" % [ChronicleText.year(int(lords.back()["tick"])),
+			LandRecord.HOW_LABELS[lords.back()["how"]]] if String(lords.back()["how"]) != "founding" \
+			else "開闢よりの領主"
+	elif not lords.is_empty():
+		since = "いつからかは記録がない"
+	var card := _row_card(func(): focus_requested.emit(
+		{"tab": "lineage", "person": person.person_id} if person != null
+		else {"tab": "lineage", "org": house.org_id}))
+	var row: HBoxContainer = card.get_meta(&"row")
+	if person != null:
+		var face := PortraitIcon.make(person.person_id, 68)
+		face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(face)
+	var words := _words(row)
+	var title: String = lord.get("title", "領主")
+	words.add_child(_counting_line(func() -> String:
+		return "%s　%s　%d歳" % [title, person.full_name, person.age_years(SimClock.current_tick)] \
+			if person != null else "%s　空位" % title, Palette.FONT_BODY + 1, Palette.TEXT))
+	words.add_child(_line("%s　%s" % [house.formal_name(), since], Palette.FONT_CAPTION,
+		Palette.TEXT_MUTED))
+	row.add_child(_arrow())
+	_lord_box.add_child(card)
+
+
+# --------------------------------------------------------------- how it stands
+
+const METERS := [
+	{"id": "people", "label": "人口", "bad_up": false},
+	{"id": "food", "label": "食料", "bad_up": false},
+	{"id": "wealth", "label": "富", "bad_up": false},
+	{"id": "unrest", "label": "不満", "bad_up": true},
+	{"id": "monsters", "label": "魔物", "bad_up": true},
+	{"id": "goods", "label": "鉱石・木材", "bad_up": false},
+]
+
+
+func _build_meters() -> void:
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 18)
+	grid.add_theme_constant_override("v_separation", 8)
+	_body.add_child(grid)
+	for entry: Dictionary in METERS:
+		var cell := VBoxContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_theme_constant_override("separation", 1)
+		grid.add_child(cell)
+		var head := HBoxContainer.new()
+		cell.add_child(head)
+		head.add_child(Palette.label(entry["label"], Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+		var value := Palette.label("", Palette.FONT_BODY, Palette.TEXT)
+		value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		head.add_child(value)
+		var bar := Control.new()
+		bar.custom_minimum_size = Vector2(0, 8)
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.add_child(bar)
+		var meter := {"value": value, "bar": bar, "share": 0.0, "colour": Palette.GOOD}
+		bar.draw.connect(func():
+			bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(1, 1, 1, 0.09))
+			bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * float(meter["share"]), bar.size.y)),
+				meter["colour"]))
+		_meters[entry["id"]] = meter
+
+
+## The numbers a place is watched by, in one line.
+func _readings(s: SettlementState) -> Dictionary:
+	return {"people": s.population, "food": _seasons_of_food(s), "wealth": s.wealth,
+		"unrest": s.unrest, "monsters": _threat_at(s), "goods": s.local_ore + s.local_wood}
+
+
+static func _seasons_of_food(s: SettlementState) -> float:
+	return s.food_stock / maxf(0.01, s.population * SimConfig.FOOD_CONSUMPTION_PER_CAPITA)
+
+
+## The monsters this place lives with: the world's, and any called down on it.
+static func _threat_at(s: SettlementState) -> float:
+	var raid := 0.0
+	for inst in _running(s.id):
+		var def := ContentRegistry.get_disaster(inst.definition_id)
+		if def != null:
+			raid = maxf(raid, float(def.effects_upon_one().get("raid", 0.0))
+				* def.intensity_at(inst.progress(SimClock.current_tick)) * inst.magnitude)
+	return clampf(GameState.world.global_monster_threat_level + raid, 0.0, 1.0)
+
+
+func _sync_meters(s: SettlementState) -> void:
+	var now := _readings(s)
+	var most := {"people": 1.0, "wealth": 1.0, "goods": 1.0}
+	for id: StringName in GameState.world.settlements:
+		var other: SettlementState = GameState.world.settlements[id]
+		most["people"] = maxf(most["people"], other.population)
+		most["wealth"] = maxf(most["wealth"], other.wealth)
+		most["goods"] = maxf(most["goods"], other.local_ore + other.local_wood)
+	for entry: Dictionary in METERS:
+		var key: String = entry["id"]
+		var reading := float(now[key])
+		var share := reading
+		var colour := Palette.HOUSE
+		var text := ""
+		match key:
+			"people":
+				share = reading / float(most[key])
+				text = "%d人" % int(reading)
+			"wealth":
+				share = reading / float(most[key])
+				colour = Palette.ACCENT
+				text = "%d" % int(reading)
+			"goods":
+				share = reading / float(most[key])
+				colour = Palette.GUILD
+				text = "%d・%d" % [int(s.local_ore), int(s.local_wood)]
+			"food":
+				share = reading / FOOD_FULL_SEASONS
+				colour = Palette.severity(1.0 - share)
+				if s.starving:
+					text = "飢饉"
+				elif reading < 1.0:
+					text = "蓄えなし"
+				else:
+					text = "%d季分" % int(reading) if reading < SimConfig.TICKS_PER_YEAR * 2 \
+						else "%d年分" % int(reading / SimConfig.TICKS_PER_YEAR)
+			_:
+				colour = Palette.severity(reading)
+				text = "%d%%" % roundi(reading * 100.0)
+		var meter: Dictionary = _meters[key]
+		meter["share"] = clampf(share, 0.0, 1.0)
+		meter["colour"] = colour
+		(meter["bar"] as Control).queue_redraw()
+		var way := _direction(s.id, key, reading)
+		var value: Label = meter["value"]
+		value.text = text + ["　▼", "", "　▲"][way + 1]
+		var worse: bool = way != 0 and (way > 0) == bool(entry["bad_up"])
+		value.add_theme_color_override("font_color",
+			Palette.DANGER.lightened(0.15) if worse or (key == "food" and s.starving)
+			else (Palette.GOOD if way != 0 else Palette.TEXT))
+
+
+## Up, down or neither, against the oldest reading kept: about ten years back.
+func _direction(id: StringName, key: String, now: float) -> int:
+	var list: Array = _past.get(id, [])
+	if list.size() < 2:
+		return 0
+	var then := float((list[0] as Dictionary)[key])
+	# A share out of one is weighed as it is; an amount against itself.
+	var step := TREND_STEP if key == "unrest" or key == "monsters" \
+		else maxf(1.0, then) * TREND_STEP
+	if now > then + step:
+		return 1
+	return -1 if now < then - step else 0
+
+
+# ------------------------------------------------------------ what is going on
+
+static func _running(id: StringName) -> Array[DisasterInstance]:
+	return Oracle.regional_running().filter(
+		func(inst: DisasterInstance) -> bool: return inst.target_settlement_id == id)
+
+
+## Whole years still to run, and never "0": what is under a year is its last.
+static func years_left(inst: DisasterInstance) -> int:
+	return ceili(float(inst.start_tick + inst.duration_ticks - SimClock.current_tick)
+		/ SimConfig.TICKS_PER_YEAR)
+
+
+static func time_left(inst: DisasterInstance) -> String:
+	var years := years_left(inst)
+	return "あと%d年" % years if years > 1 else "まもなく終わる"
+
+
+func _fill_now(s: SettlementState) -> void:
+	_empty(_now_box)
+	for inst in _running(s.id):
+		var def := ContentRegistry.get_disaster(inst.definition_id)
+		if def == null:
+			continue
+		_now_box.add_child(_now_line(Glyph.DISASTER_GLYPHS.get(def.definition_id, &"sun"),
+			"%s　%s" % [def.display_name, time_left(inst)], _what_it_does(def),
+			Palette.GOOD if def.is_benevolent else Palette.DANGER.lightened(0.15)))
+	if s.starving:
+		_now_box.add_child(_now_line(&"drought", "飢饉",
+			"蓄えが尽き、人が減り、不満がたまっている", Palette.DANGER.lightened(0.15)))
+	var war := CivilWar.war_of(s.controlling_org_id)
+	if war != null:
+		var card := _row_card(func(): focus_requested.emit({"tab": "incidents", "war": war.war_id}))
+		var row: HBoxContainer = card.get_meta(&"row")
+		var other := GameState.get_organization(war.side_b if s.controlling_org_id == war.side_a else war.side_a)
+		var icon := GlyphIcon.make(&"swords", Palette.DANGER.lightened(0.15), 32)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(icon)
+		var words := _words(row)
+		words.add_child(_counting_line(func() -> String:
+			return "戦のさなか　%d年目" % (war.years(SimClock.current_tick) + 1),
+			Palette.FONT_BODY, Palette.DANGER.lightened(0.15)))
+		var fought := 0
+		for battle: Dictionary in war.battles:
+			fought += int(String(battle["settlement_id"]) == String(s.id))
+		words.add_child(_line("相手は%s%s" % [other.formal_name() if other != null else "分かれた国",
+			"。この地で%d度戦った" % fought if fought > 0 else ""],
+			Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+		row.add_child(_arrow())
+		_now_box.add_child(card)
+	_now_box.visible = _now_box.get_child_count() > 0
+
+
+## What the god's hand is doing here, in the words the card promised it in.
+static func _what_it_does(def: DisasterDefinition) -> String:
+	return RegionHandSheet.LINES.get(def.definition_id, "")
+
+
+func _now_line(glyph: StringName, title: String, note: String, colour: Color) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.add_child(GlyphIcon.make(glyph, colour, 34))
+	var words := _words(row)
+	words.add_child(_line(title, Palette.FONT_BODY, colour))
+	words.add_child(_line(note, Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	return row
+
+
+func _sync_hand() -> void:
+	_hand.text = "この地に下す" if Oracle.hands_full().is_empty() \
+		else "この地に下す（神の手はふさがっている）"
+
+
+# ----------------------------------------------------------- what lies behind
+
+func _fill_more(s: SettlementState) -> void:
+	_empty(_more)
+	var ties := GridContainer.new()
+	ties.columns = 2
+	ties.add_theme_constant_override("h_separation", 8)
+	ties.add_theme_constant_override("v_separation", 8)
+	for entry: Array in [["属する国", s.controlling_org_id], ["信仰", s.religion_id],
+			["主なギルド", s.dominant_guild_id], ["この地の声", s.faction_lean_id]]:
+		ties.add_child(_tie(entry[0], GameState.get_organization(entry[1])))
+	_more.add_child(ties)
+
+	_more.add_child(_heading("この地の出来事"))
+	for e in _events:
+		_more.add_child(_event_row(e))
+	if _events.is_empty():
+		_more.add_child(_line("記されるほどのことは、まだ起きていない。", Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+
+	_more.add_child(_heading("土地の物語"))
+	var lords := _lords.duplicate()
+	lords.reverse()
+	var shown := lords.size() if _all_lords else mini(LORDS_SHOWN, lords.size())
+	for i in shown:
+		_more.add_child(_lord_row(lords[i], i == 0))
+	if shown < lords.size():
+		var rest := Button.new()
+		rest.text = "さらに昔の領主　%d代" % (lords.size() - shown)
+		Palette.style_action(rest, false)
+		rest.pressed.connect(func():
+			_all_lords = true
+			refresh())
+		_more.add_child(rest)
+	var end := Control.new()
+	end.custom_minimum_size = Vector2(0, 16)
+	_more.add_child(end)
+
+
+func _tie(label: String, org: Organization) -> Control:
+	var card := _row_card(func(): focus_requested.emit({"tab": "lineage", "org": org.org_id})) \
+		if org != null else _row_card(Callable())
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var row: HBoxContainer = card.get_meta(&"row")
+	var words := _words(row)
+	words.add_child(_line(label, Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	words.add_child(_line(org.formal_name() if org != null else "なし", Palette.FONT_BODY,
+		Heraldry.of_org(org).lightened(0.25) if org != null else Palette.TEXT_MUTED))
+	if org != null:
+		row.add_child(_arrow())
+	return card
+
+
+func _event_row(e: HistoryEvent) -> Control:
+	var focus := {"tab": "chronicle", "event": e.event_id, "settlement": settlement_id}
+	var card := _row_card(func(): focus_requested.emit(focus))
+	var row: HBoxContainer = card.get_meta(&"row")
+	var year := _line(ChronicleText.year_short(e.tick), Palette.FONT_CAPTION, Palette.ACCENT)
+	year.clip_text = false
+	year.custom_minimum_size = Vector2(62, 0)
+	year.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	row.add_child(year)
+	var text := Palette.label(e.description, Palette.FONT_CAPTION + 1, Palette.TEXT)
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.max_lines_visible = 2
+	text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# A label that wraps claims no height until told how wide it is.
+	text.custom_minimum_size = Vector2(0, 50)
+	text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(text)
+	row.add_child(_arrow())
+	return card
+
+
+func _lord_row(lord: Dictionary, current: bool) -> Control:
+	var house := GameState.get_organization(lord["house"])
+	var card := _row_card(func(): focus_requested.emit({"tab": "lineage", "org": house.org_id})) \
+		if house != null else _row_card(Callable())
+	var row: HBoxContainer = card.get_meta(&"row")
+	var arms := CrestIcon.make(lord["house"], 38)
+	arms.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(arms)
+	var words := _words(row)
+	words.add_child(_line(house.formal_name() if house != null else "名の残らない家",
+		Palette.FONT_BODY, Palette.TEXT if current else Palette.TEXT.darkened(0.15)))
+	words.add_child(_counting_line(func() -> String: return lord_line(lord, current),
+		Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	if house != null:
+		row.add_child(_arrow())
+	return card
+
+
+## "225年〜318年（93年）　・　奪取　・　当主5代", as much of it as is known.
+static func lord_line(lord: Dictionary, current: bool) -> String:
+	var parts: Array[String] = []
+	var from := int(lord["tick"])
+	var until := int(lord["until"])
+	if from >= 0:
+		# What a reader gets by taking one printed year from the other.
+		var years := ChronicleText.year_of(SimClock.current_tick if current else maxi(from, until)) \
+			- ChronicleText.year_of(from)
+		parts.append("%s〜%s" % [ChronicleText.year(from), "" if current
+			else (ChronicleText.year(until) if until >= 0 else "？")])
+		if current or until >= 0:
+			parts[0] += "（%d年）" % years
+	elif current:
+		parts.append("いまの領主")
+	elif until >= 0:
+		parts.append("〜%s" % ChronicleText.year(until))
+	var from_house := GameState.get_organization(lord["from"])
+	var how: String = LandRecord.HOW_LABELS[lord["how"]]
+	parts.append("%sから%s" % [from_house.short_name(), how] if from_house != null else how)
+	if int(lord["heads"]) > 1:
+		parts.append("当主%d代" % int(lord["heads"]))
+	return "　・　".join(parts)
+
+
+# ------------------------------------------------------------------- the parts
+
+func _heading(text: String) -> Control:
+	var box := MarginContainer.new()
+	box.add_theme_constant_override("margin_top", 8)
+	box.add_child(Palette.label(text, Palette.FONT_TITLE - 2, Palette.ACCENT))
+	return box
+
+
+## A row that leads somewhere when tapped, and only when it has somewhere to
+## lead. What goes in it is added to its `row` meta.
+func _row_card(on_tap: Callable) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
+	var box := StyleBoxFlat.new()
+	box.bg_color = Palette.PANEL_RAISED if on_tap.is_valid() else Color(Palette.PANEL_RAISED, 0.4)
+	box.set_corner_radius_all(10)
+	box.content_margin_left = 12
+	box.content_margin_right = 10
+	box.content_margin_top = 6
+	box.content_margin_bottom = 6
+	card.add_theme_stylebox_override("panel", box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(row)
+	card.set_meta(&"row", row)
+	if on_tap.is_valid():
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card.gui_input.connect(func(event: InputEvent):
+			if Touch.tapped(card, event):
+				on_tap.call())
+	else:
+		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return card
+
+
+static func _words(row: HBoxContainer) -> VBoxContainer:
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
+	words.add_theme_constant_override("separation", -1)
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(words)
+	return words
+
+
+static func _arrow() -> Control:
+	var arrow := GlyphIcon.make(&"play", Palette.TEXT_DIM, 14)
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return arrow
+
+
+static func _line(text: String, font_size: int, colour: Color) -> Label:
+	var label := Palette.label(text, font_size, colour)
+	label.clip_text = true
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return label
+
+
+static func _empty(box: Container) -> void:
+	for child in box.get_children():
+		box.remove_child(child)
+		child.queue_free()

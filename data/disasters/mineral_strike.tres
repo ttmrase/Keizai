@@ -10,7 +10,11 @@ duration_ticks = 40
 effects = {
 "ore": 1.5
 }
+regional_effects = {
+"ore": 1.5
+}
 envelope = 0
 chronicle_template = "{place}で{name}があった。"
+regional_template = "{place}で大きな鉱脈が見つかり、人が集まりはじめた。"
 is_benevolent = true
-targeted = false
+targeted = true

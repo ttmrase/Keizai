@@ -28,6 +28,16 @@ static func create() -> ShaderMaterial:
 	return material
 
 
+## The two arrays the shader keeps per region for a calamity aimed at it alone,
+## with nothing aimed at any.
+static func no_calamity() -> Array:
+	var kinds := PackedInt32Array()
+	var strengths := PackedFloat32Array()
+	kinds.resize(16)
+	strengths.resize(16)
+	return [kinds, strengths]
+
+
 ## Every town at its place, each region in the colours of the family holding it.
 static func feed_world(material: ShaderMaterial, map_size: Vector2) -> void:
 	var ids: Array[StringName] = []
@@ -52,6 +62,8 @@ static func feed_world(material: ShaderMaterial, map_size: Vector2) -> void:
 	material.set_shader_parameter("site_tint", tints)
 	material.set_shader_parameter("site_unrest", unrest)
 	material.set_shader_parameter("selected_site", -1)
+	material.set_shader_parameter("site_fx_kind", no_calamity()[0])
+	material.set_shader_parameter("site_fx_strength", no_calamity()[1])
 	material.set_shader_parameter("map_size", map_size)
 	material.set_shader_parameter("aspect", Vector2(1.0, map_size.y / map_size.x))
 	var s := float(GameState.world.seed % 9973) / 9973.0

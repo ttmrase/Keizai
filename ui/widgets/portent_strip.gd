@@ -8,12 +8,19 @@ extends PanelContainer
 ## says who holds what. This is what gives it a pulse: the prophecy that has
 ## eleven years left, the capital about to be taken, the old king. It is also
 ## where a new god is told the one thing worth doing first.
+##
+## A tap goes to what was showing when the finger came down; a swipe sideways
+## turns to the next or the one before; the count at the end opens them all.
 
 signal chosen(item: Dictionary)
+signal list_requested
 
 ## How many of the most pressing are shown in turn, and for how long each.
 const SHOWN := 4
-const TURN_SECONDS := 4.5
+const TURN_SECONDS := 7.0
+## Somebody who has just touched it is reading it.
+const HELD_SECONDS := 10.0
+const SWIPE := 48.0
 
 var _items: Array[Dictionary] = []
 var _index := 0
@@ -22,7 +29,11 @@ var _icon: GlyphIcon
 var _label: Label
 var _title: Label
 var _sub: Label
-var _dots: Control
+var _count: Label
+var _count_box: Control
+var _pressed_at := Vector2(-1, -1)
+var _pressed_item: Dictionary = {}
+var _turning: Tween
 var _box: StyleBoxFlat
 
 
@@ -57,21 +68,31 @@ func _ready() -> void:
 	head.add_theme_constant_override("separation", 8)
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	words.add_child(head)
-	_label = _line(13, Palette.ACCENT)
+	_label = _line(Palette.FONT_CAPTION, Palette.ACCENT)
 	# The kind of portent is one short word and is never cut short.
 	_label.clip_text = false
 	_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	head.add_child(_label)
-	_title = _line(17, Palette.TEXT)
+	_title = _line(Palette.FONT_BODY + 1, Palette.TEXT)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(_title)
-	_sub = _line(13, Palette.TEXT_MUTED)
+	_sub = _line(Palette.FONT_CAPTION, Palette.TEXT_MUTED)
 	words.add_child(_sub)
-	_dots = Control.new()
-	_dots.custom_minimum_size = Vector2(16, 0)
-	_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_dots.draw.connect(_draw_dots)
-	row.add_child(_dots)
+	# "2/4", and that there is more behind it.
+	_count_box = HBoxContainer.new()
+	_count_box.custom_minimum_size = Vector2(60, 0)
+	(_count_box as HBoxContainer).alignment = BoxContainer.ALIGNMENT_END
+	_count_box.add_theme_constant_override("separation", 5)
+	_count_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_count_box)
+	_count = Palette.label("", Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+	_count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_count_box.add_child(_count)
+	var arrow := GlyphIcon.make(&"play", Palette.TEXT_MUTED, 16)
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_count_box.add_child(arrow)
+	custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
 
 	gui_input.connect(_on_input)
 	EventBus.power_recalculated.connect(func(_t): if is_visible_in_tree(): refresh())
@@ -104,17 +125,25 @@ func refresh() -> void:
 
 
 func _process(delta: float) -> void:
-	if _items.size() <= 1 or not is_visible_in_tree():
+	if _items.size() <= 1 or not is_visible_in_tree() or _pressed_at.x >= 0.0:
 		return
 	_since += delta
 	if _since < TURN_SECONDS:
 		return
+	_turn(1)
+
+
+func _turn(by: int) -> void:
+	if _items.size() <= 1:
+		return
 	_since = 0.0
-	_index = (_index + 1) % _items.size()
-	var tween := create_tween()
-	tween.tween_property(self, "modulate:a", 0.0, 0.12)
-	tween.tween_callback(_show)
-	tween.tween_property(self, "modulate:a", 1.0, 0.18)
+	_index = posmod(_index + by, _items.size())
+	if _turning != null:
+		_turning.kill()
+	_turning = create_tween()
+	_turning.tween_property(self, "modulate:a", 0.0, 0.12)
+	_turning.tween_callback(_show)
+	_turning.tween_property(self, "modulate:a", 1.0, 0.18)
 
 
 func _show() -> void:
@@ -129,20 +158,72 @@ func _show() -> void:
 	_title.text = item["title"]
 	_sub.text = item["sub"]
 	_box.border_color = Color(colour, 0.8)
-	_dots.queue_redraw()
-
-
-func _draw_dots() -> void:
-	if _items.size() <= 1:
-		Glyph.draw(_dots, &"play", _dots.size * 0.5, 10, Palette.TEXT_DIM)
-		return
-	var gap := 8.0
-	var top := _dots.size.y * 0.5 - gap * float(_items.size() - 1) * 0.5
-	for i in _items.size():
-		_dots.draw_circle(Vector2(_dots.size.x * 0.5, top + gap * i), 2.5,
-			Palette.ACCENT if i == _index else Color(1, 1, 1, 0.22))
+	_count.text = "%d/%d" % [_index + 1, _items.size()] if _items.size() > 1 else ""
 
 
 func _on_input(event: InputEvent) -> void:
-	if Touch.tapped(self, event) and _index < _items.size():
-		chosen.emit(_items[_index])
+	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	if event.pressed:
+		_pressed_at = event.global_position
+		# What is meant is what was being read, whatever turns up meanwhile.
+		_pressed_item = _items[_index] if _index < _items.size() else {}
+		return
+	if _pressed_at.x < 0.0:
+		return
+	var moved: Vector2 = event.global_position - _pressed_at
+	_pressed_at = Vector2(-1, -1)
+	if absf(moved.x) >= SWIPE and absf(moved.x) > absf(moved.y) * 1.5:
+		_turn(-1 if moved.x > 0.0 else 1)
+	elif moved.length() <= Touch.SLOP:
+		if _items.size() > 1 and _count_box.get_global_rect().grow(8).has_point(event.global_position):
+			list_requested.emit()
+		elif not _pressed_item.is_empty():
+			chosen.emit(_pressed_item)
+	# Left alone for a while after it has been touched.
+	_since = TURN_SECONDS - HELD_SECONDS
+
+
+## Everything that is brewing, one under another, most pressing first.
+func open_list(host: Control) -> Sheet:
+	var sheet := Sheet.open(host, "兆し", "いま起きそうなこと。差し迫ったものほど上。")
+	sheet.keep_low(0.3)
+	for item in Portents.current(SimClock.current_tick):
+		sheet.body.add_child(_list_row(item, sheet))
+	return sheet
+
+
+func _list_row(item: Dictionary, sheet: Sheet) -> Control:
+	var colour: Color = item["colour"]
+	var card := PanelContainer.new()
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.custom_minimum_size = Vector2(0, 84)
+	var box := StyleBoxFlat.new()
+	box.bg_color = Palette.PANEL_RAISED
+	box.border_color = Color(colour, 0.8)
+	box.border_width_left = 4
+	box.set_corner_radius_all(10)
+	box.set_content_margin_all(12)
+	card.add_theme_stylebox_override("panel", box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(row)
+	var icon := GlyphIcon.make(item["glyph"], colour, 32)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(icon)
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(words)
+	for entry: Array in [["%s　%s" % [item["label"], item["title"]], Palette.FONT_BODY, Palette.TEXT],
+			[item["sub"], Palette.FONT_CAPTION, Palette.TEXT_MUTED]]:
+		var line := Palette.label(entry[0], entry[1], entry[2])
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		words.add_child(line)
+	card.gui_input.connect(func(event: InputEvent):
+		if Touch.tapped(card, event):
+			sheet.close()
+			chosen.emit(item))
+	return card

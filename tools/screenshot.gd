@@ -290,6 +290,7 @@ func _ready() -> void:
 	await _settle()
 	await _capture("%s/map_detail.png" % _out_dir)
 
+	await _capture_region(map)
 	await _capture_shell(shell)
 	await _capture_uji(shell)
 	await _capture_portraits(shell)
@@ -419,6 +420,43 @@ func _capture_chronicle(shell: Control) -> void:
 	GameState.world.annals = rows
 	page.open_mode(&"turning")
 	await _settle()
+
+
+## One place read whole, the seven to lay on it — asked, armed and refused — and
+## what two of them look like on the map.
+func _capture_region(map: Control) -> void:
+	GameState.world.active_disasters.clear()
+	var might := Oracle.might
+	Oracle.might = 100.0
+	map._open_town(map._order[2], RegionSheet.Height.FULL)
+	await _settle()
+	await _capture("%s/region_full.png" % _out_dir)
+	map._open_hand()
+	map._hand.press(&"drought")
+	for i in 14:
+		await get_tree().process_frame
+	await _capture("%s/region_hand.png" % _out_dir)
+	map._hand.sheet.close()
+	Oracle.call_down_upon(&"drought", map._order[2])
+	Oracle.call_down_upon(&"wildfire", map._order[5])
+	map._open_town(map._order[0])
+	map._open_hand()
+	for i in 14:
+		await get_tree().process_frame
+	await _capture("%s/region_refused.png" % _out_dir)
+	map._hand.sheet.close()
+	map._open_town(map._order[2], RegionSheet.Height.LOW)
+	for i in 70:
+		await get_tree().process_frame
+	await _capture("%s/region_struck.png" % _out_dir)
+	map._close_detail()
+	map._frame_world()
+	map._on_overlay(2)
+	await _settle()
+	await _capture("%s/map_struck_realm.png" % _out_dir)
+	map._on_overlay(0)
+	GameState.world.active_disasters.clear()
+	Oracle.might = might
 
 
 ## The frame around the screens: the clock running ahead and what it stops on,

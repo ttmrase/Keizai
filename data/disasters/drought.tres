@@ -10,7 +10,11 @@ duration_ticks = 28
 effects = {
 "harvest": -0.65
 }
+regional_effects = {
+"harvest": -0.9,
+"hardship": 0.5
+}
 envelope = 0
 chronicle_template = "{place}を{name}が襲い、畑が干上がった。"
 is_benevolent = false
-targeted = false
+targeted = true
