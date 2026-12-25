@@ -45,6 +45,8 @@ var _banner: Control
 ## Where the banner that is open keeps its text, so a rupture that brings down
 ## a regime in the same season reads as one story rather than two banners.
 var _banner_rows: VBoxContainer
+## What the banner that is open is called, so what follows does not say it again.
+var _banner_name := ""
 ## The speed the reader was watching at before a rupture stopped the clock.
 var _resume_speed := 0.0
 ## What a seek stopped for: everything of that weight in the season it ended on.
@@ -324,8 +326,8 @@ static func classify(e: HistoryEvent) -> Dictionary:
 
 static func _item(e: HistoryEvent, weight: int, label: String, colour: Color,
 		glyph: StringName, tab: String) -> Dictionary:
-	return {"weight": weight, "label": label, "colour": colour, "glyph": glyph,
-		"tab": tab, "text": e.description, "subject": subject_of(e),
+	return {"weight": weight, "label": label, "name": EventNames.of_event(e), "colour": colour,
+		"glyph": glyph, "tab": tab, "text": e.description, "subject": subject_of(e),
 		"year": int(e.tick / SimConfig.TICKS_PER_YEAR), "source": e}
 
 
@@ -404,13 +406,21 @@ func _show_banner(item: Dictionary) -> void:
 	var titles := VBoxContainer.new()
 	titles.add_theme_constant_override("separation", 0)
 	var kicker := Label.new()
+	# What it is called, if it is called anything, with what it was above it.
+	var name := String(item.get("name", ""))
+	_banner_name = name
 	kicker.text = item.get("kicker", "%s　歴史が動いた" % ChronicleText.year_label(item["year"]))
+	if name != "":
+		kicker.text = "%s　%s" % [kicker.text.get_slice("　", 0), item["label"]]
 	kicker.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
 	kicker.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 	titles.add_child(kicker)
 	var title := Label.new()
-	title.text = item["label"]
-	title.add_theme_font_size_override("font_size", 40)
+	title.text = name if name != "" else item["label"]
+	title.add_theme_font_size_override("font_size", 40 if title.text.length() <= 11 else 30)
+	if title.text.length() > 15:
+		title.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		title.custom_minimum_size.x = 440.0
 	title.add_theme_color_override("font_color", item["colour"].lightened(0.15))
 	titles.add_child(title)
 	top.add_child(titles)
@@ -493,7 +503,9 @@ func _follow_up(item: Dictionary) -> void:
 	icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	line.add_child(icon)
 	var text := Label.new()
-	text.text = "%s　%s" % [item["label"], item["text"]]
+	var name := String(item.get("name", ""))
+	text.text = "%s　%s%s" % [item["label"], name + "　" if name != "" and name != _banner_name
+		else "", item["text"]]
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.add_theme_font_size_override("font_size", Palette.FONT_BODY)

@@ -355,6 +355,7 @@ func _ready() -> void:
 	await _capture_portraits(shell)
 	await _capture_greats(shell)
 	await _capture_offices_quarrels_doctrines(shell)
+	await _capture_sagas(shell)
 	await _capture_war(shell)
 	await _capture_worlds(shell, frame, margins)
 
@@ -598,6 +599,38 @@ func _capture_offices_quarrels_doctrines(shell: Control) -> void:
 	await _capture("%s/incidents_intrigue.png" % _out_dir)
 
 
+## 因縁: the section on the incidents tab, one of them opened from it, and the
+## same from the relations field.
+func _capture_sagas(shell: Control) -> void:
+	var incidents: Control = shell._screens["incidents"]
+	var longest := {}
+	for saga in Sagas.top(20):
+		if longest.is_empty() or saga["beats"].size() > longest["beats"].size():
+			longest = saga
+	if longest.is_empty():
+		return
+	await _settle()
+	for row in incidents._rows.get_children():
+		if row is VBoxContainer and row.get_child(0) is Label and (row.get_child(0) as Label).text == "因縁":
+			incidents.focus_on({"scroll": int((row as Control).position.y) - 12})
+	for i in 90:
+		await get_tree().process_frame
+	await _capture("%s/incidents_sagas.png" % _out_dir)
+	incidents._open_saga(longest["a"], longest["b"])
+	for i in 20:
+		await get_tree().process_frame
+	await _capture("%s/saga_sheet.png" % _out_dir)
+	for sheet in get_tree().get_nodes_in_group(Sheet.GROUP):
+		(sheet as Sheet)._scroll.scroll_vertical = 100000
+	await _settle()
+	await _capture("%s/saga_sheet_end.png" % _out_dir)
+	shell.go_back()
+	for i in 12:
+		await get_tree().process_frame
+	incidents.focus_on({"scroll": 0})
+	await _settle()
+
+
 ## 戦: a country divided down the middle so the war screens have something to
 ## show — the war section, the front on the map, the status strip — and the
 ## banners that open and close one.
@@ -640,7 +673,9 @@ func _capture_war(shell: Control) -> void:
 		return
 	shell._fx._effects.clear()
 	shell.show_tab("incidents")
-	await _settle()
+	shell._screens["incidents"].focus_on({"war": CivilWar.wars()[0].war_id})
+	for i in 90:
+		await get_tree().process_frame
 	await _capture("%s/incidents_war.png" % _out_dir)
 	shell.show_tab("map")
 	await _settle()

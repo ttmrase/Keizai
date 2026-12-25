@@ -1050,7 +1050,8 @@ static func _consider_suppression(polities: Array[Organization], tick: int,
 			{"action": "suppressed", "doctrine_id": String(d.doctrine_id), "polity": String(home.org_id),
 				"person": String(victim.person_id) if victim != null else "", "fate": fate,
 				"home": String(refuge.org_id) if refuge != null else String(home.org_id),
-				"state": "rising" if refuge != null else "underground"},
+				"state": "rising" if refuge != null else "underground",
+				EventNames.KEY: EventNames.suppression(d, victim, fate)},
 			home.org_id, victim.person_id if victim != null else &"", d.origin_event_id)
 
 

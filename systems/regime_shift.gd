@@ -250,6 +250,11 @@ static func _overturn(polity: Organization, claimant: Dictionary, tick: int) -> 
 	if CivilWar.try_split(polity, claimant, basis, structure, axis_shift, tick):
 		return
 
+	# A fall that a rupture brought about goes by the rupture's name.
+	var name := String(claimant.get(EventNames.KEY, ""))
+	if name == "":
+		name = EventNames.regime_change(polity, winner, String(claimant.get("ground", "")))
+
 	# Blood keeps the throne only where the new order still runs on blood.
 	var deposed := basis != PoliticalSystemAxes.LegitimacyBasis.HEREDITARY
 	var ruler := GameState.get_person(polity.leader_person_id)
@@ -262,7 +267,7 @@ static func _overturn(polity: Organization, claimant: Dictionary, tick: int) -> 
 	# what makes the lineage of a country readable as a lineage at all.
 	if basis != polity.ideology.legitimacy_basis:
 		_refound(polity, winner, basis, structure, axis_shift,
-			String(claimant.get("ground", "")), ruler, tick)
+			String(claimant.get("ground", "")), ruler, tick, name)
 		var patron_of_winner := GameState.get_organization(winner.patron_house_id)
 		if patron_of_winner != null and patron_of_winner.is_active():
 			Retainers.reward_and_punish(patron_of_winner, tick)
@@ -282,6 +287,7 @@ static func _overturn(polity: Organization, claimant: Dictionary, tick: int) -> 
 			"claimant_leader_id": String(winner.leader_person_id),
 			"ground": claimant.get("ground", ""),
 			"legitimacy_cost": 0.0,
+			EventNames.KEY: name,
 		},
 		polity.org_id,
 		polity.leader_person_id,
@@ -307,7 +313,7 @@ static func _overturn(polity: Organization, claimant: Dictionary, tick: int) -> 
 ## the whole thing started as.
 static func _refound(polity: Organization, winner: Organization, basis: int,
 		structure: int, axis_shift: Dictionary, ground: String,
-		ruler: NotableIndividual, tick: int) -> void:
+		ruler: NotableIndividual, tick: int, event_name: String) -> void:
 	var heir := Organization.new()
 	heir.org_id = GameState.mint_org_id()
 	heir.kind = Organization.OrgKind.POLITICAL_SYSTEM
@@ -357,6 +363,7 @@ static func _refound(polity: Organization, winner: Organization, basis: int,
 			# histories to weigh once they know whether what replaced it lasted.
 			"claimant_leader_id": String(winner.leader_person_id),
 			"founder_married_in": false,
+			EventNames.KEY: event_name,
 		},
 		heir.org_id,
 		&"",

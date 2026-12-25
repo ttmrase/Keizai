@@ -51,12 +51,13 @@ static func fate_label(fate: StringName) -> String:
 ##
 ## Called by whoever did the cutting off, after the event that recorded it — not
 ## from inside the record, which is only allowed to apply what already happened.
+## `event_name` is what the quarrel that did it is called, if it is called anything.
 static func settle_outcast(person: NotableIndividual, from_house: Organization,
-		cause: StringName, tick: int) -> StringName:
+		cause: StringName, tick: int, event_name := "") -> StringName:
 	if person == null or not person.is_alive():
 		return &""
 
-	var fate := _recognise(person, from_house, cause, tick)
+	var fate := _recognise(person, from_house, cause, tick, event_name)
 	if fate == &"":
 		fate = _marry_away(person, from_house, tick)
 	if fate == &"":
@@ -72,7 +73,7 @@ static func settle_outcast(person: NotableIndividual, from_house: Organization,
 ## line they found begins in the service of the house that disowned them, which
 ## is the ordinary price of being recognised at all.
 static func _recognise(person: NotableIndividual, from_house: Organization,
-		cause: StringName, tick: int) -> StringName:
+		cause: StringName, tick: int, event_name := "") -> StringName:
 	if from_house == null or not HouseNaming.is_of_the_blood(person, from_house):
 		return &""
 	if _standing_of(person, from_house) < RECOGNITION_STANDING:
@@ -88,7 +89,7 @@ static func _recognise(person: NotableIndividual, from_house: Organization,
 	rule.chronicle_template = "{leader}は{parent}を出されたが、その家格を惜しまれ、{branch}として遇された。"
 	if not SchismResolver.has_room_for_branch(from_house, rule):
 		return &""
-	var branch := SchismResolver.create_branch(from_house, rule, tick, person)
+	var branch := SchismResolver.create_branch(from_house, rule, tick, person, event_name)
 	if branch == null:
 		return &""
 	branch.standing = Organization.Standing.RETAINER

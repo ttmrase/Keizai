@@ -34,7 +34,23 @@ static func forget() -> void:
 	ChronicleText._names_world = null
 	ChronicleText._names_people = -1
 	ChronicleText._bearers = {}
+	EventNames._world = null
+	EventNames._seen = 0
+	EventNames._last = &""
+	EventNames._names = {}
+	EventNames._by_intrigue = {}
+	EventNames._by_battle = {}
+	EventNames._used = {}
 	# What the screens and the history book remember.
+	Sagas._world = null
+	Sagas._seen = 0
+	Sagas._last = &""
+	Sagas._pairs = {}
+	Sagas._within = {}
+	Sagas._heirs = {}
+	Sagas._weights = {}
+	Sagas._asked = {}
+	Sagas._asked_at = []
 	EraBook._cache = {}
 	EraBook._cache_seed = -1
 	PowerHistory.clear()

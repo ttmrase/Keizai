@@ -356,7 +356,8 @@ static func fall_text(person: NotableIndividual, f: Dictionary, with_name := tru
 		what = "%s——%sを解かれる" % [what, Offices.label_of(String(f["office"]), polity)]
 	var why := ""
 	if by != null:
-		why = "（%sとの政争）" % by.formal_name()
+		var name := EventNames.of_intrigue(String(f.get("intrigue", "")))
+		why = "（%sとの%s）" % [by.formal_name(), "政争、" + name if name != "" else "政争"]
 	elif f.has("doctrine"):
 		var d := Doctrines.get_doctrine(StringName(f["doctrine"]))
 		why = "（%sの弾圧）" % d.name if d != null else "（思想の弾圧）"
@@ -399,8 +400,7 @@ func _why_it_branched(org: Organization) -> String:
 		if origin == null or origin.event_type != HistoryEvent.EventType.SCHISM:
 			return ""
 		story = {
-			"label": HousePartition.reason_label(
-				StringName(origin.payload.get("schism_kind", ""))),
+			"label": HousePartition.branch_reason(origin),
 			"reason": String(origin.payload.get("reason", "")),
 			"text": origin.description,
 		}

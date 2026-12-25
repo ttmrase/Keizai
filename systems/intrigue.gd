@@ -123,10 +123,11 @@ static func outcome_label(outcome: String) -> String:
 static func motive_phrase(state: Dictionary) -> String:
 	if String(state.get("motive_kind", "")) == "":
 		return "出世を狙って"
-	var direct := "%sの%s" % [ChronicleText.year(int(state.get("motive_since", 0))),
-		Grudges.kind_label(String(state["motive_kind"]))]
+	var cause := StringName(state.get("motive_cause", ""))
+	var direct := EventNames.dated(cause, int(state.get("motive_since", 0)),
+		Grudges.kind_label(String(state["motive_kind"])))
 	var root := Grudges.root_label(String(state.get("motive_root_kind", "")),
-		int(state.get("motive_root_since", 0)))
+		int(state.get("motive_root_since", 0)), EventNames.root_cause(cause))
 	if root != "" and root != direct:
 		return "%sに始まる遺恨から" % root
 	return "%sの遺恨から" % direct
@@ -642,8 +643,10 @@ static func _resolve(state: Dictionary, polity: Organization, a: Organization,
 			or HouseRank.precedence(loser) >= _top_precedence(polity)
 	var text := ChronicleText.intrigue_ends(state, a, b, pa, pb, outcome,
 		_losses_text(plan, polity, loser, winner, pa if outcome == "backfired" else null, tick) if outcome != "stalemate" else "", tick)
+	var name := EventNames.intrigue(a, b, pa, pb, outcome, plan.has("office"),
+		plan.has("retired"), major)
 	var e := HistoryLog.emit_event(HistoryEvent.EventType.INTRIGUE, tick, text,
-		{"action": "resolve", "id": state["id"], "outcome": outcome, "polity": state["polity"],
+		EventNames.stamped({"action": "resolve", "id": state["id"], "outcome": outcome, "polity": state["polity"],
 			"instigator": state["instigator"], "target": state["target"],
 			"instigator_person": String(pa.person_id) if pa != null else "",
 			"target_person": String(pb.person_id) if pb != null else "",
@@ -654,7 +657,7 @@ static func _resolve(state: Dictionary, polity: Organization, a: Organization,
 			"motive_generations": int(state["motive_generations"]),
 			"motive_root_kind": state["motive_root_kind"],
 			"motive_root_since": int(state["motive_root_since"]),
-			"motive_cause": state["motive_cause"]},
+			"motive_cause": state["motive_cause"]}, name),
 		a.org_id, pa.person_id if pa != null else &"", a.origin_event_id)
 	if outcome != "stalemate":
 		_carry_out(plan, polity, winner, loser, e, tick)

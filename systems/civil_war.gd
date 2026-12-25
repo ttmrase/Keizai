@@ -388,6 +388,7 @@ static func split_country(polity: Organization, claimant: Dictionary, plan: Dict
 	polity.last_fired_tick[&"regime_shift"] = tick
 	polity.last_fired_tick[&"war"] = tick
 
+	var war_name := EventNames.war(rebel, winner, ground, bool(plan.get("forced", false)))
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.SCHISM,
 		tick,
@@ -402,6 +403,7 @@ static func split_country(polity: Organization, claimant: Dictionary, plan: Dict
 			"claimant_org_id": String(winner.org_id),
 			"claimant_leader_id": String(winner.leader_person_id),
 			"founder_married_in": false,
+			EventNames.KEY: war_name,
 		},
 		breakaway.org_id,
 		&"",
@@ -430,6 +432,7 @@ static func split_country(polity: Organization, claimant: Dictionary, plan: Dict
 			},
 			"loyal_share": float(plan.get("share", 0.0)),
 			"claimant_org_id": String(winner.org_id),
+			EventNames.KEY: war_name,
 		},
 		polity.org_id,
 		polity.leader_person_id,
@@ -622,7 +625,7 @@ static func _battle(war: WarState, a: Organization, b: Organization, ratio: floa
 	field.wealth *= 1.0 - BATTLE_WEALTH_LOSS
 	field.unrest = clampf(field.unrest + 0.15, 0.0, 1.0)
 
-	var name := battle_name(field.id)
+	var name := EventNames.battle(field)
 	var text := "%s。%sは%sを破り、%sを手に入れた。" % [name, victor.formal_name(),
 		loser.formal_name(), field.display_name] if taken \
 		else "%s。%sは%sを退けた。" % [name, victor.formal_name(), loser.formal_name()]
@@ -635,6 +638,7 @@ static func _battle(war: WarState, a: Organization, b: Organization, ratio: floa
 			"battle": {"settlement_id": String(field.id), "winner": victor_side, "taken": taken},
 			"settlement_ids": [String(field.id)] if taken else [],
 			"from_org_id": String(loser.org_id),
+			EventNames.KEY: name,
 		},
 		victor.org_id,
 		victor.leader_person_id,
@@ -814,9 +818,8 @@ static func _make_peace(war: WarState, tick: int) -> void:
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.CONFLICT_RESOLVED,
 		tick,
-		"%sと%sは%d年の戦の末に矛を収めた。勝者はなく、国は二つのまま残った。" % [
-			a.formal_name(), b.formal_name(), war.years(tick)],
-		{
+		ChronicleText.war_in_peace(a, b, war.years(tick), EventNames.of_id(war.war_id)),
+		EventNames.stamped({
 			"war_id": String(war.war_id),
 			"outcome": "peace",
 			"side_a": String(war.side_a),
@@ -825,7 +828,7 @@ static func _make_peace(war: WarState, tick: int) -> void:
 			"battles": war.battles.size(),
 			"cause": war.cause,
 			"aftermath": lines,
-		},
+		}, EventNames.of_id(war.war_id)),
 		war.side_a,
 		&"",
 		a.origin_event_id)
@@ -936,8 +939,8 @@ static func _settle_victory(war: WarState, winner_side: String, tick: int) -> vo
 	var ending := HistoryLog.emit_event(
 		HistoryEvent.EventType.CONFLICT_RESOLVED,
 		tick,
-		"%d年の戦が終わった。%s" % [war.years(tick), headline],
-		{
+		ChronicleText.war_over(war.years(tick), EventNames.of_id(war.war_id)) + headline,
+		EventNames.stamped({
 			"war_id": String(war.war_id),
 			"outcome": outcome,
 			"winner": String(winner.org_id),
@@ -956,7 +959,7 @@ static func _settle_victory(war: WarState, winner_side: String, tick: int) -> vo
 			"underdog": _opening_of(war, winner_side) < _opening_of(war,
 				"b" if winner_side == "a" else "a") * 0.85,
 			"aftermath": lines,
-		},
+		}, EventNames.of_id(war.war_id)),
 		winner.org_id,
 		winner.leader_person_id,
 		winner.origin_event_id)
@@ -1236,6 +1239,7 @@ static func _declare_renewal(a: Organization, b: Organization, tick: int) -> voi
 				"house_a": String(ha.org_id) if ha != null else "",
 				"house_b": String(hb.org_id) if hb != null else "",
 			},
+			EventNames.KEY: EventNames.renewed_war(a, b),
 		},
 		a.org_id,
 		a.leader_person_id,

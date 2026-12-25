@@ -758,8 +758,7 @@ static func settle_war_command(war: WarState, winner_side: String, tick: int) ->
 					{"war_id": String(war.war_id), "result": result, "house": String(house.org_id)},
 					"%sは%sの%sとして、%s。" % [ChronicleText.named(person, house.org_id)
 						if person != null else house.formal_name(), polity.formal_name(), label_of(key, polity),
-						{"victory": "戦を勝ちに導いた", "defeat": "敗軍の将となった",
-							"draw": "引き分けの戦を戦い抜いた"}[result]], house.org_id)
+						ChronicleText.commanded(EventNames.of_id(war.war_id), result)], house.org_id)
 				if result == "defeat" and key == "general":
 					_emit(polity, "blemish", key, person.person_id if person != null else &"", tick,
 						{"kind": "defeat", "weight": 0.25, "war_id": String(war.war_id)},

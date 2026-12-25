@@ -90,10 +90,8 @@ static func _build(indices: Array[int]) -> Array[Dictionary]:
 
 	var written := {}
 	for i in needed:
-		var chapter := _write(needed[i], world_seed)
-		if i == current:
-			chapter["complete"] = false
-		else:
+		var chapter := _write(needed[i], world_seed, i != current)
+		if i != current:
 			_cache[i] = chapter
 		written[i] = chapter
 	var out: Array[Dictionary] = []
@@ -112,7 +110,9 @@ static func _empty_tally(index: int) -> Dictionary:
 		"ruler": "",
 		"incidents": [],
 		"regimes": 0,
+		"regime_name": "",
 		"refoundings": [],
+		"refounding_name": "",
 		"house_branches": [],
 		"other_branches": [],
 		"faiths": [],
@@ -124,6 +124,7 @@ static func _empty_tally(index: int) -> Dictionary:
 		"hereditary": [],
 		"regencies": 0,
 		"quarrels": 0,
+		"quarrel_name": "",
 		"falls": [],
 		"doctrines": [],
 		"creeds": [],
@@ -144,7 +145,7 @@ static func _tally(t: Dictionary, e: HistoryEvent) -> void:
 			t["deaths"] += 1
 		HistoryEvent.EventType.INCIDENT:
 			t["incidents"].append([Incidents.label_of(StringName(e.payload.get("incident_kind", ""))),
-				int(e.tick / SimConfig.TICKS_PER_YEAR)])
+				int(e.tick / SimConfig.TICKS_PER_YEAR), EventNames.of_event(e)])
 			moment = true
 		HistoryEvent.EventType.OFFICE:
 			var action := String(e.payload.get("action", ""))
@@ -179,6 +180,8 @@ static func _tally(t: Dictionary, e: HistoryEvent) -> void:
 					if loser != null:
 						t["falls"].append(loser.formal_name())
 				moment = bool(e.payload.get("major", false))
+				if moment and t["quarrel_name"] == "":
+					t["quarrel_name"] = EventNames.of_event(e)
 		HistoryEvent.EventType.GREATNESS:
 			var who := GameState.get_person(e.subject_person_id)
 			t["greats"].append("%s「%s」" % [who.full_name if who != null else "ある者",
@@ -187,18 +190,21 @@ static func _tally(t: Dictionary, e: HistoryEvent) -> void:
 		HistoryEvent.EventType.CONFLICT_DECLARED:
 			if e.payload.has("war"):
 				t["wars"].append([String(e.payload["war"].get("cause", "split")),
-					int(e.tick / SimConfig.TICKS_PER_YEAR)])
+					int(e.tick / SimConfig.TICKS_PER_YEAR), EventNames.of_event(e)])
 				moment = true
 		HistoryEvent.EventType.CONFLICT_RESOLVED:
 			if e.payload.has("war_id"):
 				t["war_ends"].append([String(e.payload.get("outcome", "")),
-					int(e.tick / SimConfig.TICKS_PER_YEAR), int(e.payload.get("years", 0))])
+					int(e.tick / SimConfig.TICKS_PER_YEAR), int(e.payload.get("years", 0)),
+					EventNames.of_event(e)])
 				moment = true
 		HistoryEvent.EventType.POWER_TRANSFER:
 			if e.payload.has("battle"):
 				t["battles"] += 1
 			if bool(e.payload.get("regime_change", false)):
 				t["regimes"] += 1
+				if t["regime_name"] == "":
+					t["regime_name"] = EventNames.of_event(e)
 				moment = true
 		HistoryEvent.EventType.SCHISM:
 			var born: Dictionary = e.payload.get("organization", {})
@@ -206,6 +212,8 @@ static func _tally(t: Dictionary, e: HistoryEvent) -> void:
 			match String(e.payload.get("schism_kind", "")):
 				"refounding":
 					t["refoundings"].append(name)
+					if t["refounding_name"] == "":
+						t["refounding_name"] = EventNames.of_event(e)
 					moment = true
 				"revelation":
 					t["faiths"].append(name)
@@ -241,7 +249,7 @@ static func _is_polity(org_id: StringName) -> bool:
 
 # ------------------------------------------------------------------ writing
 
-static func _write(t: Dictionary, world_seed: int) -> Dictionary:
+static func _write(t: Dictionary, world_seed: int, complete: bool) -> Dictionary:
 	var index: int = t["index"]
 	var theme := _theme(t)
 	var names: Array = TITLES[theme]
@@ -254,6 +262,10 @@ static func _write(t: Dictionary, world_seed: int) -> Dictionary:
 			title = "%sの時代" % String(t["creeds"].back()[0])
 		elif not t["doctrines"].is_empty():
 			title = "%sの時代" % String(t["doctrines"].back())
+	# And one of war or upheaval for the thing it is remembered by, if that has a name.
+	var called := _named_after(t, theme, complete)
+	if called != "":
+		title = called
 	return {
 		"index": index,
 		"number": index + 1,
@@ -265,8 +277,34 @@ static func _write(t: Dictionary, world_seed: int) -> Dictionary:
 		"moments": t["moments"],
 		"births": t["births"],
 		"deaths": t["deaths"],
-		"complete": true,
+		"complete": complete,
 	}
+
+
+## A war or a fallen country names its age from the day it happens. One murder or one
+## rising is only what an age is remembered by once the age is over.
+static func _named_after(t: Dictionary, theme: String, complete: bool) -> String:
+	match theme:
+		"war":
+			for entry: Array in t["wars"]:
+				if entry[2] != "":
+					return "%sの時代" % entry[2]
+			# Begun in the chapter before, which is the one called after it.
+			for entry: Array in t["war_ends"]:
+				if entry[3] != "":
+					return "%sの終わる時代" % entry[3]
+		"fall":
+			if t["refounding_name"] != "":
+				return "%sの時代" % t["refounding_name"]
+		"turmoil":
+			if not complete:
+				return ""
+			for entry: Array in t["incidents"]:
+				if entry[2] != "":
+					return "%sの時代" % entry[2]
+			if t["regime_name"] != "":
+				return "%sの時代" % t["regime_name"]
+	return ""
 
 
 ## What the age was most about. Ruptures outweigh splits, splits outweigh
@@ -322,15 +360,22 @@ static func _lines(t: Dictionary) -> Array[String]:
 		lines.append("%sの治世が続いた" % t["ruler"])
 
 	if not t["refoundings"].is_empty():
-		lines.append("国が倒れ、%sが興った" % "、".join(t["refoundings"]))
+		lines.append("%s国が倒れ、%sが興った" % [ChronicleText.in_event(t["refounding_name"]),
+			"、".join(t["refoundings"])])
+	elif int(t["regimes"]) == 1 and t["regime_name"] != "":
+		lines.append("%s統治のかたちが覆った" % ChronicleText.in_event(t["regime_name"]))
 	elif int(t["regimes"]) > 0:
 		lines.append("統治のかたちが%d度覆った" % t["regimes"])
 
 	for entry in t["wars"]:
-		lines.append("%s（%d年）" % ["休戦が破れ、ふたたび戦が起きた" if entry[0] == "renewal"
-			else "国が二つに割れ、内戦が始まった", entry[1]])
+		var war := String(entry[2])
+		if entry[0] == "renewal":
+			lines.append("休戦が破れ、%s（%d年）" % ["ふたたび戦が起きた" if war == ""
+				else war + "が起きた", entry[1]])
+		else:
+			lines.append("国が二つに割れ、%sが始まった（%d年）" % ["内戦" if war == "" else war, entry[1]])
 	for entry in t["war_ends"]:
-		lines.append("%d年の戦が%sに終わった（%d年）" % [entry[2],
+		lines.append("%sが%sに終わった（%d年）" % [ChronicleText.war_span(entry[2], entry[3]),
 			CivilWar.outcome_label(entry[0]), entry[1]])
 
 	if not t["greats"].is_empty():
@@ -344,14 +389,19 @@ static func _lines(t: Dictionary) -> Array[String]:
 	for entry in t["creeds"].slice(0, 2):
 		lines.append("%sが%sを国是とした" % [entry[1], entry[0]])
 	if int(t["quarrels"]) > 0:
-		lines.append("宮廷で政争が%d度あり%s" % [t["quarrels"],
+		var worst := String(t["quarrel_name"])
+		var held := "宮廷で政争が%d度あり" % t["quarrels"]
+		if worst != "":
+			held = "宮廷で%sが起き" % worst if int(t["quarrels"]) == 1 \
+				else "宮廷で%sをはじめ政争が%d度あり" % [worst, t["quarrels"]]
+		lines.append("%s%s" % [held,
 			"、%sが失脚した" % _some(t["falls"], "家") if not t["falls"].is_empty()
 				else "、いずれも痛み分けに終わった"])
 
 	if not t["incidents"].is_empty():
 		var parts: Array[String] = []
 		for entry in t["incidents"]:
-			parts.append("%s（%d年）" % [entry[0], entry[1]])
+			parts.append("%s（%d年）" % [entry[2] if entry[2] != "" else entry[0], entry[1]])
 		lines.append("%sが起きた" % "・".join(parts))
 
 	if not t["faiths"].is_empty():

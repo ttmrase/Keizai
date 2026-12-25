@@ -55,6 +55,22 @@ const FORBIDDEN := [
 	"Doctrines._birth(",
 	"Doctrines._adopt(",
 	"Doctrines._abandon(",
+	# What happened is named by the world as it happens; a screen reads the name.
+	"EventNames.coin(",
+	"EventNames.again(",
+	"EventNames.war(",
+	"EventNames.renewed_war(",
+	"EventNames.battle(",
+	"EventNames.excommunication(",
+	"EventNames.assassination(",
+	"EventNames.capital_seizure(",
+	"EventNames.uprising(",
+	"EventNames.regime_change(",
+	"EventNames.intrigue(",
+	"EventNames.succession(",
+	"EventNames.revolt(",
+	"EventNames.suppression(",
+	"EventNames.house_divided(",
 ]
 
 ## Anything on GodPowerAPI naming one of these would be a way to command society

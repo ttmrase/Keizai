@@ -157,7 +157,8 @@ static func _try_excommunication(tick: int) -> bool:
 		"%sは%sを破門した。%sの家中は主を失った信徒となり、その所領は騒然となった。" % [
 			faith.display_name, target.formal_name(),
 			head.full_name if head != null else target.formal_name()],
-		{"faith_id": String(faith.org_id), "target_house_id": String(target.org_id)},
+		{"faith_id": String(faith.org_id), "target_house_id": String(target.org_id),
+			EventNames.KEY: EventNames.excommunication(target)},
 		target.org_id, target.leader_person_id)
 	return true
 
@@ -209,11 +210,14 @@ static func _try_assassination(tick: int) -> bool:
 	var victim: NotableIndividual = seat["person"]
 	var body: Organization = seat["org"]
 
+	var name := EventNames.assassination(victim, body)
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.DEATH,
 		tick,
 		"%sの%s%sが凶刃に倒れた。" % [body.formal_name(), seat["title"], ChronicleText.named(victim)],
-		{"assassinated": true, "accused_house_id": String(killer_house.org_id)},
+		{"assassinated": true, "accused_house_id": String(killer_house.org_id),
+			# The house they died in, which their widow's or widower's is not.
+			"house": String(victim.house_org_id), EventNames.KEY: name},
 		body.org_id,
 		victim.person_id,
 		body.origin_event_id)
@@ -232,7 +236,7 @@ static func _try_assassination(tick: int) -> bool:
 			body.formal_name(), ChronicleText.ruler(body, victim), killer_house.formal_name()],
 		{"victim_person_id": String(victim.person_id),
 			"accused_house_id": String(killer_house.org_id),
-			"body_org_id": String(body.org_id)},
+			"body_org_id": String(body.org_id), EventNames.KEY: name},
 		body.org_id, victim.person_id)
 	return true
 
@@ -271,10 +275,11 @@ static func _try_capital_seizure(tick: int) -> bool:
 	var seat := _capital_of(realm)
 	if seat != null:
 		seat.unrest = clampf(seat.unrest + 0.3, 0.0, 1.0)
+	var name := EventNames.capital_seizure(seat)
 	_record(KIND_CAPITAL_SEIZURE, tick,
 		ChronicleText.capital_taken(army,
 			seat.display_name if seat != null else realm.formal_name()),
-		{"army_org_id": String(army.org_id)},
+		{"army_org_id": String(army.org_id), EventNames.KEY: name},
 		realm.org_id, realm.leader_person_id)
 
 	# The state does not survive this. Forced through the ordinary machinery, so
@@ -286,6 +291,7 @@ static func _try_capital_seizure(tick: int) -> bool:
 		"basis": PoliticalSystemAxes.LegitimacyBasis.MILITARY_STRENGTH,
 		"structure": PoliticalSystemAxes.DecisionStructure.AUTOCRATIC,
 		"forced": true,
+		EventNames.KEY: name,
 	}, tick)
 	return true
 
@@ -324,11 +330,12 @@ static func _try_uprising(tick: int) -> bool:
 			servant.loyalty = maxf(0.0, servant.loyalty - 0.35)
 	realm.legitimacy = maxf(0.05, realm.legitimacy - 0.35)
 
+	var name := EventNames.uprising(worst)
 	_record(KIND_UPRISING, tick,
 		"%sを筆頭に、国じゅうが立ち上がった。%sの威令はもはやどこにも届かない。" % [
 			worst.display_name if worst != null else "諸地方", realm.formal_name()],
 		{"worst_settlement": String(worst.id) if worst != null else "",
-			"burning_regions": burning},
+			"burning_regions": burning, EventNames.KEY: name},
 		realm.org_id, realm.leader_person_id)
 
 	var voice := SocialTies.largest_bloc(realm)
@@ -340,6 +347,7 @@ static func _try_uprising(tick: int) -> bool:
 			"basis": PoliticalSystemAxes.LegitimacyBasis.ELECTED,
 			"structure": PoliticalSystemAxes.DecisionStructure.ASSEMBLY,
 			"forced": true,
+			EventNames.KEY: name,
 		}, tick)
 	return true
 

@@ -114,15 +114,27 @@ const HOUSE_WAIT_YEARS := 50
 
 # =================================================================== readers
 
+## Each as the record keeps it, except that `text` calls what they did it in by its
+## name (`_told`): what is kept is the plain account, and what a thing is called is
+## asked of the event itself.
 static func all() -> Array[Dictionary]:
-	return GameState.greats
+	var out: Array[Dictionary] = []
+	for entry in GameState.greats:
+		out.append(_told(entry))
+	return out
+
+
+static func _told(entry: Dictionary) -> Dictionary:
+	var out := entry.duplicate()
+	out["text"] = ChronicleText.citation(entry["field"], entry["text"], entry["basis"])
+	return out
 
 
 static func in_field(field: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for entry in GameState.greats:
 		if entry["field"] == field:
-			out.append(entry)
+			out.append(_told(entry))
 	return out
 
 
@@ -139,7 +151,7 @@ static func entries_of(person_id: StringName) -> Array[Dictionary]:
 	var id := String(person_id)
 	for entry in GameState.greats:
 		if entry["person_id"] == id:
-			out.append(entry)
+			out.append(_told(entry))
 	return out
 
 
@@ -662,7 +674,8 @@ static func _recognise(person: NotableIndividual, field: String, title: String,
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.GREATNESS,
 		tick,
-		"%s%sは「%s」として歴史に名を刻んだ。%s" % [when, ChronicleText.named(person), title, text],
+		"%s%sは「%s」として歴史に名を刻んだ。%s" % [when, ChronicleText.named(person), title,
+			ChronicleText.citation(field, text, ids)],
 		{"field": field, "title": title, "text": text, "basis": ids},
 		house.org_id if house != null else &"",
 		person.person_id,

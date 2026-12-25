@@ -14,8 +14,9 @@ extends RefCounted
 ## Returns null when the society has no room for another institution of this kind.
 ## Every path that creates a branch goes through here — authored rules and
 ## contested successions alike — so this is the one place the ceiling holds.
+## `event_name` is what the quarrel it came out of is called, if it is called anything.
 static func create_branch(parent: Organization, rule: TriggerRule, tick: int,
-		leader_override: NotableIndividual = null) -> Organization:
+		leader_override: NotableIndividual = null, event_name := "") -> Organization:
 	if not has_room_for_branch(parent, rule):
 		return null
 
@@ -116,25 +117,28 @@ static func create_branch(parent: Organization, rule: TriggerRule, tick: int,
 		.replace("{leader}", leader.full_name) \
 		.replace("{reason}", reason)
 
+	var payload := {
+		"organization": branch.to_dict(),
+		"inherited_members": inherited,
+		"inherited_gold": inherited_gold,
+		"schism_kind": String(rule.schism_kind),
+		"rule_id": String(rule.rule_id),
+		"reason": reason,
+		"seceded_settlements": Organization._names_to_strings(seceded),
+		"moved_person_ids": Organization._names_to_strings(moved),
+		# Whether the line that walked out was the family's own blood. Always
+		# should be, for a house — a cadet branch is a family going out of
+		# itself, and anchoring one on somebody who married in renames the
+		# partner whose name it was. Recorded so the suite can say so.
+		"founder_married_in": not HouseNaming.is_of_the_blood(leader, parent),
+	}
+	if event_name != "":
+		payload[EventNames.KEY] = event_name
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.SCHISM,
 		tick,
 		text,
-		{
-			"organization": branch.to_dict(),
-			"inherited_members": inherited,
-			"inherited_gold": inherited_gold,
-			"schism_kind": String(rule.schism_kind),
-			"rule_id": String(rule.rule_id),
-			"reason": reason,
-			"seceded_settlements": Organization._names_to_strings(seceded),
-			"moved_person_ids": Organization._names_to_strings(moved),
-			# Whether the line that walked out was the family's own blood. Always
-			# should be, for a house — a cadet branch is a family going out of
-			# itself, and anchoring one on somebody who married in renames the
-			# partner whose name it was. Recorded so the suite can say so.
-			"founder_married_in": not HouseNaming.is_of_the_blood(leader, parent),
-		},
+		payload,
 		branch.org_id,
 		leader.person_id,
 		parent.origin_event_id)

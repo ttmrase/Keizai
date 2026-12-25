@@ -184,18 +184,18 @@ static func kind_label(kind: String) -> String:
 	return KIND_LABELS.get(kind, "因縁")
 
 
-## "612年の家督争いから" — the first cause, which is the one a family tells.
+## "612年のアデボ騒動から" — the first cause, which is the one a family tells.
 static func why_label(g: Dictionary) -> String:
-	return "%sの%sから" % [ChronicleText.year(int(g.get("since", 0))),
-		kind_label(String(g.get("kind", "")))]
+	return EventNames.dated(StringName(g.get("cause", "")), int(g.get("since", 0)),
+		kind_label(String(g.get("kind", "")))) + "から"
 
 
 ## Where a chain of grudges began: a quarrel at court answered by another one
 ## still goes back to the disputed succession that started it.
-static func root_label(kind: String, since: int) -> String:
+static func root_label(kind: String, since: int, cause: StringName = &"") -> String:
 	if kind == "" or kind == "ambition":
 		return ""
-	return "%sの%s" % [ChronicleText.year(since), kind_label(kind)]
+	return EventNames.dated(cause, since, kind_label(kind))
 
 
 ## How badly, in a word.

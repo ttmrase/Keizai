@@ -262,14 +262,14 @@ static func _try_revolt(house: Organization, tick: int) -> bool:
 		HistoryEvent.EventType.POWER_TRANSFER,
 		tick,
 		ChronicleText.seizure(house, liege, seized, ruined, tick),
-		{
+		EventNames.stamped({
 			"house_rising": true,
 			"seized_settlement": String(seized),
 			"from_house_id": String(liege.org_id),
 			"demote_source": ruined,
 			"reason": "revolt",
 			"legitimacy_cost": 0.12,
-		},
+		}, EventNames.revolt(house, seized, ruined)),
 		house.org_id,
 		house.leader_person_id,
 		house.origin_event_id)

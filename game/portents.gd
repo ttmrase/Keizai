@@ -93,11 +93,12 @@ static func _war(out: Array[Dictionary], tick: int) -> void:
 			continue
 		var leading := a if war.front > 0.0 else b
 		var state := "互角" if absf(war.front) < 0.2 else ("%s優勢" % leading.short_name())
-		out.append(_item("戦", "%s 対 %s　%d年目" % [a.short_name(), b.short_name(),
-				war.years(tick) + 1],
+		var name := EventNames.of_id(war.war_id)
+		out.append(_item("戦", "%s　%d年目" % [name if name != ""
+				else "%s 対 %s" % [a.short_name(), b.short_name()], war.years(tick) + 1],
 			"戦況：%s　・　疲弊 %d%% ／ %d%%" % [state,
 				int(minf(war.exhaustion_a, 1.0) * 100.0), int(minf(war.exhaustion_b, 1.0) * 100.0)],
-			&"swords", Palette.DANGER, 0.95, "incidents"))
+			&"swords", Palette.DANGER, 0.95, "incidents", war.side_a))
 
 
 static func _ruptures(out: Array[Dictionary]) -> void:

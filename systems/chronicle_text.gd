@@ -796,10 +796,32 @@ static func _what_turned(house: Organization, liege: Organization, tick: int) ->
 ## "22年にハロ家の当主をめぐる争いに敗れた", from a grudge or from the state
 ## of a quarrel that carries one.
 static func _dated_why(grudge: Dictionary) -> String:
+	var called := _named_why(grudge)
+	if called != "":
+		return called
 	# Two causes are written to stand alone and do not read on from a date.
 	var why := String(grudge.get("why", "")).replace("戦の後、所領を", "戦後の裁きで所領を") \
 		.replace("と信じている", "という")
 	return "%sに%s" % [year(int(grudge.get("since", 0))), why]
+
+
+## The same where what was done to them has a name: 「22年のハロ家督争いで家長の座を
+## 逃した」.
+static func _named_why(grudge: Dictionary) -> String:
+	var cause := StringName(grudge.get("cause", ""))
+	var name := EventNames.of_id(cause)
+	if name == "":
+		return ""
+	var when := "%sの%s" % [year(int(grudge.get("since", 0))), name]
+	var why := String(grudge.get("why", ""))
+	match String(grudge.get("kind", "")):
+		"succession", "seat":
+			var e := HistoryLog.find_event(cause)
+			var org := GameState.get_organization(e.subject_org_id) if e != null else null
+			return "%sで%sの座を逃した" % [when, org.leadership_title if org != null else "長"]
+		"estate":
+			return "%sの後、%s" % [when, why.trim_prefix("戦の後、")]
+	return "%sで%s" % [when, why.trim_prefix("政争で").replace("と信じている", "という")]
 
 
 ## When a family last lost this county, or -1 if it never held it.
@@ -1171,6 +1193,55 @@ static func overturn(polity: Organization, winner: Organization, ground: String,
 			else "%sの座はかろうじて残された。" % ruler(polity, head)
 	return "%sで政変が起きた。%sが、国の形を書き換えた。%s" \
 		% [polity.formal_name(), claimant(winner, ground), fate]
+
+
+# ====================================================================== wars
+
+## 「7年に及ぶレス岬の乱」, or 「7年の戦」 for one without a name.
+static func war_span(years: int, name: String) -> String:
+	if name == "":
+		return "%d年の戦" % years
+	return "%d年に及ぶ%s" % [years, name] if years > 0 else name
+
+
+## How the line on a war's end opens; who won it follows.
+static func war_over(years: int, name: String) -> String:
+	return "%sが終わった。" % war_span(years, name)
+
+
+static func war_in_peace(a: Organization, b: Organization, years: int, name: String) -> String:
+	return "%sと%sは%sの末に矛を収めた。勝者はなく、国は二つのまま残った。" % [
+		a.formal_name(), b.formal_name(), war_span(years, name)]
+
+
+## What a commander did in it.
+static func commanded(name: String, result: String) -> String:
+	match result:
+		"victory":
+			return "%sを勝ちに導いた" % (name if name != "" else "戦")
+		"defeat":
+			return "%s敗軍の将となった" % in_event(name)
+	return "引き分けに終わった%sを戦い抜いた" % (name if name != "" else "戦")
+
+
+## What one of the great did, from the plain account kept of it, with the event it
+## was done in — the first of its grounds — called by its name.
+static func citation(field: String, text: String, basis: Array) -> String:
+	var ground := HistoryLog.find_event(StringName(basis[0])) if not basis.is_empty() else null
+	var name := EventNames.of_event(ground)
+	if name == "":
+		return text
+	if ground.event_type == HistoryEvent.EventType.CONFLICT_RESOLVED:
+		var years := int(ground.payload.get("years", 0))
+		var plain := war_span(years, "")
+		var called := war_span(years, name)
+		return text.replace("を破る" + plain, "を破って" + called).replace(plain, called)
+	return in_event(name) + text if field == "change" else text
+
+
+## 「レス岬の政変で」, to go before what somebody did in it.
+static func in_event(name: String) -> String:
+	return "%sで" % name if name != "" else ""
 
 
 # ================================================================= doctrines

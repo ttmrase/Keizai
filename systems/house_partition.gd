@@ -83,7 +83,8 @@ static func _try_unfit_heir(house: Organization, tick: int) -> bool:
 	var rule := _branch_rule(house, &"unfit_heir",
 		ChronicleText.unfit_heir_template(house, challenger, head, tick),
 		Vector2(0.3, 0.5), {"tradition_reform": 0.35, "centralization": -0.2})
-	return SchismResolver.create_branch(house, rule, tick, challenger) != null
+	return SchismResolver.create_branch(house, rule, tick, challenger,
+		EventNames.house_divided(house, challenger)) != null
 
 
 ## Only a brother or sister disputes a headship this way; a cousin has no claim
@@ -190,11 +191,21 @@ const REASON_LABELS := {
 	&"specialization": "専業化",
 	&"radical_break": "決別",
 	&"revelation": "啓示",
+	&"recognition": "廃嫡ののちの独立",
+	&"civil_war": "国割れ",
+	&"refounding": "国の交代",
 }
 
 
 static func reason_label(schism_kind: StringName) -> String:
 	return REASON_LABELS.get(schism_kind, "分派")
+
+
+## The same, with what the quarrel is called: 「継承争い——ネデティ家督争い」.
+static func branch_reason(origin: HistoryEvent) -> String:
+	var label := reason_label(StringName(origin.payload.get("schism_kind", "")))
+	var name := EventNames.of_event(origin)
+	return "%s——%s" % [label, name] if name != "" else label
 
 
 ## The quarrel a cadet house came out of, read back off the event that founded
@@ -211,7 +222,7 @@ static func origin_story(org: Organization) -> Dictionary:
 		return {}
 	var parent := GameState.get_organization(org.parent_org_id)
 	return {
-		"label": reason_label(StringName(origin.payload.get("schism_kind", ""))),
+		"label": branch_reason(origin),
 		"reason": String(origin.payload.get("reason", "")),
 		"text": origin.description,
 		"parent": parent.formal_name() if parent != null else "",

@@ -12,6 +12,9 @@ extends Control
 ## web between the nobility, Retainers for loyalty, HouseRank for precedence.
 ## This is a reading of it, not a second copy.
 
+## Asks the shell to follow a name out of a saga opened here.
+signal reveal_requested(id: StringName)
+
 const FIELD := Vector2(1000.0, 1450.0)
 ## How far a family in service sits from the one it serves.
 const ORBIT := 132.0
@@ -26,6 +29,8 @@ const LIT_WIDTH := 1.8
 ## A grudge is drawn apart from a relation: broken, pointed, and the colour of
 ## an old bruise rather than of an open quarrel.
 const GRUDGE_COLOUR := Color(0.62, 0.3, 0.66)
+## How near a finger has to land to a grudge's line to have meant it, on screen.
+const EDGE_REACH := 30.0
 ## Room to leave around a family so its circle and its name are its own. Two
 ## great houses seated in the same county, or a crowded ring of servants, used to
 ## be drawn on top of each other and read as one.
@@ -403,6 +408,10 @@ func _wears_a_crown(house: Organization) -> bool:
 # ------------------------------------------------------------------ tapping
 
 func _on_tapped(world_position: Vector2) -> void:
+	var grudge := _grudge_at(world_position)
+	if not grudge.is_empty():
+		SagaSheet.open(self, grudge[0], grudge[1])
+		return
 	var closest := &""
 	var closest_distance := INF
 	for id in _spots:
@@ -420,6 +429,61 @@ func _on_tapped(world_position: Vector2) -> void:
 	_settle_lit()
 	_show_detail(closest)
 	_canvas.queue_redraw()
+
+
+## The two families whose grudge's line was tapped, unless a family itself was.
+func _grudge_at(at: Vector2) -> Array[StringName]:
+	for id in _spots:
+		if (_spots[id] as Vector2).distance_to(at) < _radius_of(GameState.get_organization(id)) + 16.0:
+			return []
+	var out: Array[StringName] = []
+	var nearest := EDGE_REACH / _canvas.view_zoom
+	for g in Grudges.live():
+		var holder := Grudges.holder_of(g)
+		var target := StringName(g["target"])
+		if not _spots.has(holder) or not _spots.has(target) or not _tie_is_lit(holder, target):
+			continue
+		var away := Geometry2D.get_closest_point_to_segment(at, _spots[holder], _spots[target]).distance_to(at)
+		if away < nearest:
+			nearest = away
+			out = [holder, target]
+	return out
+
+
+## Under a family's record: the feuds it is part of, each opened by its button.
+var _saga_buttons: HBoxContainer
+var _saga_pairs: Array = []
+
+
+func _sync_sagas(house: Organization) -> void:
+	var pairs: Array = []
+	var grudges := Grudges.held_by(house.org_id)
+	grudges.append_array(Grudges.against(house.org_id))
+	for g in grudges:
+		var holder := Grudges.holder_of(g)
+		var other := StringName(g["target"]) if holder == house.org_id else holder
+		if pairs.size() < 2 and not pairs.has([house.org_id, other]):
+			pairs.append([house.org_id, other])
+	# Left alone while nothing has changed: this is asked again as time passes,
+	# and a button remade under a finger never hears it lift.
+	if pairs == _saga_pairs and _saga_buttons != null:
+		return
+	_saga_pairs = pairs
+	if _saga_buttons == null:
+		_saga_buttons = HBoxContainer.new()
+		_saga_buttons.add_theme_constant_override("separation", 10)
+		_detail_body.add_sibling(_saga_buttons)
+	for child in _saga_buttons.get_children():
+		child.queue_free()
+	_saga_buttons.visible = not pairs.is_empty()
+	for pair: Array in pairs:
+		var button := Button.new()
+		button.text = "%sとの因縁" % GameState.get_organization(pair[1]).short_name()
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.clip_text = true
+		Palette.style_action(button, false)
+		button.pressed.connect(func() -> void: SagaSheet.open(self, pair[0], pair[1]))
+		_saga_buttons.add_child(button)
 
 
 func _show_detail(id: StringName) -> void:
@@ -503,6 +567,7 @@ func _show_detail(id: StringName) -> void:
 		if not standings.is_empty():
 			lines.append("[color=#9a9080]他家との関係[/color]  %s" % "　".join(standings))
 
+	_sync_sagas(house)
 	_detail_title.text = house.formal_name()
 	_detail_body.text = "\n".join(lines)
 	_detail.visible = true

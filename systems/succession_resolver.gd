@@ -76,8 +76,13 @@ static func resolve(org: Organization, tick: int) -> void:
 	}
 	if minority:
 		payload["minority"] = true
+	var name := ""
 	if not fallout.is_empty():
 		payload["severity"] = fallout["severity_name"]
+		payload["loser_house"] = String(fallout["loser"].house_org_id)
+		name = EventNames.succession(org, winner, fallout["loser"], fallout["severity_name"])
+		if name != "":
+			payload[EventNames.KEY] = name
 		payload["loser_id"] = String(fallout["loser"].person_id)
 		if fallout["severity"] == Severity.RETIREMENT:
 			payload["retire_from"] = String(org.org_id)
@@ -98,13 +103,13 @@ static func resolve(org: Organization, tick: int) -> void:
 		if fallout["severity"] == Severity.DEPARTURE:
 			var breakaway := _succession_schism_rule(org, rule)
 			breakaway.chronicle_template = ChronicleText.breakaway_template(org, tick)
-			SchismResolver.create_branch(org, breakaway, tick, fallout["loser"])
+			SchismResolver.create_branch(org, breakaway, tick, fallout["loser"], name)
 		elif fallout["severity"] == Severity.DISINHERITANCE \
 				and org.kind == Organization.OrgKind.HOUSE:
 			# Cut off from the family is not the end of the person. Where they go
 			# next is worked out and written down, so the record can be followed
 			# past the quarrel that threw them out of it.
-			Aftermath.settle_outcast(fallout["loser"], org, &"disinheritance", tick)
+			Aftermath.settle_outcast(fallout["loser"], org, &"disinheritance", tick, name)
 
 
 static func _weighted_choice(candidates: Array[NotableIndividual], org: Organization,
