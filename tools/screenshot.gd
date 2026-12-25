@@ -15,6 +15,7 @@ extends Node
 ## --only=chronicle draws the chronicle and the 年表 and nothing else;
 ## --only=economy the roads, the 交易 colouring and what a town lives by.
 ## --only=watch draws those being watched, the farewells and their list.
+## --only=views draws 関係, 勢力 and 事件.
 ##
 ## --cache keeps the fast-forwarded world between runs, so looking at a change
 ## to a screen does not mean waiting for six centuries again.
@@ -114,6 +115,12 @@ func _ready() -> void:
 		return
 	if _only == "watch":
 		await _capture_watch(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
+	if _only == "views":
+		await _capture_views(shell)
+		await _capture_war(shell)
 		print("captured to %s" % _out_dir)
 		get_tree().quit(0)
 		return
@@ -288,6 +295,7 @@ func _ready() -> void:
 	await _capture_greats(shell)
 	await _capture_offices_quarrels_doctrines(shell)
 	await _capture_sagas(shell)
+	await _capture_views(shell)
 	await _capture_sheets(shell)
 	await _capture_watch(shell)
 	await _capture_war(shell)
@@ -1179,20 +1187,99 @@ func _capture_offices_quarrels_doctrines(shell: Control) -> void:
 	await _capture("%s/relations_grudge.png" % _out_dir)
 
 	# A quarrel under way on the incidents tab.
-	if Intrigue.active().is_empty() and polity != null:
-		for g in Grudges.live():
-			var a := GameState.get_organization(Grudges.holder_of(g))
-			var b := GameState.get_organization(StringName(g["target"]))
-			if a == null or b == null or CivilWar.realm_of_house(a) != polity.org_id \
-					or CivilWar.realm_of_house(b) != polity.org_id:
-				continue
-			var actor := GameState.get_current_leader(a.org_id)
-			if actor != null and actor.is_adult(SimClock.current_tick):
-				Intrigue._begin(polity, a, b, actor, SimClock.current_tick, RngService.stream(&"intrigue"))
-				break
+	_begin_a_quarrel(polity)
 	shell.show_tab("incidents")
 	await _settle()
 	await _capture("%s/incidents_intrigue.png" % _out_dir)
+
+
+## Has a family at that court move against one it resents, unless somebody is at
+## it already.
+func _begin_a_quarrel(polity: Organization) -> void:
+	if not Intrigue.active().is_empty() or polity == null:
+		return
+	for g in Grudges.live():
+		var a := GameState.get_organization(Grudges.holder_of(g))
+		var b := GameState.get_organization(StringName(g["target"]))
+		if a == null or b == null or CivilWar.realm_of_house(a) != polity.org_id \
+				or CivilWar.realm_of_house(b) != polity.org_id:
+			continue
+		var actor := GameState.get_current_leader(a.org_id)
+		if actor != null and actor.is_adult(SimClock.current_tick):
+			Intrigue._begin(polity, a, b, actor, SimClock.current_tick, RngService.stream(&"intrigue"))
+			return
+
+
+## 関係 whole, with a family chosen and every chip of its sheet; 勢力 in both
+## orders, with a country, a family and a 氏 opened; 事件 from top to bottom.
+func _capture_views(shell: Control) -> void:
+	shell._on_dock("relations")
+	await _settle()
+	var relations: Control = shell._screens["relations"]
+	relations._detail.close()
+	relations._frame()
+	await _settle()
+	await _capture("%s/relations_field.png" % _out_dir)
+	var strongest: Organization = null
+	var served: Organization = null
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if house.is_noble() and (strongest == null or house.power_score > strongest.power_score):
+			strongest = house
+		if house.is_noble() and (served == null
+				or Retainers.retainers_of(house.org_id).size() > Retainers.retainers_of(served.org_id).size()):
+			served = house
+	for one: Array in [["chosen", strongest], ["served", served]]:
+		relations.focus_on({"org": (one[1] as Organization).org_id})
+		for i in 40:
+			await get_tree().process_frame
+		await _capture("%s/relations_%s.png" % [_out_dir, one[0]])
+	relations._detail.set_stage(DetailSheet.Stage.HALF)
+	for chip: StringName in [&"standing", &"marriages", &"grudges", &"sagas"]:
+		relations._detail.set_chip(chip)
+		for i in 40:
+			await get_tree().process_frame
+		await _capture("%s/relations_sheet_%s.png" % [_out_dir, chip])
+	relations._detail.close()
+
+	shell._on_dock("power")
+	await _settle()
+	var power: Control = shell._screens["power"]
+	await _capture("%s/power_strong.png" % _out_dir)
+	power.focus_on({"growing": true, "org": strongest.org_id})
+	await _settle()
+	await _capture("%s/power_house_open.png" % _out_dir)
+	power.focus_on({"filter": -1, "growing": true, "scroll": 400})
+	power._expanded = &""
+	power._rebuild()
+	await _settle()
+	await _capture("%s/power_growing.png" % _out_dir)
+	power._growing = false
+	var realm := HouseRank.dominant_realm()
+	if realm != null:
+		power.focus_on({"org": realm.org_id})
+		await _settle()
+		await _capture("%s/power_state_open.png" % _out_dir)
+	power._on_filter(power.KIND_FILTERS.size() - 1)
+	power._expanded = HouseNaming.all_uji()[0]
+	for uji in HouseNaming.all_uji():
+		if HouseNaming.houses_of_uji(uji, true).size() > 2:
+			power._expanded = uji
+	power._rebuild()
+	await _settle()
+	await _capture("%s/power_uji_open.png" % _out_dir)
+	power._on_filter(0)
+
+	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		_begin_a_quarrel(polity)
+	shell._on_dock("incidents")
+	await _settle()
+	var incidents: Control = shell._screens["incidents"]
+	var scroll: ScrollContainer = incidents.get_node("Scroll")
+	for i in 5:
+		scroll.scroll_vertical = i * 1100
+		await _settle()
+		await _capture("%s/incidents_page_%d.png" % [_out_dir, i])
+	scroll.scroll_vertical = 0
 
 
 ## 因縁: the section on the incidents tab, one of them opened from it, and the

@@ -15,6 +15,10 @@ extends PanelContainer
 
 ## Somebody or something else was chosen on the sheet, to be opened in its place.
 signal followed(id: StringName)
+## A row was chosen that leads elsewhere than to what it names: a focus as
+## ObservationShell.reveal takes it, or {saga: [house, house]} for the story
+## between two families.
+signal led(focus: Dictionary)
 signal closed
 signal stage_changed(stage: int)
 
@@ -445,7 +449,11 @@ func _years(rows: Array) -> Control:
 func _add_links(box: VBoxContainer, links: Array, from: int) -> void:
 	for link: Dictionary in links.slice(from, from + LINKS_AT_ONCE):
 		var id: StringName = link["id"]
-		box.add_child(link_row(link, func(): followed.emit(id)))
+		box.add_child(link_row(link, func():
+			if link.has("focus"):
+				led.emit(link["focus"])
+			else:
+				followed.emit(id)))
 	var left := links.size() - from - LINKS_AT_ONCE
 	if left <= 0:
 		return
@@ -459,11 +467,13 @@ func _add_links(box: VBoxContainer, links: Array, from: int) -> void:
 
 
 ## A name in a row of its own, with a face or arms before it: on the sheet, and in
-## the list a search gives.
+## the list a search gives. With `tall`, what is said under the name has two lines.
+## Where it says it leads is kept on it as `leads_to`, for test_links to hold
+## against where pressing it does.
 static func link_row(link: Dictionary, on_pressed: Callable) -> Button:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size.y = Palette.TOUCH_MIN
+	button.custom_minimum_size.y = Palette.TOUCH_MIN + (30 if link.get("tall", false) else 0)
 	for state: String in ["normal", "hover", "pressed", "focus"]:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color(Palette.PANEL_RAISED, 0.75) if state != "pressed" else Palette.PANEL_RAISED.lightened(0.12)
@@ -477,6 +487,7 @@ static func link_row(link: Dictionary, on_pressed: Callable) -> Button:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	button.add_child(row)
 	var id: StringName = link["id"]
+	button.set_meta(&"leads_to", link.get("focus", id))
 	var org := GameState.get_organization(id)
 	var picture: Control = null
 	if GameState.get_person(id) != null:
@@ -487,6 +498,8 @@ static func link_row(link: Dictionary, on_pressed: Callable) -> Button:
 		picture = GlyphIcon.make(KIND_GLYPHS.get(org.kind, &"people"), Heraldry.of_org(org), 36)
 	elif Doctrines.get_doctrine(id) != null:
 		picture = GlyphIcon.make(&"scroll", Palette.ACCENT_SOFT.lightened(0.2), 36)
+	elif GameState.world.settlements.has(id):
+		picture = GlyphIcon.make(&"tower", Palette.HOUSE, 32)
 	if picture != null:
 		picture.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(picture)
@@ -504,6 +517,10 @@ static func link_row(link: Dictionary, on_pressed: Callable) -> Button:
 		label.clip_text = true
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if link.get("tall", false) and line[1] == Palette.FONT_CAPTION:
+			label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+			label.max_lines_visible = 2
+			label.custom_minimum_size.y = 54
 		words.add_child(label)
 	var arrow := Palette.label("›", Palette.FONT_HEAD, Palette.TEXT_DIM.lightened(0.2))
 	arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -513,7 +530,7 @@ static func link_row(link: Dictionary, on_pressed: Callable) -> Button:
 
 
 ## One ground of a family's rank: what it is, and which way and how far it pulls.
-func _bar(bar: Dictionary, most: float) -> Control:
+static func _bar(bar: Dictionary, most: float) -> Control:
 	var value := float(bar["value"])
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)

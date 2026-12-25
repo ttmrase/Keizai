@@ -267,24 +267,13 @@ func _the_incidents_tab(shell: Control) -> void:
 	var order := _texts(page)
 	check(order.find("兆し") < order.find("因縁\n") and order.find("四つの破局") < order.find("因縁\n"),
 		"what is brewing comes before old quarrels")
-	check(order.find("因縁\n") < order.find("決着した政争"), "and those that are over after that")
+	check(order.find("いま\n") == 0 and order.find("因縁\n") < order.find("これまで\n"), "and what is over after that")
 	var kept: Dictionary = page._kept.duplicate()
 	page._rebuild()
 	check_gt(kept.size(), 3, "there are cards of what is over")
 	for key: String in kept:
 		check(page._kept.get(key) == kept[key] and page._rows.is_ancestor_of(kept[key]),
 			"which stay on the page as they are")
-
-	# A portent about something on this page leads to its card; one that is only a
-	# reckoning leads nowhere and does not say it does.
-	var arrows := func(subject: StringName) -> int:
-		var row: Control = page._portent_row(Portents._item("政争", "", "", &"dagger", Palette.HOUSE, 0.5,
-			"incidents", subject))
-		var out := row.find_children("*", "GlyphIcon", true, false).size()
-		row.free()
-		return out
-	page._marks["org:somebody"] = page._rows.get_child(3)
-	check_eq(arrows.call(&"somebody"), arrows.call(&"nobody") + 1, "an arrow where there is somewhere to go")
 
 	# A house and a war that ended.
 	var saga: Dictionary = Sagas.top(1)[0]
@@ -327,7 +316,21 @@ func _the_relations_field(shell: Control) -> void:
 		check(field._grudge_at(field._spots[holder]).is_empty(), "a family is still a family")
 		field._on_tapped(field._spots[holder])
 		await _frames(2)
-		check(field._selected_id != &"" and field._saga_buttons.visible, "whose record leads to its feuds")
+		check_eq(field._selected_id, holder, "whose record opens")
+		field._detail.set_chip(&"grudges")
+		await _frames(2)
+		var row: Button = null
+		for button in field._detail._body.find_children("*", "Button", true, false):
+			if row == null and _texts(button).contains(GameState.get_organization(target).formal_name()):
+				row = button
+		check(row != null, "with a row for whoever it resents")
+		if row != null:
+			row.pressed.emit()
+			await _frames(2)
+			check(_open_sheet() != null and _texts(_open_sheet()).contains(Sagas.between(holder, target)["title"]),
+				"that opens the saga")
+			_open_sheet().close()
+			await _frames(20)
 		if tried:
 			break
 	print("    a grudge's line was %s" % ("tapped" if tried else "nowhere clear of a family"))

@@ -162,6 +162,21 @@ func _power_rows(shell: Control) -> void:
 	check(dashboard._expanded != &"", "a tap on a power row should open it")
 	dashboard._expanded = &""
 
+	# A country's card the same: a swipe over it scrolls, a tap turns it over.
+	var state: StringName = HouseRank.dominant_realm().org_id
+	dashboard._rebuild()
+	scroll.scroll_vertical = 0
+	await _frames(3)
+	at = _centre(dashboard._marks[state].find_child("Head", true, false))
+	await _swipe(at, at + Vector2(0, -240))
+	check(not dashboard._turned.get(state, false), "a swipe over a country should not open it")
+	check(scroll.scroll_vertical > 0, "but scroll the page")
+	scroll.scroll_vertical = 0
+	await _frames(3)
+	await _tap(at)
+	check(dashboard._turned.get(state, false), "a tap on a country should open it")
+	dashboard._turned.clear()
+
 
 # ------------------------------------------------------------------ chronicle
 

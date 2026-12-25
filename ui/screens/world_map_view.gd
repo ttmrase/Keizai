@@ -159,6 +159,12 @@ func _close_detail() -> void:
 ## Following something here: the town it names, or the one it happened at, is
 ## brought into view and opened.
 func focus_on(focus: Dictionary) -> void:
+	if focus.has("overlay"):
+		var asked: int = {"faith": Overlay.FAITH, "trade": Overlay.TRADE}.get(focus["overlay"], Overlay.UNREST)
+		_on_overlay(asked)
+		# About the whole land: no one town of it is left open over it.
+		if not focus.has("settlement") and _detail.visible:
+			_close_detail()
 	var settlements := GameState.world.settlements
 	var id := StringName(focus.get("settlement", ""))
 	if not settlements.has(id) and focus.has("event"):
@@ -537,25 +543,11 @@ func _build_portents() -> void:
 
 
 func _on_portent(item: Dictionary) -> void:
-	var subject := StringName(item.get("subject", &""))
-	if item["tab"] == "lineage" and subject != &"":
-		reveal_requested.emit(subject)
-	elif item["tab"] != "map":
-		tab_requested.emit(item["tab"])
-	elif item["glyph"] == &"altar":
-		_on_overlay(Overlay.FAITH)
-	elif item["glyph"] == &"cart":
-		_on_overlay(Overlay.TRADE)
-		_open_town(item["place"])
+	var focus := Portents.focus_of(item)
+	if focus["tab"] == "map":
+		focus_on(focus)
 	else:
-		_on_overlay(Overlay.UNREST)
-		var worst: SettlementState = null
-		for id in _order:
-			var s: SettlementState = GameState.world.settlements.get(id)
-			if s != null and (worst == null or s.unrest > worst.unrest):
-				worst = s
-		if item["glyph"] == &"unrest" and worst != null:
-			_open_town(worst.id)
+		reveal_requested.emit(focus)
 
 
 ## What is running, in words, under the portents.

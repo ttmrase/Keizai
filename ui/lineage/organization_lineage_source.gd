@@ -231,7 +231,7 @@ func sections(id: StringName) -> Array[Dictionary]:
 	add_section(out, &"career", "経歴", func() -> Array: return _career(org))
 	if house:
 		add_section(out, &"rank", "家格の根拠", _rank_blocks(org))
-		add_section(out, &"grudges", "遺恨", _grudge_blocks(org))
+		add_section(out, &"grudges", "遺恨", func() -> Array: return _grudge_blocks(org))
 	return out
 
 
@@ -247,30 +247,28 @@ func _about_house(org: Organization) -> Array[Dictionary]:
 		"（建国の家）" if HouseNaming.founded_uji(org) else
 			("" if parent == null else "・%sより分派" % parent.formal_name())]))
 	_add_why_it_branched(org, out)
-	var bonds: Array[Dictionary] = []
 	if parent != null and org.founding_tick > 0:
-		bonds.append(_body_link(parent.org_id, "本家"))
-	if org.is_active():
-		var liege := GameState.get_organization(org.liege_house_id)
-		if org.standing == Organization.Standing.RETAINER and liege != null:
-			bonds.append(_body_link(liege.org_id, "仕える先・%s" % Retainers.describe_loyalty(org.loyalty)))
-		for r in Retainers.retainers_of(org.org_id):
-			bonds.append(_body_link(r.org_id, "側近家・%s" % Retainers.describe_loyalty(r.loyalty)))
-	if not bonds.is_empty():
-		out.append(links_block("主家と家臣", bonds))
-	var places: Array[String] = []
+		out.append(links_block("本家", [_body_link(parent.org_id, HouseRank.title_of_house(parent)
+			if parent.is_active() else "断絶")]))
+	out.append_array(HouseTies.service(org))
+	var places: Array[Dictionary] = []
 	for settlement_id in org.held_settlement_ids:
 		var s: SettlementState = GameState.world.settlements.get(settlement_id)
 		if s != null:
-			places.append(s.display_name)
+			places.append({"id": settlement_id, "text": s.display_name, "sub": "%sの地・人口%d" % [
+				Industry.label(s.industry), int(s.population)],
+				"focus": {"tab": "map", "settlement": settlement_id}})
 	if not places.is_empty():
-		out.append(text_block("所領", "、".join(places)))
-	var seats: Array[String] = []
+		out.append(links_block("所領", places))
+	var seats: Array[Dictionary] = []
 	for seat in GameState.offices_of_house(org.org_id):
-		seats.append("%s%s（%s）" % [(seat["org"] as Organization).formal_name(), seat["title"],
-			(seat["person"] as NotableIndividual).given_name])
+		var held: Organization = seat["org"]
+		var holder: NotableIndividual = seat["person"]
+		if held.org_id != org.org_id:
+			seats.append({"id": holder.person_id, "text": holder.full_name,
+				"sub": "%sの%s" % [held.formal_name(), seat["title"]]})
 	if not seats.is_empty():
-		out.append(text_block("現任の役", "、".join(seats)))
+		out.append(links_block("現任の役", seats))
 	var ways: Array[String] = []
 	if org.character_id != &"":
 		ways.append(HouseCharacter.label(org.character_id))
@@ -280,7 +278,7 @@ func _about_house(org: Organization) -> Array[Dictionary]:
 		out.append(text_block("家風", "・".join(ways)))
 	var faith := GameState.get_organization(org.faith_id)
 	if faith != null:
-		out.append(text_block("信仰", faith.display_name))
+		out.append(links_block("信仰", [_body_link(faith.org_id, "")]))
 	if org.is_active():
 		var leaning := Doctrines.sympathy_of(org)
 		if leaning != null:
@@ -389,123 +387,19 @@ func _rank_blocks(house: Organization) -> Array[Dictionary]:
 	return out
 
 
+## What it holds against others and they against it, whom it likes, and the long
+## stories behind that; of a house that is gone, only what was.
 func _grudge_blocks(house: Organization) -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
+	var out := HouseTies.grudges(house)
 	if house.is_active():
-		var text := grudge_lines(house)
-		if text != "":
-			out.append(text_block("", text))
-		var standing_with := _relations(house)
-		if not standing_with.is_empty():
-			out.append(links_block("他家との関係", standing_with))
-	else:
-		var falls := fall_lines(house)
-		if not falls.is_empty():
-			out.append(text_block("", falls))
+		out.append_array(HouseTies.feelings(house))
+	if not Sagas.of_house(house.org_id, 1).is_empty():
+		for block in HouseTies.sagas(house):
+			block["heading"] = "因縁"
+			out.append(block)
+	if out.is_empty():
+		out.append(text_block("", "恨みも、恨まれる覚えもない。"))
 	return out
-
-
-## What a family's rank rests on, ground by ground, with the total: the reason
-## it is what it is, readable at a glance.
-static func grounds_lines(house: Organization) -> String:
-	if house == null or house.standing == Organization.Standing.COMMONER:
-		return ""
-	var grounds := HouseRank.grounds_of(house)
-	if grounds.is_empty():
-		return ""
-	var parts: Array[String] = []
-	for g in grounds:
-		var value := float(g["value"])
-		var colour := "c85a4a" if value < 0.0 else ("d4a748" if value >= 0.4 else "e8e0d0")
-		parts.append("[color=#%s]%s %s%.2f[/color]" % [colour, g["label"],
-			"+" if value >= 0.0 else "", value])
-	var text := "[color=#9a9080]家格の根拠[/color]  計%.2f\n　　%s" % [
-		HouseRank.standing_from(grounds), "、".join(parts)]
-	var held := Offices.held_by(house.org_id)
-	if not held.is_empty():
-		var seats: Array[String] = []
-		for entry in held:
-			seats.append("%s（%s）" % [Offices.label_of(entry["key"], entry["polity"]),
-				entry["person"].given_name if entry["person"] != null else "?"])
-		text = "[color=#9a9080]要職[/color]  %s\n%s" % ["、".join(seats), text]
-	return text
-
-
-## 遺恨: whom a family resents and who resents it — why, and since when — and
-## how its quarrels at court have gone.
-static func grudge_lines(house: Organization) -> String:
-	if house == null or house.standing == Organization.Standing.COMMONER:
-		return ""
-	var out: Array[String] = []
-	# One line per family: the strongest grudge between them, and how many
-	# older ones lie under it.
-	var held := _strongest_per(Grudges.held_by(house.org_id), true)
-	if not held.is_empty():
-		var parts: Array[String] = []
-		for entry in held.slice(0, 4):
-			parts.append(_grudge_text(entry[0], StringName(entry[0]["target"]), "へ", int(entry[1])))
-		out.append("[color=#9a9080]遺恨[/color]  %s" % "\n　　".join(parts))
-	var against := _strongest_per(Grudges.against(house.org_id), false)
-	if not against.is_empty():
-		var parts: Array[String] = []
-		for entry in against.slice(0, 3):
-			parts.append(_grudge_text(entry[0], Grudges.holder_of(entry[0]), "から", int(entry[1])))
-		out.append("[color=#9a9080]恨まれて[/color]  %s" % "\n　　".join(parts))
-	if house.intrigue_won > 0 or house.intrigue_lost > 0:
-		out.append("[color=#9a9080]政争[/color]  %d勝%d敗" % [house.intrigue_won, house.intrigue_lost])
-	var quarrel := Intrigue.involving(house.org_id)
-	if not quarrel.is_empty():
-		var other := GameState.get_organization(StringName(quarrel["target"]
-			if StringName(quarrel["instigator"]) == house.org_id else quarrel["instigator"]))
-		out.append("[color=#c85a4a]政争中[/color]  %s%s（%s）" % [
-			other.formal_name() if other != null else "?",
-			"を狙う" if StringName(quarrel["instigator"]) == house.org_id else "に狙われている",
-			Intrigue.prize_label(quarrel)])
-	var falls := fall_lines(house)
-	if not falls.is_empty():
-		out.append(falls)
-	return "\n".join(out)
-
-
-## [grudge, how many others between the same two families], strongest first.
-static func _strongest_per(list: Array[Dictionary], by_target: bool) -> Array:
-	var seen := {}
-	var out: Array = []
-	for g in list:
-		var other := String(g["target"]) if by_target else String(Grudges.holder_of(g))
-		if seen.has(other):
-			out[int(seen[other])][1] += 1
-			continue
-		seen[other] = out.size()
-		out.append([g, 0])
-	return out
-
-
-static func _grudge_text(g: Dictionary, other_id: StringName, particle: String, more := 0) -> String:
-	var other := GameState.get_organization(other_id)
-	var strength := Grudges.strength_of(g)
-	var generations := int(g.get("generations", 0))
-	var colour := "c85a4a" if strength >= 0.55 else "9a9080"
-	return "[color=#%s]%s%s %s[/color]（%s%s。%s%s）" % [colour,
-		other.formal_name() if other != null else "絶えた家", particle,
-		Grudges.depth_label(strength), Grudges.why_label(g),
-		"、%d代前から" % generations if generations > 0 else "", String(g.get("why", "")),
-		"。ほかに%d件" % more if more > 0 else ""]
-
-
-## 降格・左遷: what quarrels at court have cost a family's people, newest first.
-static func fall_lines(house: Organization) -> String:
-	var entries: Array = []
-	for person in GameState.house_members(house.org_id, false):
-		for f in person.falls:
-			entries.append([int(f.get("tick", 0)), person, f])
-	if entries.is_empty():
-		return ""
-	entries.sort_custom(func(x, y) -> bool: return int(x[0]) > int(y[0]))
-	var parts: Array[String] = []
-	for entry in entries.slice(0, 4):
-		parts.append(fall_text(entry[1], entry[2]))
-	return "[color=#9a9080]失脚の経歴[/color]  %s" % "、".join(parts)
 
 
 static func fall_text(person: NotableIndividual, f: Dictionary, with_name := true) -> String:
@@ -524,24 +418,6 @@ static func fall_text(person: NotableIndividual, f: Dictionary, with_name := tru
 		why = "（%sの弾圧）" % d.name if d != null else "（思想の弾圧）"
 	return "%s %s%s%s" % [ChronicleText.year(int(f.get("tick", 0))),
 		person.short_name + " " if with_name and person != null else "", what, why]
-
-
-## The 氏 a family belongs to and every other family of it: where it came from,
-## and who else came from the same place.
-static func uji_lines(house: Organization) -> String:
-	if house == null or house.uji_id == &"":
-		return ""
-	var kin: Array[String] = []
-	for other in HouseNaming.houses_of_uji(house.uji_id):
-		if other.org_id == house.org_id:
-			continue
-		var name := other.display_name if other.org_id != house.uji_id \
-			else "%s（宗家）" % other.display_name
-		kin.append(name if other.is_active() else "[color=#6a6357]%s・絶[/color]" % name)
-	var text := "[color=#9a9080]氏[/color]  %s" % HouseNaming.uji_summary(house.uji_id)
-	if not kin.is_empty():
-		text += "\n[color=#9a9080]同じ氏の家[/color]  %s" % "、".join(kin)
-	return text
 
 
 ## Why this body exists at all, read back off the event that created it.
@@ -571,24 +447,6 @@ func _add_why_it_branched(org: Organization, out: Array[Dictionary]) -> void:
 	if not String(story.get("text", "")).is_empty():
 		text += "\n[color=#9a9080]%s[/color]" % story["text"]
 	out.append(text_block("分かれた理由", text))
-
-
-## Who this house gets on with, and who it does not, the strongest feelings
-## first. Only ties strong enough to have a name are worth listing.
-func _relations(house: Organization) -> Array[Dictionary]:
-	var others: Array[Organization] = []
-	for other_id in house.house_relations:
-		var other := GameState.get_organization(other_id)
-		if other != null and other.is_active() and absf(house.house_relations[other_id]) > 0.2:
-			others.append(other)
-	others.sort_custom(func(a: Organization, b: Organization) -> bool:
-		var x := absf(house.house_relations[a.org_id])
-		var y := absf(house.house_relations[b.org_id])
-		return x > y if x != y else String(a.org_id) < String(b.org_id))
-	var out: Array[Dictionary] = []
-	for other in others:
-		out.append(_body_link(other.org_id, HouseRelations.describe(house.house_relations[other.org_id])))
-	return out
 
 
 ## The living before the ended, and the stronger first. By the name in full, so

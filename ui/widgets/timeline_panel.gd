@@ -229,7 +229,8 @@ func _sync_record() -> void:
 	if band.has("war"):
 		ways.append(["事件で見る", {"tab": "incidents", "war": band["war"], "event": band["event"]}])
 	elif subject != &"":
-		ways.append(["系譜で見る", subject])
+		for way in Ways.of(subject, "chronicle").slice(0, 2):
+			ways.append([way["text"], way["focus"]])
 	if HistoryLog.find_event(band["event"]) != null:
 		ways.append(["この頃の記事", {"tab": "chronicle", "event": band["event"]}])
 	for i in ways.size():

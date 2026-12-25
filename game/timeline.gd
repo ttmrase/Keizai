@@ -578,3 +578,37 @@ static func _noble_bands() -> Array[Dictionary]:
 				_length(band["start"], band["end"]), fate]
 			out.append(band)
 	return out
+
+
+# ------------------------------------------------------------- finding a band
+
+## Where on the page something is drawn: {event, group} of its latest band, as
+## the 年表 is told to open on it, or {} if it has none.
+static func band_of(subject: StringName) -> Dictionary:
+	var known := facts()
+	var event := &""
+	var group := &""
+	var org := GameState.get_organization(subject)
+	var doctrine := Doctrines.get_doctrine(subject)
+	if org != null:
+		match org.kind:
+			Organization.OrgKind.HOUSE:
+				var spells := noble_spells(subject)
+				if not spells.is_empty():
+					event = spells.back()["event"]
+					group = &"noble"
+			Organization.OrgKind.POLITICAL_SYSTEM, Organization.OrgKind.RELIGION:
+				event = known["founded"].get(subject, org.origin_event_id)
+				group = &"state" if org.kind == Organization.OrgKind.POLITICAL_SYSTEM else &"faith"
+	elif doctrine != null and not doctrine.adoptions.is_empty():
+		var last: Dictionary = doctrine.adoptions.back()
+		event = known["adopted"].get("%s|%s|%d" % [subject, last.get("polity", ""), int(last.get("start", 0))],
+			doctrine.origin_event_id)
+		group = &"creed"
+	else:
+		for entry in GameState.greats:
+			if StringName(entry["person_id"]) == subject:
+				event = StringName(entry.get("event_id", ""))
+				group = &"great"
+				break
+	return {"event": event, "group": group} if event != &"" else {}

@@ -357,6 +357,16 @@ static func _try_uprising(tick: int) -> bool:
 ## How close each rupture currently stands, 0..1, and what is still holding it
 ## back. Read by the 事件 screen: this world is meant to be watched, and watching
 ## a pressure build is most of what there is to watch.
+##
+## The number is how much of what it takes is there, not how likely it is. Each
+## says in words how it stands (`state`): what is short (`missing`, empty when
+## nothing is), or that it could come any season, or what bars it although all of
+## it is there. `subject` is whom or where it turns on, if anybody.
+##
+## `ready` is the share to show beside those words. It is `pressure` for all but
+## 暗殺: there `pressure`, which sets how long a prophecy of one is given, looks at
+## how any two families feel, while the rule also weighs grudges and who holds an
+## office — and what is shown has to agree with what then happens.
 static func pressures() -> Array:
 	return [
 		_pressure_capital_seizure(),
@@ -378,10 +388,11 @@ static func _pressure_excommunication() -> Dictionary:
 	elif division < EXCOMM_DIVISION:
 		missing = "世は一つの信仰にまとまっている"
 	elif reach < EXCOMM_REACH:
-		missing = "%sはまだ世の半ばに届かない" % faith.display_name
-	else:
-		missing = "%sは異なる信仰の大家を待っている" % faith.display_name
-	return _pressure(KIND_EXCOMMUNICATION, ready, missing)
+		missing = "%sが届くのは世の%d%%。%d%%まで広がると条件が揃う" % [faith.display_name, int(reach * 100.0),
+			roundi(EXCOMM_REACH * 100.0)]
+	return _pressure(KIND_EXCOMMUNICATION, ready, missing,
+		"%sの力は足りている。その地を治める異なる信仰の大家が現れれば、破門が下る"
+			% (faith.display_name if faith != null else ""), "", faith.org_id if faith != null else &"")
 
 
 static func _pressure_assassination() -> Dictionary:
@@ -391,13 +402,50 @@ static func _pressure_assassination() -> Dictionary:
 		for b in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 			if a.org_id != b.org_id:
 				worst = minf(worst, HouseRelations.relation(a.org_id, b.org_id))
-	var ready: float = minf(unrest / ASSASSIN_UNREST, worst / ASSASSIN_HOSTILITY)
-	var missing := "国は落ち着いている"
-	if unrest / ASSASSIN_UNREST < worst / ASSASSIN_HOSTILITY:
-		missing = "不満はまだ足りない"
+
+	# What is said is read the way _try_assassination reads it: great houses only,
+	# with what they have not forgiven, and hatred of a house nobody of which sits
+	# in an office told apart from hatred that has somewhere to strike.
+	var grudges := Grudges.table()
+	var coldest := 0.0
+	var pair: Array[Organization] = []
+	var deadliest := 0.0
+	var marked: Array[Organization] = []
+	for b in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if b.standing != Organization.Standing.NOBLE:
+			continue
+		var seated := not GameState.offices_of_house(b.org_id).is_empty()
+		for a in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+			if a.org_id == b.org_id or a.standing != Organization.Standing.NOBLE:
+				continue
+			var standing := HouseRelations.relation(a.org_id, b.org_id) \
+				- 0.3 * minf(1.0, float(grudges.get("%s|%s" % [a.org_id, b.org_id], 0.0)))
+			if standing < coldest:
+				coldest = standing
+				pair = [a, b]
+			if seated and standing < deadliest:
+				deadliest = standing
+				marked = [a, b]
+	var ready := minf(unrest / ASSASSIN_UNREST, deadliest / ASSASSIN_HOSTILITY)
+	var restless := unrest >= ASSASSIN_UNREST
+	var missing := ""
+	if deadliest < ASSASSIN_HOSTILITY:
+		pair = marked
+		if not restless:
+			missing = "世の不満は%d%%。%d%%に届くと条件が揃う" % [int(unrest * 100.0), int(ASSASSIN_UNREST * 100.0)]
+	elif pair.is_empty():
+		missing = "憎み合う大家がない"
+	elif coldest < ASSASSIN_HOSTILITY:
+		missing = "%sは%sを憎みきっているが、相手は狙われるほどの座に就いていない" % [
+			pair[0].short_name(), pair[1].short_name()]
 	else:
-		missing = "家同士はまだ話ができている"
-	return _pressure(KIND_ASSASSINATION, ready, missing)
+		missing = "いちばん険悪な%sと%sも、刃を向けるほどではない" % [pair[0].short_name(), pair[1].short_name()]
+	var ripe := "" if missing != "" else "%sは%sを憎みきり、世も荒れている。座に就く%sの者に、いつ刃が向いてもおかしくない" % [
+		pair[0].short_name(), pair[1].short_name(), pair[1].short_name()]
+	var said := _pressure(KIND_ASSASSINATION, 1.0 if missing == "" else minf(ready, 0.99), missing, ripe, "",
+		pair[0].org_id if not pair.is_empty() else &"")
+	said["pressure"] = clampf(minf(unrest / ASSASSIN_UNREST, worst / ASSASSIN_HOSTILITY), 0.0, 1.0)
+	return said
 
 
 static func _pressure_capital_seizure() -> Dictionary:
@@ -405,7 +453,7 @@ static func _pressure_capital_seizure() -> Dictionary:
 	if realm == null:
 		return _pressure(KIND_CAPITAL_SEIZURE, 0.0, "国がない")
 	var strongest := 0.0
-	var name := ""
+	var army: Organization = null
 	for kind in [Organization.OrgKind.GUILD, Organization.OrgKind.FACTION]:
 		for org in GameState.organizations_of_kind(kind):
 			if org.ideology == null \
@@ -413,43 +461,81 @@ static func _pressure_capital_seizure() -> Dictionary:
 				continue
 			if org.power_score > strongest:
 				strongest = org.power_score
-				name = org.formal_name()
+				army = org
 	var strength: float = strongest / maxf(1.0, realm.power_score * SEIZURE_STRENGTH)
 	var unrest: float = WorldStateQuery.get_value(&"org.governed.avg_unrest", realm) / SEIZURE_UNREST
 	var standing: float = SEIZURE_LEGITIMACY / maxf(0.01, realm.legitimacy)
 	var ready: float = minf(minf(strength, unrest), standing)
-	var missing := "武を頼む者がいない"
-	if name.is_empty():
+	var missing := ""
+	if army == null:
 		missing = "武を頼む者がいない"
-	elif strength <= unrest and strength <= standing:
-		missing = "%sはまだ国より弱い" % name
-	elif unrest <= standing:
-		missing = "民はまだ門を開かない"
-	else:
-		missing = "%sの威信がまだ残っている" % realm.formal_name()
-	return _pressure(KIND_CAPITAL_SEIZURE, ready, missing)
+	elif ready < 1.0:
+		if strength <= unrest and strength <= standing:
+			missing = "%sはまだ、国を押し切るほど強くない" % army.formal_name()
+		elif unrest <= standing:
+			missing = "民はまだ門を開かない（不満%d%%、%d%%で条件が揃う）" % [
+				int(unrest * SEIZURE_UNREST * 100.0), int(SEIZURE_UNREST * 100.0)]
+		else:
+			missing = "%sの威信がまだ残っている（正統性%d%%、%d%%まで落ちると条件が揃う）" % [realm.formal_name(),
+				int(realm.legitimacy * 100.0), int(SEIZURE_LEGITIMACY * 100.0)]
+	var barred := ""
+	if CivilWar.is_at_war(realm.org_id):
+		barred = "内戦のあいだは起きない"
+	elif realm.ideology != null and realm.ideology.legitimacy_basis \
+			== PoliticalSystemAxes.LegitimacyBasis.MILITARY_STRENGTH:
+		barred = "武で立つ国のうちは起きない"
+	return _pressure(KIND_CAPITAL_SEIZURE, ready, missing,
+		"%sを止められる者はいない。いつ起きてもおかしくない" % (army.formal_name() if army != null else ""), barred,
+		army.org_id if army != null else realm.org_id)
 
 
 static func _pressure_uprising() -> Dictionary:
 	var burning := 0
 	var total := 0
+	var worst: SettlementState = null
 	for id in GameState.world.settlements:
+		var s: SettlementState = GameState.world.settlements[id]
 		total += 1
-		if GameState.world.settlements[id].unrest >= UPRISING_UNREST:
+		if s.unrest >= UPRISING_UNREST:
 			burning += 1
+		if worst == null or s.unrest > worst.unrest:
+			worst = s
 	var share: float = 0.0 if total == 0 else float(burning) / float(total)
 	var ready: float = share / UPRISING_SHARE
+	var count := "荒れた地方は%dのうち%d" % [total, burning]
+	var realm := HouseRank.dominant_realm()
+	var barred := ""
+	if realm != null and CivilWar.is_at_war(realm.org_id):
+		barred = "内戦のあいだは起きない"
+	elif realm != null and realm.ideology != null and realm.ideology.legitimacy_basis \
+			== PoliticalSystemAxes.LegitimacyBasis.ELECTED:
+		barred = "民が長を選ぶ国のうちは起きない"
 	return _pressure(KIND_UPRISING, ready,
-		"荒れているのは%d地方のうち%d" % [total, burning])
+		"%s。%dに増えると条件が揃う" % [count, ceili(float(total) * UPRISING_SHARE)] if ready < 1.0 else "",
+		"%s。いつ起きてもおかしくない" % count, barred, worst.id if worst != null else &"")
 
 
-static func _pressure(kind: StringName, ready: float, missing: String) -> Dictionary:
+## `barred` is what keeps it from coming whatever else is true: the state's own
+## nature, or that something of the kind happened too lately.
+static func _pressure(kind: StringName, ready: float, missing: String, ripe := "", barred := "",
+		subject: StringName = &"") -> Dictionary:
 	var last := _last_of(kind)
+	var wait := maxi(last + KIND_COOLDOWN, _last_any() + GLOBAL_COOLDOWN) - SimClock.current_tick
+	if barred == "" and wait > 0:
+		barred = "前の破局からまだ日が浅い（まもなく明ける）" if wait <= SimConfig.TICKS_PER_YEAR \
+			else "前の破局からまだ日が浅く、あと%d年は起きない" % (wait / int(SimConfig.TICKS_PER_YEAR))
+	var state := missing if missing != "" else ripe
+	if barred != "":
+		state = "%s。そのうえ、%s" % [missing, barred] if missing != "" else "条件は揃っているが、%s" % barred
 	return {
 		"kind": kind,
 		"label": label_of(kind),
 		"pressure": clampf(ready, 0.0, 1.0),
+		"ready": clampf(ready, 0.0, 1.0),
 		"missing": missing,
+		"state": state,
+		"barred": barred,
+		"subject": subject,
 		"last_tick": last,
 	}
 

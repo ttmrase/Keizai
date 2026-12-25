@@ -120,6 +120,7 @@ func _ready() -> void:
 	_detail.visible = false
 	add_child(_detail)
 	_detail.followed.connect(_follow)
+	_detail.led.connect(_on_led)
 	_detail.closed.connect(_on_detail_closed)
 	_detail.stage_changed.connect(_on_stage_changed)
 	_detail.headroom = Palette.TOUCH_MIN + 14.0
@@ -208,14 +209,21 @@ func current_focus() -> Dictionary:
 	var id: StringName = _detail.subject_id
 	if _mode == Mode.GREATS or id == &"" or not _detail.visible:
 		return {}
-	return {"person" if GameState.get_person(id) != null else
-		("org" if GameState.get_organization(id) != null else "doctrine"): id,
-		"stage": _detail.stage, "chip": _detail.chip, "from_hall": _from_hall}
+	var out := {Ways.key_of(id): id, "stage": _detail.stage, "chip": _detail.chip, "from_hall": _from_hall}
+	if not _saga.is_empty():
+		out["saga"] = _saga.duplicate()
+	return out
 
 
 ## What the shell hands on: the person, body or doctrine to open, and how the
 ## reader had it open if they are being brought back.
+## An `org` with `uji` is the chart of every family of the 氏 that house founded.
 func focus_on(focus: Dictionary) -> void:
+	if bool(focus.get("uji", false)) and HouseNaming.all_uji().has(StringName(focus.get("org", ""))):
+		_enter(Mode.HOUSES)
+		_detail.close()
+		_set_uji_filter(StringName(focus["org"]))
+		return
 	for key: String in ["person", "org", "doctrine"]:
 		if not focus.has(key):
 			continue
@@ -230,14 +238,33 @@ func focus_on(focus: Dictionary) -> void:
 		var height := int(focus.get("stage", DetailSheet.Stage.PEEK))
 		if _detail.stage != height:
 			_detail.set_stage(height)
+		var pair: Array = focus.get("saga", [])
+		if pair.size() == 2:
+			_open_saga(pair[0], pair[1])
 		return
+
+
+## The two houses whose saga lies open over the chart.
+var _saga: Array[StringName] = []
+
+
+func _open_saga(a: StringName, b: StringName) -> void:
+	_saga = [a, b]
+	SagaSheet.open(self, a, b).closed.connect(func() -> void: _saga = [])
+
+
+## A row of the sheet that leads somewhere else than to a chart.
+func _on_led(focus: Dictionary) -> void:
+	if focus.has("saga"):
+		_open_saga(focus["saga"][0], focus["saga"][1])
+	else:
+		reveal_requested.emit(focus)
 
 
 ## Goes to somebody named on the sheet or beside them. Through the shell when
 ## there is one, so that back retraces a walk through a family.
 func _follow(id: StringName) -> void:
-	var key := "person" if GameState.get_person(id) != null else \
-		("org" if GameState.get_organization(id) != null else "doctrine")
+	var key := Ways.key_of(id)
 	if reveal_requested.get_connections().is_empty():
 		focus_on({key: id, "stage": _detail.stage, "chip": _detail.chip})
 	else:
@@ -1082,13 +1109,13 @@ func _open_kin_chart() -> void:
 	_detail.set_stage(DetailSheet.Stage.PEEK)
 
 
-## Their entries in the chronicle, one step away — where there is a shell to
-## take the reader there and bring them back.
-func _offer_chronicle(actions: Array[Dictionary], whom: Dictionary) -> void:
+## Where else there is something to see of them, one step away — where there is a
+## shell to take the reader there and bring them back.
+func _offer_ways(actions: Array[Dictionary], id: StringName) -> void:
 	if reveal_requested.get_connections().is_empty():
 		return
-	whom["tab"] = "chronicle"
-	actions.append({"text": "年代記で読む", "call": func() -> void: reveal_requested.emit(whom)})
+	for way in Ways.of(id, "lineage"):
+		actions.append({"text": way["text"], "call": func() -> void: reveal_requested.emit(way["focus"])})
 
 
 func _show_detail(id: StringName) -> void:
@@ -1106,19 +1133,17 @@ func _show_detail(id: StringName) -> void:
 			actions.append({"text": "この人の系図", "primary": true, "call": _open_kin_chart})
 		if GameState.get_organization(person.house_org_id) != null:
 			actions.append({"text": "家を見る", "call": _follow.bind(person.house_org_id)})
-		_offer_chronicle(actions, {"person": id})
 	elif org != null:
 		if org.kind == Organization.OrgKind.HOUSE:
 			picture = CrestIcon.make(id, 74)
-			actions.append({"text": "この家の家系図", "primary": true, "call": _open_house_tree})
+			actions.append({"text": "家系図", "primary": true, "call": _open_house_tree})
 		else:
 			picture = GlyphIcon.make(DetailSheet.KIND_GLYPHS.get(org.kind, &"people"), Heraldry.of_org(org), 60)
 		if org.is_active():
 			actions.append({"text": "名を改める", "call": _on_rename_pressed})
-		if org.kind == Organization.OrgKind.HOUSE:
-			_offer_chronicle(actions, {"org": id})
 	else:
 		picture = GlyphIcon.make(&"scroll", source.colour(id), 60)
+	_offer_ways(actions, id)
 	_detail.present({"id": id, "title": source.title(id), "epithet": Biography.epithet_of(id) if person != null else "",
 		"line": source.standing(id), "picture": picture, "kin": source.kin(id), "sections": source.sections(id),
 		"actions": actions})

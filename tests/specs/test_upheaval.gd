@@ -12,6 +12,7 @@ func run() -> void:
 	_check_a_reform_keeps_the_same_state()
 	_check_a_fallen_state_is_remembered_by_its_successor()
 	_check_ruptures_need_everything_at_once()
+	_check_what_is_said_of_a_killing_is_what_happens()
 	_check_an_uprising_ends_the_regime()
 	finish()
 
@@ -278,6 +279,76 @@ func _check_ruptures_need_everything_at_once() -> void:
 			"%s should not read as ready in a world at peace" % entry["label"])
 		check(not String(entry["missing"]).is_empty(),
 			"%s should say what is holding it back" % entry["label"])
+
+
+## What 事件 says of 暗殺 agrees with the rule: it stands ready exactly when the
+## rule would fire, a grudge and an office counted, and otherwise names what the
+## two houses lack.
+func _check_what_is_said_of_a_killing_is_what_happens() -> void:
+	SimTestHarness.fresh_world(6108)
+	SimTestHarness.advance(240)
+	var tick := SimClock.current_tick
+	var seated: Organization = null
+	var unseated: Organization = null
+	var nobles: Array[Organization] = []
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		house.house_relations = {}
+		if house.standing != Organization.Standing.NOBLE:
+			continue
+		nobles.append(house)
+		if GameState.offices_of_house(house.org_id).is_empty():
+			unseated = house
+		else:
+			seated = house
+	check(seated != null and nobles.size() > 1, "there are houses with an office and without")
+	var hater := nobles[0] if nobles[0] != seated else nobles[1]
+	GameState.world.grudges = []
+	Grudges._version += 1
+	GameState.world.global_unrest = 0.6
+
+	hater.house_relations[seated.org_id] = -0.5
+	var said := _said_of_a_killing()
+	check(String(said["missing"]).contains(hater.short_name()) and float(said["ready"]) < 1.0,
+		"dislike is not enough: %s" % said["state"])
+	check(not Incidents._try_assassination(tick), "and nobody dies of it")
+
+	if unseated != null:
+		var other := seated if unseated == hater else hater
+		other.house_relations[unseated.org_id] = -0.95
+		said = _said_of_a_killing()
+		check(String(said["missing"]).contains("座に就いていない") and float(said["ready"]) < 1.0,
+			"a house without an office has nobody worth it: %s" % said["state"])
+		check(not Incidents._try_assassination(tick), "and is left alone")
+		other.house_relations.erase(unseated.org_id)
+
+	# The same dislike with something unforgiven under it.
+	var wrong := HistoryEvent.new()
+	wrong.tick = tick
+	Grudges._add(hater.org_id, seated.org_id, &"", &"", 1.0, wrong, "succession", "")
+	GameState.world.global_unrest = 0.1
+	said = _said_of_a_killing()
+	check(String(said["missing"]).contains("世の不満"), "in a calm country it waits on the country: %s" % said["state"])
+	GameState.world.global_unrest = 0.6
+	said = _said_of_a_killing()
+	check(said["missing"] == "" and float(said["ready"]) >= 1.0, "then it is ready: %s" % said["state"])
+	check(float(said["pressure"]) < 1.0, "though feelings alone would not say so")
+	check(Incidents._try_assassination(tick), "and it happens")
+	# Afterwards: years while there are years, and never a year too many.
+	said = _said_of_a_killing()
+	check(String(said["barred"]).contains("年は起きない"), "it will not come again soon")
+	for left: int in [1, 4, 5, 9]:
+		GameState.root_of_kind(Organization.OrgKind.POLITICAL_SYSTEM).last_fired_tick[
+			Incidents._key(Incidents.KIND_ASSASSINATION)] = tick + left - Incidents.KIND_COOLDOWN
+		said = _said_of_a_killing()
+		check(String(said["barred"]).contains("まもなく") if left <= 4
+			else String(said["barred"]).contains("あと%d年" % (left / 4)), "%d seasons left: %s" % [left, said["barred"]])
+
+
+func _said_of_a_killing() -> Dictionary:
+	for entry: Dictionary in Incidents.pressures():
+		if entry["kind"] == Incidents.KIND_ASSASSINATION:
+			return entry
+	return {}
 
 
 ## And when everything is true at once, the country ends.

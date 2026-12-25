@@ -726,7 +726,9 @@ static func progress(p: Dictionary, tick: int) -> String:
 		INCIDENT:
 			for entry in Incidents.pressures():
 				if String(entry["kind"]) == String(p["target"]):
-					return "機運 %d%%" % int(float(entry["pressure"]) * 100.0)
+					# As 事件 puts it: how much of what it takes is there, not a chance.
+					return "条件が揃っている" if float(entry["ready"]) >= 1.0 \
+						else "条件 %d割" % int(float(entry["ready"]) * 10.0)
 		BRANCH:
 			var org := GameState.get_organization(target)
 			if org == null:

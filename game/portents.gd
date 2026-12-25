@@ -24,8 +24,8 @@ const THREAT_ALARM := 0.7
 ## The list, most pressing first. Each item says what it is (`label`, `title`,
 ## `sub`), how it looks (`glyph`, `colour`), how pressing it is (`weight`, 0..1)
 ## and where a reader should go to see it (`tab`, and `subject` when it is about
-## a particular person or family).
-static func current(tick: int) -> Array[Dictionary]:
+## a particular person, body, doctrine or place; `focus_of` puts the two together).
+static func current(tick: int, most := MAX_ITEMS) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if GameState.world == null:
 		return out
@@ -44,8 +44,8 @@ static func current(tick: int) -> Array[Dictionary]:
 	_monsters(out)
 	_nearing_greatness(out, tick)
 	out.sort_custom(func(a, b): return float(a["weight"]) > float(b["weight"]))
-	if out.size() > MAX_ITEMS:
-		out.resize(MAX_ITEMS)
+	if out.size() > most:
+		out.resize(most)
 	if out.is_empty():
 		out.append(_item("凪", "世は静かだ", "何かを起こすなら、神の出番。理を動かすか、未来を告げよう",
 			&"sun", Palette.TEXT_MUTED, 0.0, "god"))
@@ -56,6 +56,22 @@ static func _item(label: String, title: String, sub: String, glyph: StringName,
 		colour: Color, weight: float, tab: String, subject: StringName = &"") -> Dictionary:
 	return {"label": label, "title": title, "sub": sub, "glyph": glyph, "colour": colour,
 		"weight": clampf(weight, 0.0, 1.0), "tab": tab, "subject": subject}
+
+
+## Where a portent leads, as ObservationShell.reveal takes it. The map can be told
+## which of its questions to ask (`overlay`), and 事件 which rupture is meant.
+static func focus_of(item: Dictionary) -> Dictionary:
+	var out := {"tab": String(item["tab"])}
+	var subject := StringName(item.get("subject", &""))
+	if out["tab"] != "god" and subject != &"":
+		if GameState.world.settlements.has(subject):
+			out["settlement"] = subject
+		elif Ways.key_of(subject) != "":
+			out[Ways.key_of(subject)] = subject
+	for key: String in ["overlay", "rupture", "war"]:
+		if item.has(key):
+			out[key] = item[key]
+	return out
 
 
 # ------------------------------------------------------------- the god's own
@@ -92,25 +108,33 @@ static func _war(out: Array[Dictionary], tick: int) -> void:
 		var b := GameState.get_organization(war.side_b)
 		if a == null or b == null:
 			continue
-		var leading := a if war.front > 0.0 else b
-		var state := "互角" if absf(war.front) < 0.2 else ("%s優勢" % leading.short_name())
 		var name := EventNames.of_id(war.war_id)
 		out.append(_item("戦", "%s　%d年目" % [name if name != ""
 				else "%s 対 %s" % [a.short_name(), b.short_name()], war.years(tick) + 1],
-			"戦況：%s　・　疲弊 %d%% ／ %d%%" % [state,
+			"戦況：%s　・　疲弊 %d%% ／ %d%%" % [fortune_of(war),
 				int(minf(war.exhaustion_a, 1.0) * 100.0), int(minf(war.exhaustion_b, 1.0) * 100.0)],
 			&"swords", Palette.DANGER, 0.95, "incidents", war.side_a))
+		out.back()["war"] = war.war_id
+
+
+## How a war stands, in a word.
+static func fortune_of(war: WarState) -> String:
+	if absf(war.front) < 0.2:
+		return "互角"
+	var ahead := GameState.get_organization(war.side_a if war.front > 0.0 else war.side_b)
+	return "%s%s" % [ahead.short_name() if ahead != null else "?", "が圧倒" if absf(war.front) >= 0.6 else "が優勢"]
 
 
 static func _ruptures(out: Array[Dictionary]) -> void:
 	for entry in Incidents.pressures():
-		var pressure := float(entry["pressure"])
+		var pressure := float(entry["ready"])
 		if pressure < PRESSURE_FLOOR:
 			continue
-		var missing := String(entry.get("missing", ""))
-		out.append(_item("兆し", "%sの機運が高まっている（%d%%）" % [entry["label"], int(pressure * 100.0)],
-			"まだ足りないもの：%s" % missing if not missing.is_empty() else "条件は揃いつつある",
-			&"flame", Palette.DANGER, 0.3 + 0.6 * pressure, "incidents"))
+		# How ready the world is for it, and what it waits on; not how likely it is.
+		out.append(_item("兆し", "%sの条件が揃った" % entry["label"] if pressure >= 1.0
+				else "%sの条件が%d割がた揃う" % [entry["label"], int(pressure * 10.0)], String(entry["state"]),
+			&"flame", Palette.DANGER, (0.3 + 0.6 * pressure) * (1.0 if entry["barred"] == "" else 0.5), "incidents"))
+		out.back()["rupture"] = entry["kind"]
 
 
 static func _challenge(out: Array[Dictionary]) -> void:
@@ -139,7 +163,7 @@ static func _challenge(out: Array[Dictionary]) -> void:
 		out.append(_item("兆し", "国が割れかねない",
 			"体制が倒れれば、%d地方が旧体制に付く（民の%d%%）。割れれば内戦になる" % [
 				(outlook["loyal"] as Array).size(), int(share * 100.0)],
-			&"split", Palette.DANGER, 0.4 + 0.4 * hold, "incidents"))
+			&"split", Palette.DANGER, 0.4 + 0.4 * hold, "power", realm.org_id))
 
 
 ## The seats beside the throne: a regency about to end as its king comes of
@@ -157,13 +181,13 @@ static func _offices(out: Array[Dictionary], tick: int) -> void:
 			out.append(_item("兆し", "摂政位が空く",
 				"%sはあと%d年で成年。%sの摂政も終わる" % [ruler.full_name, left,
 					regent.full_name if regent != null else "いまの"],
-				&"crown", Palette.POLITY, 0.42, "power"))
+				&"crown", Palette.POLITY, 0.42, "power", realm.org_id))
 	if not realm.heir_houses.is_empty() and ruler != null:
 		var first := GameState.get_organization(realm.heir_houses[0])
 		if first != null and HouseRelations.relation(first.org_id, ruler.house_org_id) <= -0.35:
 			out.append(_item("兆し", "跡目の順位に異論",
 				"跡目家の第一位%sは王家と険悪だ" % first.formal_name(),
-				&"crown", Palette.HOUSE, 0.36, "power", first.org_id))
+				&"crown", Palette.HOUSE, 0.36, "relations", first.org_id))
 
 
 ## 政争 under way, and the deepest grudge that has not been answered yet.
@@ -213,12 +237,13 @@ static func _doctrines(out: Array[Dictionary], tick: int) -> void:
 			out.append(_item("思想", "%sが国是に近づく" % best.name,
 				"%sの向きは%sの説く姿に近い。新しい体制か、綱領に掲げる派閥が議場を握れば" % [
 					realm.formal_name(), best.name],
-				&"scroll", Palette.RELIGION, 0.32, "lineage"))
+				&"scroll", Palette.RELIGION, 0.32, "lineage", best.doctrine_id))
 	for d in Doctrines.living():
 		if d.adopted_by().is_empty() and d.prestige < Doctrines.FADE_PRESTIGE + 0.05 \
 				and float(tick - d.born_tick) / SimConfig.TICKS_PER_YEAR >= Doctrines.FADE_MIN_YEARS:
 			out.append(_item("思想", "%sが廃れかけている" % d.name,
-				"掲げる国も派閥もなく、声望は地に落ちた", &"scroll", Palette.TEXT_MUTED, 0.22, "lineage"))
+				"掲げる国も派閥もなく、声望は地に落ちた", &"scroll", Palette.TEXT_MUTED, 0.22, "lineage",
+				d.doctrine_id))
 			break
 
 
@@ -229,7 +254,7 @@ static func _old_ruler(out: Array[Dictionary], tick: int) -> void:
 	var ruler := GameState.get_current_leader(realm.org_id)
 	if ruler == null or not ruler.is_alive():
 		out.append(_item("兆し", "国の長の座が空いている", "誰が継ぐかは、人の側が決める",
-			&"crown", Palette.POLITY, 0.6, "power"))
+			&"crown", Palette.POLITY, 0.6, "power", realm.org_id))
 		return
 	var age := ruler.age_years(tick)
 	if age < OLD_AGE:
@@ -268,11 +293,13 @@ static func _restless_land(out: Array[Dictionary]) -> void:
 	if worst != null and worst.unrest >= UNREST_ALARM:
 		out.append(_item("兆し", "%sが荒れている（不満 %d%%）" % [worst.display_name, int(worst.unrest * 100.0)],
 			"飢えが火に油を注いでいる" if worst.starving else "火種は燻りつづけている",
-			&"unrest", Palette.DANGER, 0.2 + 0.5 * worst.unrest, "map"))
+			&"unrest", Palette.DANGER, 0.2 + 0.5 * worst.unrest, "map", worst.id))
+		out.back()["overlay"] = "unrest"
 	if starving >= 2:
 		out.append(_item("兆し", "%dの地方が飢えている" % starving,
 			"収穫を上げれば鎮まり、放っておけば不満に変わる",
 			&"drought", Palette.DANGER, 0.3 + 0.06 * float(starving), "map"))
+		out.back()["overlay"] = "unrest"
 
 
 ## A town cut off with bread for this many years or fewer is in trouble already.
@@ -303,8 +330,12 @@ static func _severed_land(out: Array[Dictionary]) -> void:
 	if not worst.starving:
 		title = "%sへの街道が%sで絶え、蓄えが減ってゆく" % [worst.display_name, Trade.CUT_LABELS[cut]]
 		note = "麦はあと%d年ほど。%s" % [maxi(1, roundi(soonest)), note]
-	var item := _item("兆し", title, note, &"cart", Palette.DANGER, 0.45 if worst.starving else 0.3, "map")
+	# A store running down is quiet news, but it must be heard before the store is
+	# gone: it grows louder as the years left grow fewer.
+	var weight := 0.5 if worst.starving else 0.34 + 0.14 * (1.0 - clampf(soonest / STORE_RUNS_LOW, 0.0, 1.0))
+	var item := _item("兆し", title, note, &"cart", Palette.DANGER, weight, "map", worst.id)
 	item["place"] = worst.id
+	item["overlay"] = "trade"
 	out.append(item)
 
 
@@ -317,15 +348,23 @@ static func _divided_faith(out: Array[Dictionary]) -> void:
 	out.append(_item("兆し", "信仰が割れている",
 		"%dの教えが地を分け合う。祈りの違いは、家と家の仲も裂く" % held.size(),
 		&"altar", Palette.RELIGION, 0.2 + 0.3 * Religion.division(), "map"))
+	out.back()["overlay"] = "faith"
 
 
 static func _monsters(out: Array[Dictionary]) -> void:
 	var threat := GameState.world.global_monster_threat_level
 	if threat < THREAT_ALARM:
 		return
+	# Whoever stands to gain most by it.
+	var armed: Organization = null
+	for org in PowerCalculator.ranked():
+		if armed == null and org.kind in [Organization.OrgKind.GUILD, Organization.OrgKind.FACTION] \
+				and org.ideology != null \
+				and org.ideology.get_axis(&"militarism_pacifism") >= Incidents.SEIZURE_MILITARISM:
+			armed = org
 	out.append(_item("兆し", "魔物が跋扈している",
 		"武を頼む者が力を増す。討伐の者たちが国を動かしはじめる",
-		&"claw", Palette.DANGER, 0.25 + 0.3 * threat, "power"))
+		&"claw", Palette.DANGER, 0.25 + 0.3 * threat, "power", armed.org_id if armed != null else &""))
 
 
 ## Somebody history is about to weigh: a founder whose state nears its hundred

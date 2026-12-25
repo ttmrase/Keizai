@@ -71,12 +71,16 @@ static func of_org(org: Organization) -> Color:
 	var table := _table_for(org.kind)
 	if table.is_empty():
 		return Palette.for_kind(org.kind)
-	if GameState.world.seed != _world_seed:
-		_assigned.clear()
-		_world_seed = GameState.world.seed
+	_notice_the_world()
 	if not _assigned.has(org.org_id):
 		_settle(org.kind)
 	return table[int(_assigned.get(org.org_id, 0)) % table.size()]
+
+
+static func _notice_the_world() -> void:
+	if GameState.world.seed != _world_seed:
+		_assigned.clear()
+		_world_seed = GameState.world.seed
 
 
 static func _table_for(kind: int) -> Array[Color]:
@@ -90,27 +94,50 @@ static func _table_for(kind: int) -> Array[Color]:
 	return []
 
 
+## The benches of a chamber, side by side in one bar. Only there: anywhere else a
+## faction is told by the colour of its kind.
+const BENCH_TINCTURES: Array[Color] = [
+	Color("5a9fc4"),
+	Color("cf8a4a"),
+	Color("7fae5c"),
+	Color("b06fb8"),
+	Color("d0b04c"),
+	Color("c2605a"),
+	Color("55a896"),
+	Color("9a9ad0"),
+]
+
+
+static func of_bench(faction: Organization) -> Color:
+	_notice_the_world()
+	if not _assigned.has(faction.org_id):
+		_settle(faction.kind, BENCH_TINCTURES)
+	return BENCH_TINCTURES[int(_assigned.get(faction.org_id, 0)) % BENCH_TINCTURES.size()]
+
+
 ## Hands a tincture to every body of this kind that has none yet, in id order,
-## each taking whichever its living kin are using least.
-static func _settle(kind: int) -> void:
-	var table := _table_for(kind)
+## each taking whichever its living kin are using least. The extinct are dealt
+## theirs apart: they take nothing from the living, but among themselves they are
+## told apart the same way.
+static func _settle(kind: int, table := _table_for(kind)) -> void:
 	var everyone := GameState.organizations_of_kind(kind, false)
 	everyone.sort_custom(func(a, b): return String(a.org_id) < String(b.org_id))
-	var in_use := {}
+	var among := {true: {}, false: {}}
 	for org in everyone:
-		if org.is_active() and _assigned.has(org.org_id):
+		if _assigned.has(org.org_id):
 			var slot: int = _assigned[org.org_id]
-			in_use[slot] = int(in_use.get(slot, 0)) + 1
+			var kin: Dictionary = among[org.is_active()]
+			kin[slot] = int(kin.get(slot, 0)) + 1
 	for org in everyone:
 		if _assigned.has(org.org_id):
 			continue
+		var in_use: Dictionary = among[org.is_active()]
 		var best := 0
 		for slot in table.size():
 			if int(in_use.get(slot, 0)) < int(in_use.get(best, 0)):
 				best = slot
 		_assigned[org.org_id] = best
-		if org.is_active():
-			in_use[best] = int(in_use.get(best, 0)) + 1
+		in_use[best] = int(in_use.get(best, 0)) + 1
 
 
 static func of_id(id: StringName) -> Color:

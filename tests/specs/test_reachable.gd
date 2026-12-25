@@ -89,6 +89,21 @@ func run_in_tree(host: Node) -> void:
 	chronicle._picker.close()
 	await _wait(0.4)
 
+	# 関係 with a family's sheet at each height, and 勢力 with things opened.
+	_shell._on_dock("relations")
+	var field: Control = _shell._screens["relations"]
+	for stage: int in [DetailSheet.Stage.PEEK, DetailSheet.Stage.HALF, DetailSheet.Stage.FULL]:
+		field.focus_on({"org": GameState.organizations_of_kind(Organization.OrgKind.HOUSE)[0].org_id, "stage": stage})
+		await _wait(0.4)
+		await _sweep("on 関係 with a family's sheet at %d" % stage)
+	field._detail.close()
+	_shell._on_dock("power")
+	var power: Control = _shell._screens["power"]
+	for body: Organization in [HouseRank.dominant_realm(), GameState.organizations_of_kind(Organization.OrgKind.HOUSE)[0]]:
+		await power.focus_on({"org": body.org_id})
+		await _sweep("on 勢力 with %s open" % body.formal_name())
+	power.go_back(false)
+
 	# With news arriving: headlines go to the bar and cover nothing.
 	for tab in _shell.TABS:
 		_shell.show_tab(tab["id"])
