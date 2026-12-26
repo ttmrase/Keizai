@@ -63,7 +63,8 @@ static func longest(limit: int) -> Array[Array]:
 ## asked for are told. Asked again of an unchanged world, the answer is the same.
 static func _best(house_id: StringName, limit: int) -> Array[Dictionary]:
 	_settle()
-	var now := [_seen, _last, Grudges._version, GameState.world.grudges.size(),
+	# A renaming is an entry in the record and nothing else that is looked at here.
+	var now := [_seen, _last, HistoryLog.total_recorded, Grudges._version, GameState.world.grudges.size(),
 		SimClock.current_tick, Intrigue.active().size(), CivilWar.wars().size()]
 	if now != _asked_at:
 		_asked_at = now

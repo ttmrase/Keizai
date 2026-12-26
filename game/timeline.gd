@@ -557,7 +557,7 @@ static func _great_bands() -> Array[Dictionary]:
 		var person := GameState.get_person(StringName(entry["person_id"]))
 		if person == null:
 			continue
-		var words := "「%s」%s" % [entry["title"], entry["text"]]
+		var words := "「%s」%s" % [entry["title"], Biography.as_it_turned_out(entry)]
 		if of_person.has(person.person_id):
 			of_person[person.person_id]["detail"] += "\n" + words
 			continue

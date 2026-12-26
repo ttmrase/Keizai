@@ -92,6 +92,8 @@ func _they_read() -> void:
 		for broken: String in ["{", "}", "%", "null", "Null", "<", "。。", "　　"]:
 			check(not text.replace("%増", "").replace("%減", "").contains(broken), "'%s' in: %s" % [broken, text])
 		check((said["after"] as Array).size() <= 3, "and not a crowd of them")
+		check(not text.contains("なお続いている") and not text.contains("なお根付いている"),
+			"what was so when a great was recognised is not said to be so still: %s" % text)
 		check(said.has("focus"), "each should lead somewhere")
 		check(not String(Farewells.line_of(farewell)["title"]).is_empty(), "and fit on a line")
 	check(Farewells.read({"kind": Farewells.PERSON, "event": &"gone", "subject": &"", "tick": 0}).is_empty(),
@@ -405,6 +407,27 @@ func _whose_land_it_was(world_seed: int) -> void:
 		for id: StringName in places:
 			if house.held_settlement_ids.has(id) or next.has(id):
 				check_eq(Farewells.lord_after(id, house), next.get(id, &""), "%s: who had %s next" % [house.formal_name(), id])
+		var heir := GameState.get_organization(said["heir"])
+		if heir != null and Farewells._living_branch(house) != null:
+			check_eq(heir.uji_id, house.uji_id, "%s: the watch goes on to its own blood" % house.formal_name())
+		var named := ""
+		for fact: Array in said["facts"]:
+			if fact[0] == "ほかの領":
+				named = fact[1]
+		for one: Dictionary in said["after"]:
+			if one["caption"] in ["血の残る分家", "同じ氏の家"]:
+				var left := GameState.get_organization(one["id"])
+				check_eq(left.uji_id, house.uji_id, "%s: %s is not of its 氏" % [house.formal_name(), one["text"]])
+				# Up through every parting to the house itself, or not.
+				while left != null and left.org_id != house.org_id and left.founding_tick > 0:
+					left = GameState.get_organization(left.parent_org_id)
+				check_eq(left == house, one["caption"] == "血の残る分家",
+					"%s: %s is told as what it is" % [house.formal_name(), one["text"]])
+			named += one["text"]
+		for id: StringName in next:
+			if house.held_settlement_ids.has(id):
+				check(named.contains(GameState.get_organization(next[id]).formal_name()),
+					"%s: whoever had %s next is named" % [house.formal_name(), id])
 		for one: Dictionary in said["after"]:
 			if String(one["caption"]).ends_with("を継いだ家"):
 				heirs += 1

@@ -325,7 +325,7 @@ func _about(p: NotableIndividual) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for entry in Greatness.entries_of(p.person_id):
 		out.append(text_block("偉人・%s" % Greatness.field_label(entry["field"]),
-			"[color=#d4a748]「%s」[/color]　%s" % [entry["title"], entry["text"]]))
+			"[color=#d4a748]「%s」[/color]　%s" % [entry["title"], Biography.as_it_turned_out(entry)]))
 	var bodies: Array[Dictionary] = []
 	var home := GameState.get_organization(p.house_org_id)
 	var born := GameState.get_organization(p.birth_house_org_id)

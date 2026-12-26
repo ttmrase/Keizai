@@ -27,7 +27,7 @@ const ALL := [
 	{"id": "excommunication", "title": "破門", "glyph": &"altar",
 		"text": "信仰が家を世から締め出す"},
 	{"id": "assassination", "title": "暗殺", "glyph": &"candle",
-		"text": "国の長が刃に倒れる"},
+		"text": "座にある者が刃に倒れる"},
 	{"id": "capital_seizure", "title": "王都制圧", "glyph": &"claw",
 		"text": "武を持つ者が王都を押さえる"},
 	{"id": "uprising", "title": "民衆蜂起", "glyph": &"unrest",

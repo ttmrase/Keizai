@@ -388,6 +388,11 @@ func _the_hall_is_come_back_to() -> void:
 	_screen._show_greats()
 	await _frames(3)
 	check(_screen._hall.visible, "the hall should be showing")
+	var words := _words_of(_screen._hall_rows)
+	for entry in Greatness.all():
+		check(words.contains(Biography.as_it_turned_out(entry)), "each remembered as their own record tells it")
+	check(not words.contains("なお続いている") and not words.contains("なお根付いている"),
+		"and nothing said to be so still that was only so then")
 	var who := StringName(Greatness.all()[0]["person_id"])
 	_screen.reveal(who)
 	_screen._from_hall = true

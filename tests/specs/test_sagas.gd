@@ -178,6 +178,10 @@ func _threads_of_a_history() -> void:
 	check_gt(joined, 2, "sagas are joined by what quarrels answered")
 	check_eq(var_to_bytes([GameState.to_dict(), RngService.to_dict()]).hex_encode().sha256_text(), before,
 		"reading them changes nothing")
+	# Renamed with the clock stopped, a house has its new name in its story at once.
+	var house := GameState.get_organization(sagas[0]["a"])
+	check(NamingService.rename_organization(house.org_id, "ヌヌヌ家"), "a house can be renamed")
+	check(String(Sagas.top(8)[0]["title"]).contains("ヌヌヌ家"), "and its story says so: %s" % Sagas.top(8)[0]["title"])
 	for g in Grudges.live():
 		check(not (Sagas.between(Grudges.holder_of(g), StringName(g["target"]))["beats"] as Array).is_empty(),
 			"no living grudge is without a story")

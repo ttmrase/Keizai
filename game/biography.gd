@@ -115,7 +115,7 @@ static func moments_of(p: NotableIndividual) -> Array[Dictionary]:
 	_note_seat_ends(p, out)
 	for entry in Greatness.entries_of(p.person_id):
 		out.append({"kind": "great", "tick": int(entry["tick"]), "title": String(entry["title"]),
-			"field": String(entry["field"]), "text": String(entry["text"])})
+			"field": String(entry["field"]), "text": String(entry["text"]), "basis": entry["basis"]})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if a["tick"] != b["tick"]:
 			return a["tick"] < b["tick"]
@@ -763,7 +763,10 @@ static func _compose(p: NotableIndividual, chosen: Array[Dictionary], turn := 0)
 		out += _temper(t)
 	out += _body(t, body)
 	if has.has("family"):
-		out += _family(t, body)
+		var kin := _family(t, body)
+		if kin != "":
+			t.tone = 0
+			out += kin
 	out += _ending(t)
 	after.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["tick"] < b["tick"])
 	for m in after:
@@ -1420,6 +1423,11 @@ static func _say_office(t: Telling, m: Dictionary) -> String:
 static func _say_intrigue(t: Telling, m: Dictionary) -> String:
 	var tick: int = m["tick"]
 	var words := {"foe": (func() -> String: return _org(t, m["foe"])), "polity": (func() -> String: return _org(t, m["polity"])), "why": ""}
+	# A second attempt on the same house is a second one, and not the first told twice.
+	var tried := "tried %s" % m["foe"]
+	words["again"] = "ふたたび" if t.told.has(tried) else ""
+	if m["attacking"]:
+		t.told[tried] = 0
 	var kind := String(m["motive"])
 	var since: int = m["since"]
 	if kind != "" and kind != "ambition" and m["attacking"] and tick - since >= 2 * SimConfig.TICKS_PER_YEAR:
@@ -1447,11 +1455,13 @@ static func _say_intrigue(t: Telling, m: Dictionary) -> String:
 	elif cost != "":
 		cost += "[解かれた|解かれ]"
 	else:
-		cost = "家名に傷を[負った|負い]"
+		# Said of the last quarrel already, it is said of the next in other words.
+		cost = "面目を[失った|失い]" if t.told.get("stain", 0) == 1 else "家名に傷を[負った|負い]"
+		t.told["stain"] = 1 - int(t.told.get("stain", 0))
 	words["cost"] = cost
 	if m["attacking"]:
-		return _fill(_pick(t, ["{why}{foe}を陥れようとして逆に敗れ、{cost}", "{foe}に仕掛けた政争に敗れ、{cost}",
-			"{foe}を追い落とそうとした企てが破れ、{cost}"], "defeat", tick), words)
+		return _fill(_pick(t, ["{why}{again}{foe}を陥れようとして逆に敗れ、{cost}", "{again}{foe}に仕掛けた政争に敗れ、{cost}",
+			"{again}{foe}を追い落とそうとした企てが破れ、{cost}"], "defeat", tick), words)
 	return _fill(_pick(t, ["{foe}との政争に敗れ、{cost}", "{foe}に陥れられ、{cost}", "{foe}の仕掛けた政争に屈し、{cost}"],
 		"defeat", tick), words)
 
@@ -1659,8 +1669,9 @@ static func _ending(t: Telling) -> String:
 				"{year}、{times}{seat}のまま{age}歳で世を去った。"], "end", p.death_tick), words)
 		return _fill(_pick(t, ["その座にあること幾ばくもなく、{times}{year}に{age}歳で没した。",
 			"{times}{year}、{title}のまま{age}歳で世を去った。",
-			# Who died of what they did a sentence ago dies because of it, not in spite.
-			("" if String(facts.get("cause", "")) in ["beast", "vigil"] else "だが") + "{times}{year}、{age}歳で没した。"],
+			# Only against something gained in the sentence before. And who died of what they
+			# did in it dies because of it, not in spite.
+			("" if t.tone <= 0 or String(facts.get("cause", "")) in ["beast", "vigil"] else "だが") + "{times}{year}、{age}歳で没した。"],
 			"end", p.death_tick), words)
 	return _fill(_pick(t, ["{times}{year}、{age}歳で没した。", "{times}{year}に世を去った。{age}歳であった。",
 		"{times}{year}没。{age}歳であった。", "{year}、{times}{age}歳の生涯を閉じた。"], "end", p.death_tick), words)
@@ -1713,12 +1724,33 @@ static func _afterwards(t: Telling, m: Dictionary) -> String:
 			return _fill(_pick(t, ["継ぐ者のないまま、{house}は{year}に絶えた。", "{house}に次の長は立たず、{years}年後に絶えた。",
 				"{house}はその後{years}年で絶え、最後の長として名が残る。"], "extinct", tick), words)
 		"great":
-			var words := {"title": m["title"], "text": m["text"], "years": _years(p.death_tick, tick) if not p.is_alive() else 0}
+			var words := {"title": m["title"], "text": as_it_turned_out(m), "years": _years(p.death_tick, tick) if not p.is_alive() else 0}
 			if p.is_alive() or int(words["years"]) < 1:
 				return _fill(_pick(t, ["「{title}」として史に名を刻む。{text}", "世は「{title}」と称えた。{text}"], "great", tick), words)
 			return _fill(_pick(t, ["没後{years}年、「{title}」として史に名を刻まれた。{text}", "{years}年ののち、史家はその名を「{title}」として記した。{text}",
 				"後の世は「{title}」と呼ぶ。{text}"], "great", tick), words)
 	return ""
+
+
+## What a great is remembered for was written down when they were recognised, of a
+## state or a faith that was standing then. Read later, it goes on to what became
+## of it. Whoever quotes it to a reader of today asks here; what is told under the
+## year of the judgement itself keeps the words of that day.
+static func as_it_turned_out(great: Dictionary) -> String:
+	var text: String = great["text"]
+	var basis: Array = great.get("basis", [])
+	var began := HistoryLog.find_event(StringName(basis[0])) if not basis.is_empty() else null
+	var work := GameState.get_organization(began.subject_org_id) if began != null else null
+	if work == null:
+		return text
+	var then := RegEx.create_from_string("([0-9]+)年を経てなお(続|根付)いている").search(text)
+	if then == null:
+		return text
+	var became := "%d年を経たいまも%sいている" % [_years(work.founding_tick, SimClock.current_tick), then.get_string(2)]
+	if work.dissolved_tick >= 0:
+		became = "%s年を経てなお%sき、%sに%s" % [then.get_string(1), then.get_string(2), ChronicleText.year(work.dissolved_tick),
+			"倒れた" if work.kind == Organization.OrgKind.POLITICAL_SYSTEM else "絶えた"]
+	return text.replace(then.get_string(), became)
 
 
 static func _known_as(t: Telling, after: Array[Dictionary]) -> String:
@@ -1891,6 +1923,17 @@ static func _near_to(t: Telling, children: Array[NotableIndividual]) -> String:
 
 # ==================================================================== families
 
+## The house a house came out of, or &"" for one that came out of none. The record
+## hangs every great house of the first day under the first of them, so that the
+## lineage has one root, and every household in service then under its lord. Neither
+## is a branch of what it hangs from: that is one of the same 氏 that left it since.
+static func parent_house_of(house: Organization) -> StringName:
+	if house == null or house.kind != Organization.OrgKind.HOUSE or house.founding_tick <= 0:
+		return &""
+	var parent := GameState.get_organization(house.parent_org_id)
+	return parent.org_id if parent != null and parent.uji_id == house.uji_id else &""
+
+
 ## What happened to a family, oldest first, one entry for each turn: the same
 ## for the 家伝 and for the 経歴 of the house.
 static func moments_of_house(id: StringName) -> Array[Dictionary]:
@@ -1912,9 +1955,9 @@ static func moments_of_house(id: StringName) -> Array[Dictionary]:
 					out.append({"kind": "founded", "tick": e.tick, "event": e, "standing": standing,
 						"tier": int(founded.get("rank_tier", 0)), "how": String(p.get("schism_kind", "")),
 						"leader": StringName(founded.get("leader_person_id", "")),
-						"parent": StringName(founded.get("parent_org_id", "")),
+						"parent": parent_house_of(house),
 						"liege": StringName(founded.get("liege_house_id", ""))})
-				elif StringName(founded.get("parent_org_id", "")) == id:
+				elif parent_house_of(GameState.get_organization(StringName(founded.get("org_id", "")))) == id:
 					out.append({"kind": "branch", "tick": e.tick, "event": e,
 						"org": StringName(founded.get("org_id", "")), "how": String(p.get("schism_kind", ""))})
 			HistoryEvent.EventType.IDEOLOGY_SHIFT:
@@ -2603,11 +2646,13 @@ static func _house_ties(t: Telling, house: Organization, moments: Array[Dictiona
 		var won: int = fights[worst][0]
 		var lost: int = fights[worst][1]
 		var words := {"foe": (func() -> String: return _org(t, worst)), "n": won + lost, "won": won, "lost": lost}
+		var never := "一度も敗れなかった" if lost == 0 else ("一度も勝てなかった" if won == 0 else "")
 		if won + lost == 1:
 			out += _fill(_pick(t, ["宮廷では{foe}に敗れた。", "{foe}との政争に敗れ、面目を失った。"] if won == 0
 				else ["宮廷では{foe}を退けた。", "{foe}との政争を制した。"], "foe", house.founding_tick), words)
 		else:
-			out += _fill(_pick(t, ["{foe}とは宮廷で{n}度争い、{won}勝{lost}敗であった。", "仇は{foe}である。政争を重ねること{n}度、{won}度勝って{lost}度敗れた。"],
+			out += _fill(_pick(t, ["{foe}とは宮廷で{n}度争い、" + (never if never != "" else "{won}勝{lost}敗であった") + "。",
+				"仇は{foe}である。政争を重ねること{n}度、" + (never if never != "" else "{won}度勝って{lost}度敗れた") + "。"],
 				"foe", house.founding_tick), words)
 	if house.is_active():
 		var held := Grudges.held_by(house.org_id)

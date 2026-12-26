@@ -351,7 +351,11 @@ static func _reign_facts(state: Organization, t: RoleTenure) -> Dictionary:
 			if absf(float(out["people"]) - 1.0) < STEADY
 			else "%s人から%s人へ（%s）" % [count_words(before[Annals.POPULATION]),
 				count_words(after[Annals.POPULATION]), _change(out["people"])]])
-		rows.append(["世の富", _change(float(after[Annals.WEALTH]) / maxf(1.0, float(before[Annals.WEALTH])))])
+		# How many there were is worth saying though they were as many as before; that
+		# they were neither richer nor poorer is not.
+		var richer := _change(float(after[Annals.WEALTH]) / maxf(1.0, float(before[Annals.WEALTH])))
+		if richer != UNCHANGED:
+			rows.append(["世の富", richer])
 	var land := _land_under(state.org_id, t)
 	if land["before"] != land["after"]:
 		rows.append(["国の地", "%d地方から%d地方へ" % [land["before"], land["after"]]])
@@ -767,15 +771,27 @@ static func _read_house(farewell: Dictionary, e: HistoryEvent, out: Dictionary) 
 		out["age"] = last.age_years(last.death_tick)
 		out["after"].append({"id": last.person_id, "caption": "最後の一人",
 			"text": "%s　享年%d" % [last.given_name, last.age_years(last.death_tick)]})
+	# There is room for so many to go to; whoever else had land of it is still named.
+	var others: Array[String] = []
 	for id: StringName in inheritors:
 		var heir := GameState.get_organization(id)
-		if heir != null:
+		if heir == null:
+			continue
+		if (out["after"] as Array).size() < AFTER_MOST:
 			out["after"].append({"id": id, "caption": "%sを継いだ家" % "・".join(inheritors[id]),
 				"text": heir.formal_name(), "focus": {"tab": "map", "settlement": left[id]}})
+		else:
+			others.append("%sは%sへ" % ["・".join(inheritors[id]), heir.formal_name()])
+	if not others.is_empty():
+		facts.append(["ほかの領", "、".join(others)])
 	var branch := _living_branch(house)
-	if branch != null and not inheritors.has(branch.org_id):
-		out["after"].append({"id": branch.org_id, "caption": "血の残る分家", "text": branch.formal_name()})
-	out["after"] = (out["after"] as Array).slice(0, 3)
+	if branch != null and not inheritors.has(branch.org_id) and (out["after"] as Array).size() < AFTER_MOST:
+		out["after"].append({"id": branch.org_id, "caption": "血の残る分家" if _is_of_its_blood(branch, house)
+			else "同じ氏の家", "text": branch.formal_name()})
+
+
+## As many as can be gone to from one tombstone.
+const AFTER_MOST := 3
 
 
 ## Who had a place next, after a house that held it to its own end; &"" while
@@ -788,20 +804,37 @@ static func _some(names: Array[String], shown: int, unit: String) -> String:
 	return "・".join(names.slice(0, shown)) + ("ほか、合わせて%d%s" % [names.size(), unit] if names.size() > shown else "")
 
 
-## The strongest house still standing that came out of this one, the nobles first.
+## The strongest house still standing that is left of this one, the nobles first: of
+## its blood if there is any, or else of the households that served it from the first
+## day and go by its 氏. The record hangs the other great houses of that day under the
+## first of them as well; those are of a 氏 of their own, and nothing of its.
 static func _living_branch(house: Organization) -> Organization:
+	var kin := _strongest_out_of(house, true)
+	return kin if kin != null else _strongest_out_of(house, false)
+
+
+static func _strongest_out_of(house: Organization, by_blood: bool) -> Organization:
 	var best: Organization = null
 	var waiting: Array[StringName] = house.child_org_ids.duplicate()
 	var guard := 0
 	while not waiting.is_empty() and guard < 200:
 		guard += 1
 		var branch := GameState.get_organization(waiting.pop_front())
-		if branch == null:
+		if branch == null or branch.uji_id != house.uji_id \
+				or by_blood and Biography.parent_house_of(branch) == &"":
 			continue
 		waiting.append_array(branch.child_org_ids)
 		if branch.is_active() and (best == null or _outranks(branch, best)):
 			best = branch
 	return best
+
+
+## Whether a house left another, however many partings ago, rather than serving it.
+static func _is_of_its_blood(branch: Organization, house: Organization) -> bool:
+	var above := Biography.parent_house_of(branch)
+	while above != &"" and above != house.org_id:
+		above = Biography.parent_house_of(GameState.get_organization(above))
+	return above != &""
 
 
 static func _outranks(a: Organization, b: Organization) -> bool:
@@ -872,10 +905,13 @@ static func count_words(n: float) -> String:
 	return "%.1f万" % (n / 10000.0) if n >= 10000.0 else "%d" % (int(roundf(n / 10.0)) * 10)
 
 
+const UNCHANGED := "ほぼ変わらず"
+
+
 static func _change(ratio: float) -> String:
 	var percent := int(roundf((ratio - 1.0) * 100.0))
 	if absf(ratio - 1.0) < STEADY:
-		return "ほぼ変わらず"
+		return UNCHANGED
 	if ratio >= 2.0:
 		return "%.1f倍" % ratio
 	return "%d%%%s" % [absi(percent), "増" if percent > 0 else "減"]

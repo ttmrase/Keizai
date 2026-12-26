@@ -88,7 +88,7 @@ static func active(p: Dictionary, tick: int, on_lever: Callable = Callable(),
 	var levers := ProphecyBook.levers(p)
 	if not levers.is_empty():
 		rows.add_child(lever_row(levers, colour, on_lever))
-	rows.add_child(_wrapped("手がかり　%s" % p["hint"], Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	rows.add_child(_wrapped("手がかり　%s" % ProphecyBook.clue(p), Palette.FONT_CAPTION, Palette.TEXT_MUTED))
 	var follow := _follow_button(p, on_follow)
 	if follow != null:
 		var foot := HBoxContainer.new()
@@ -132,7 +132,7 @@ static func offer(p: Dictionary, tick: int, open: bool, term: int, on_open: Call
 				on_open.call())
 		return card
 
-	rows.add_child(_wrapped("手がかり　%s" % p["hint"], Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	rows.add_child(_wrapped("手がかり　%s" % ProphecyBook.clue(p), Palette.FONT_CAPTION, Palette.TEXT_MUTED))
 	var follow := _follow_button(p, on_follow)
 	if follow != null:
 		var foot := HBoxContainer.new()

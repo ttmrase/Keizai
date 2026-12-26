@@ -643,8 +643,13 @@ static func _offer_build(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	return _make(BUILD, String(s.id), s.display_name, 0.0, tick, years,
 		_worth(DeedOdds.of_building(s, tick, years, true) * (1.0 if ready else 0.8)),
 		"%d年のうちに、%sに名を残す普請が成る" % [years, s.display_name],
-		"学ある領主の座る町が満ち足り、石か材が余れば、橋や堤や塔が建つ。%s" % (
-			"元手はもう揃っている。いつ思い立つかは、領主しだい" if ready else "いまは%sが、それを阻んでいる" % _wanting_words(s)))
+		_build_hint(s))
+
+
+static func _build_hint(s: SettlementState) -> String:
+	return "学ある領主の座る町が満ち足り、石か材が余れば、橋や堤や塔が建つ。%s" % (
+		"元手はもう揃っている。いつ思い立つかは、領主しだい" if DeedOdds.wants(s).is_empty()
+		else "いまは%sが、それを阻んでいる" % _wanting_words(s))
 
 
 ## Years a god is given to bring a town what it lacks to build with. Turning a dial is
@@ -687,11 +692,15 @@ static func _offer_hunger(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 		_worth(DeedOdds.of_hunger(s, tick, years) * (1.0 if s.is_starving() else 0.8)),
 		"%d年のうちに、飢えた%sで領主の%sが%s" % [years, s.display_name, lord.full_name,
 			"倉を開く" if answer == "open" else "穀を買い占める"],
-		"%s人である。%s。この地に干魃を下せば、飢える前に答えを出してしまうこともある" % [
-			"公正か、信心深い" if answer == "open" else "欲の深い",
-			"町はもう飢えており、あとは本人しだいである" if s.is_starving()
-			else "倉は減っているが、持ち直すことも多い。収穫の理を下げれば、飢えは早まる" if s.years_of_store() < INF
-			else "だが、収穫の理を下げないかぎり飢えは来ない"])
+		_hunger_hint(s, answer))
+
+
+static func _hunger_hint(s: SettlementState, answer: String) -> String:
+	return "%s人である。%s。この地に干魃を下せば、飢える前に答えを出してしまうこともある" % [
+		"公正か、信心深い" if answer == "open" else "欲の深い",
+		"町はもう飢えており、あとは本人しだいである" if s.is_starving()
+		else "倉は減っているが、持ち直すことも多い。収穫の理を下げれば、飢えは早まる" if s.years_of_store() < INF
+		else "だが、収穫の理を下げないかぎり飢えは来ない"]
 
 
 ## A store of more years than this outlasts any famine worth foretelling.
@@ -1167,6 +1176,31 @@ static func progress(p: Dictionary, tick: int) -> String:
 				"町はいま飢えている" if s.is_starving() else ("倉の蓄えはあと%d年" % maxi(1, int(s.years_of_store()))
 				if s.years_of_store() < 100.0 else "町は足りている")]
 	return ""
+
+
+## How it might come about, as the world now is. What was written down with the offer
+## is of that day, and a prophecy runs for decades: where it told how things stood,
+## it is told again from today, and only the rest is quoted.
+static func clue(p: Dictionary) -> String:
+	match String(p["kind"]):
+		INCIDENT:
+			for entry: Dictionary in Incidents.pressures():
+				if String(entry["kind"]) == String(p["target"]):
+					return entry["state"]
+		HEGEMONY:
+			var org := GameState.get_organization(StringName(p["target"]))
+			if org != null and org.is_active():
+				return "いまは首位に立っている" if PowerCalculator.ranked(-1)[0] == org else _hegemony_hint(org)
+		BUILD:
+			var s := place_of(p)
+			if s != null:
+				return _build_hint(s)
+		HUNGER:
+			var s := place_of(p)
+			var parts := String(p["target"]).split("|")
+			if s != null and parts.size() == 3:
+				return _hunger_hint(s, parts[2])
+	return p["hint"]
 
 
 ## Whether the beast at a place is one that was called down there and driven off,

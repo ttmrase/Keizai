@@ -958,10 +958,10 @@ static func escheat(house: Organization, fallen: Organization, settlement: Settl
 		return _tell(["{fallen}が絶え、{land}は{years}年ぶりに{house}の手に戻った。",
 			"{land}は、かつて治めた{house}に返された。{fallen}が絶え、{years}年ぶりのことである。"],
 			words, tick, settlement.id)
-	if house.parent_org_id == fallen.org_id:
+	if house.parent_org_id == fallen.org_id and house.founding_tick > 0:
 		return _tell(["本家{fallen}が絶え、{land}は分家の{house}が継いだ。",
 			"{land}を治めた{fallen}は絶えた。領は、その血を分けた{house}に渡った。"], words, tick, settlement.id)
-	if fallen.parent_org_id == house.org_id:
+	if fallen.parent_org_id == house.org_id and fallen.founding_tick > 0:
 		return _tell(["分家の{fallen}が絶え、{land}は本家の{house}に帰した。",
 			"{land}を治めた{fallen}は絶えた。領は、本家にあたる{house}が引き取った。"], words, tick, settlement.id)
 	return _tell(["{fallen}の絶えた{land}は、{house}の領に加えられた。",

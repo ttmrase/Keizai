@@ -23,6 +23,7 @@ func run() -> void:
 	_the_oracle_survives_a_save()
 	_the_history_reads_as_chapters()
 	_a_prophecy_races_its_deadline()
+	_a_clue_is_of_today()
 	_portents_read_the_world()
 	_kin_bear_the_same_arms()
 	finish()
@@ -308,6 +309,43 @@ func _a_prophecy_races_its_deadline() -> void:
 	Oracle.prophecy_nearing.disconnect(on_near)
 	Oracle.prophecy_pressing.disconnect(on_press)
 	Oracle.prophecies.clear()
+
+
+## What stands in the way is said as it is now, on a card that hangs there for forty
+## years, and not as it was when the prophecy was offered.
+func _a_clue_is_of_today() -> void:
+	var tick := SimClock.current_tick
+	var p := ProphecyBook._make(ProphecyBook.INCIDENT, String(Incidents.KIND_UPRISING), "民衆蜂起", 0.0, tick, 40, 35,
+		"40年のうちに、民衆蜂起が起きる", "その日の言葉")
+	var was := {}
+	for id: StringName in GameState.world.settlements:
+		was[id] = (GameState.world.settlements[id] as SettlementState).unrest
+	var clues: Array[String] = []
+	for unrest: float in [0.0, 1.0]:
+		for id: StringName in was:
+			(GameState.world.settlements[id] as SettlementState).unrest = unrest
+		var state := ""
+		for entry: Dictionary in Incidents.pressures():
+			if entry["kind"] == Incidents.KIND_UPRISING:
+				state = entry["state"]
+		clues.append(ProphecyBook.clue(p))
+		check_eq(clues.back(), state, "the clue is what 事件 says of the same rupture")
+		for card: Control in [ProphecyCard.active(p, tick), ProphecyCard.offer(p, tick, true, ProphecyBook.Term.PLAIN,
+				func() -> void: pass, func(_t: int) -> void: pass, func(_s: bool) -> void: pass)]:
+			check(card.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == "手がかり　" + state),
+				"and is on the card: %s" % state)
+			card.free()
+	check(clues[0] != clues[1], "it moves with the world")
+	for id: StringName in was:
+		(GameState.world.settlements[id] as SettlementState).unrest = was[id]
+	var ranked := PowerCalculator.ranked(-1)
+	var second := ProphecyBook._make(ProphecyBook.HEGEMONY, String(ranked[1].org_id), "", 0.0, tick, 30, 30, "", "その日の言葉")
+	check(not ProphecyBook.clue(second).contains("その日"), "whom it has to pass is whoever is first now")
+	var first := ProphecyBook._make(ProphecyBook.HEGEMONY, String(ranked[0].org_id), "", 0.0, tick, 30, 30, "", "その日の言葉")
+	check(not ProphecyBook.clue(first).contains("との差"), "and nobody has to pass themselves")
+	for kind in ProphecyBook.KINDS:
+		check_eq(ProphecyBook.clue(ProphecyBook._make(kind, "gone", "", 0.0, tick, 30, 30, "", "その日の言葉")), "その日の言葉",
+			"where nothing is there to be read, what was stored with it is said (%s)" % kind)
 
 
 func _portents_read_the_world() -> void:

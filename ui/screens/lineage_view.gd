@@ -991,7 +991,7 @@ func _great_card(entry: Dictionary) -> Control:
 		life.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 		words.add_child(life)
 	var text := Label.new()
-	text.text = entry["text"]
+	text.text = Biography.as_it_turned_out(entry)
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.add_theme_font_size_override("font_size", Palette.FONT_BODY)
 	text.add_theme_color_override("font_color", Palette.TEXT)

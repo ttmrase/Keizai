@@ -21,6 +21,7 @@ func run() -> void:
 	_check_epithets()
 	_check_which_deeds_give_a_name()
 	_check_houses()
+	_check_who_is_a_branch()
 	_check_the_same_words_twice()
 	check_eq([JSON.stringify(GameState.to_dict()).sha256_text(),
 		JSON.stringify(RngService.to_dict()), HistoryLog.total_recorded], before,
@@ -32,6 +33,7 @@ func run() -> void:
 	_check_a_renamed_place_is_in_the_epithet()
 	_check_a_lost_war_is_told()
 	_check_causes_of_death()
+	_check_the_first_houses_are_no_branches()
 	finish()
 
 
@@ -355,6 +357,45 @@ func _check_houses() -> void:
 		if parent != null and origin.event_type == HistoryEvent.EventType.SCHISM:
 			check(String(parts[0]["text"]).contains(parent.display_name), "a branch names the house it left")
 	check_eq(bad.slice(0, 3), [], "every paragraph should be whole")
+
+
+## A branch is a house of the same 氏 that left this one. What else hangs from a house
+## in the record, so that the lineage has one root, is not told as one.
+func _check_who_is_a_branch() -> void:
+	var found := 0
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE, false):
+		var left := 0
+		for m in Biography.moments_of_house(house.org_id):
+			if m["kind"] == "branch":
+				left += 1
+				var branch := GameState.get_organization(m["org"])
+				check(branch.uji_id == house.uji_id and branch.founding_tick > 0,
+					"%s is no branch of %s" % [branch.formal_name(), house.formal_name()])
+			elif m["kind"] == "founded" and m["parent"] != &"":
+				check_eq(GameState.get_organization(m["parent"]).uji_id, house.uji_id, "a house comes out of its own 氏")
+		var there := 0
+		for id in house.child_org_ids:
+			var child := GameState.get_organization(id)
+			there += 1 if HistoryLog.find_event(child.origin_event_id).event_type == HistoryEvent.EventType.SCHISM else 0
+		check_eq(left, there, "every house that left %s is told" % house.formal_name())
+		found += left
+	check_gt(float(found), 20.0, "there should be branches to tell of")
+
+
+func _check_the_first_houses_are_no_branches() -> void:
+	for world_seed: int in [7, 23, 61, 77, 108]:
+		SimTestHarness.fresh_world(world_seed)
+		var source := OrganizationLineageSource.new()
+		for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+			var told := ""
+			for part in Biography.of_house(house.org_id):
+				told += part["text"]
+			for row in Biography.annals_of_house(house.org_id):
+				told += row["text"]
+			for block: Dictionary in source._about_house(house):
+				told += "%s%s" % [block.get("heading", ""), block.get("text", "")]
+			check(not told.contains("分か") and not told.contains("分派") and not told.contains("分家") and not told.contains("本家"),
+				"on the first day no house has come out of another: %s" % told)
 
 
 func _check_the_same_words_twice() -> void:

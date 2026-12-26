@@ -245,7 +245,7 @@ func _about_house(org: Organization) -> Array[Dictionary]:
 	var parent := GameState.get_organization(org.parent_org_id)
 	out.append(text_block("興り", "%s%s" % [ChronicleText.year(org.founding_tick),
 		"（建国の家）" if HouseNaming.founded_uji(org) else
-			("" if parent == null else "・%sより分派" % parent.formal_name())]))
+			("" if parent == null or org.founding_tick <= 0 else "・%sより分派" % parent.formal_name())]))
 	_add_why_it_branched(org, out)
 	if parent != null and org.founding_tick > 0:
 		out.append(links_block("本家", [_body_link(parent.org_id, HouseRank.title_of_house(parent)

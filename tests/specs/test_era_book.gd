@@ -29,11 +29,33 @@ func run() -> void:
 	_check_counting()
 	_check_a_quiet_age()
 	_check_an_old_record()
+	_check_an_accession_is_told_once()
 
 
 func run_in_tree(host: Node) -> void:
 	await _check_the_screen(host)
 	finish()
+
+
+## Whoever takes the seat in the season a chapter opens with is told of among its
+## reigns, so the opening is about whom they took it from.
+func _check_an_accession_is_told_once() -> void:
+	SimTestHarness.eventful_world(42, 600 * SimConfig.TICKS_PER_YEAR)
+	var tried := 0
+	for reign in EraBook.reigns():
+		var start := int(reign["start"])
+		if start < EraBook.CHAPTER_TICKS:
+			continue
+		var index := int(start / EraBook.CHAPTER_TICKS)
+		var v := EraTale._voice(index, EraBook.noted()[index], true)
+		v.from = start
+		var before := EraTale._reign_at(reign["state"], start)
+		var opening := EraTale._say_scene(v)
+		check(not v.known.has(reign["person"]) or before.get("person", &"") == reign["person"],
+			"not told in the opening and again in the list: %s" % opening)
+		if not before.is_empty() and v.known.has(before["person"]):
+			tried += 1
+	check_gt(tried, 3, "openings on whoever had the seat until then")
 
 
 ## A record from before things had names, or said who led whom, is still told.

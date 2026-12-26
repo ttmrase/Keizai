@@ -86,6 +86,15 @@ func _check_a_world(world_seed: int) -> void:
 	check_eq(_of(read, &"war").size(), HistoryLog.backbone.filter(func(e: HistoryEvent) -> bool:
 		return e.event_type == HistoryEvent.EventType.CONFLICT_DECLARED and e.payload.has("war")).size(),
 		"every war should have a band")
+	var lives := _of(read, &"great")
+	for entry in GameState.greats:
+		var words := Biography.as_it_turned_out(entry)
+		check(lives.any(func(b: Dictionary) -> bool:
+			return b["subject"] == StringName(entry["person_id"]) and String(b["detail"]).contains(words)),
+			"a great should be remembered as their life tells it: %s" % words)
+	for life: Dictionary in lives:
+		check(not String(life["detail"]).contains("なお続いている") and not String(life["detail"]).contains("なお根付いている"),
+			"and nothing said to be so still that was only so then: %s" % life["detail"])
 	check_eq(_of(read, &"war").filter(func(b: Dictionary) -> bool: return int(b["end"]) < 0).size(),
 		GameState.world.wars.size(), "open while it is being fought and no longer")
 	check_eq(_of(read, &"calamity").filter(func(b: Dictionary) -> bool: return b.has("good")).size(), 2,

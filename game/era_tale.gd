@@ -436,7 +436,9 @@ static func _say_scene(v: Voice) -> String:
 			return "%sの決着はつかず、国は%sに分かれて戦ったまま、この時代を迎えた。" % [at_war, _orgs(v, ids)]
 		return "国は%sに分かれたまま、この時代を迎えた。" % _orgs(v, ids)
 	var state := states[0]
-	var reign := _reign_at(state.org_id, v.from + 1)
+	# Whoever took the seat in the very first season is told of with the reigns that
+	# follow; the chapter opens on whom they took it from.
+	var reign := _reign_at(state.org_id, v.from)
 	if reign.is_empty():
 		return "%sは、長のいないままこの時代を迎えた。" % _org(v, state.org_id)
 	var ruler := GameState.get_person(reign["person"])
@@ -824,7 +826,7 @@ static func _incident(v: Voice, e: HistoryEvent) -> String:
 				if death != null:
 					house = _house_of(death, victim)
 			return "%s、%sの%s%sが何者かの手にかかった%s。下手人は挙がらず、疑いの目は%sに向けられた。" % [_year(v, e.tick),
-				_org(v, body), seat, _who(v, victim, house), _called(e), _org(v, p.get("accused_house_id", ""))]
+				_org(v, body), seat, _first_mention(v, victim) if house == body else _who(v, victim, house), _called(e), _org(v, p.get("accused_house_id", ""))]
 		"excommunication":
 			return "%s、%sは%sを破門し、諸家の列から締め出した%s。" % [_year(v, e.tick), _org(v, p.get("faith_id", "")),
 				_org(v, p.get("target_house_id", e.subject_org_id)), _called(e)]

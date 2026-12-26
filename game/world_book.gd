@@ -398,9 +398,9 @@ static func _life(id: StringName) -> Array:
 	var life := _named_as_ruler(p) + Biography.life_of(id)
 	for great in Greatness.entries_of(id):
 		# The life of somebody who held neither seat nor office does not come to it.
-		if not life.contains(great["text"]):
-			life += "のちの世は「%s」と称えた。%s" % [great["title"], great["text"]]
-		life = life.replace(great["text"], _as_it_turned_out(great))
+		var grounds := Biography.as_it_turned_out(great)
+		if not life.contains(grounds):
+			life += "のちの世は「%s」と称えた。%s" % [great["title"], grounds]
 	return [{"head": "%s　%s　%s〜%s" % [p.full_name, "".join(titles), ChronicleText.year(p.birth_tick),
 		ChronicleText.year(p.death_tick) if p.death_tick >= 0 else "いま"]}, life]
 
@@ -413,26 +413,6 @@ static func _named_as_ruler(p: NotableIndividual) -> String:
 			var name := EraTale._styled(p, reign["house"])
 			return "国の長の座に就いたときの名は、%sである。" % name if name != p.full_name else ""
 	return ""
-
-
-## What a great is remembered for was written down when they were recognised, of a
-## state or a faith that was standing then. Read later, it goes on to what became
-## of it.
-static func _as_it_turned_out(great: Dictionary) -> String:
-	var text: String = great["text"]
-	var basis: Array = great["basis"]
-	var began := HistoryLog.find_event(StringName(basis[0])) if not basis.is_empty() else null
-	var work := GameState.get_organization(began.subject_org_id) if began != null else null
-	if work == null:
-		return text
-	var then := RegEx.create_from_string("([0-9]+)年を経てなお(続|根付)いている").search(text)
-	if then == null:
-		return text
-	var became := "%d年を経たいまも%sいている" % [_years(work.founding_tick, SimClock.current_tick), then.get_string(2)]
-	if work.dissolved_tick >= 0:
-		became = "%s年を経てなお%sき、%sに%s" % [then.get_string(1), then.get_string(2), ChronicleText.year(work.dissolved_tick),
-			"倒れた" if work.kind == Organization.OrgKind.POLITICAL_SYSTEM else "絶えた"]
-	return text.replace(then.get_string(), became)
 
 
 # ==================================================================== 諸家
