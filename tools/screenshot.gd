@@ -876,7 +876,18 @@ func _foretell() -> void:
 	Oracle._resolve(broken, false, tick)
 	Oracle.might = 118.0
 	Oracle.chain = 3
-	_spoken(_offer(ProphecyBook.INCIDENT, String(Incidents.KIND_UPRISING)), true, tick - 48)["trail"] = [0, 0, 0, 0]
+	# After a rupture the next has to wait and none is offered: then whatever the
+	# oracle does offer in this world, so that the page still has its sworn prophecy.
+	var wager := _offer(ProphecyBook.INCIDENT, String(Incidents.KIND_UPRISING))
+	if wager.is_empty():
+		var table := Oracle.current_offers()
+		wager = table[0]
+		for offer in table:
+			if Oracle.oath_refused(offer).is_empty():
+				wager = offer
+				break
+		Oracle.offers.erase(wager)
+	_spoken(wager, true, tick - 48)["trail"] = [0, 0, 0, 0]
 	var second: Organization = PowerCalculator.ranked(-1)[1]
 	_spoken(ProphecyBook._make(ProphecyBook.HEGEMONY, String(second.org_id), second.formal_name(), 0.0, tick, 30, 60,
 		"30年のうちに、%sが世で最も力ある組織となる" % second.formal_name(), ProphecyBook._hegemony_hint(second)),
