@@ -29,9 +29,9 @@ const SOMETHING_TO_FEAR := 0.05
 const FAMINE: Array[Array] = [[DIAL, &"harvest", -1], [DIAL, &"monster", 1], [CALAMITY, &"drought", 1]]
 
 
-## How far the god's tools carry a prophecy. EASY is what tools/oracle_odds.gd
-## found the levers to bring about two times in three or better; PARTLY is where they help, and
-## the rest is chance and people.
+## How far the god's tools carry a prophecy. EASY is what seldom comes of itself and
+## what tools/oracle_odds.gd found the levers to bring about two times in three or
+## better; PARTLY is where they help, and the rest is chance and people.
 enum Reach { NONE, PARTLY, EASY }
 const REACH_WORDS := {
 	Reach.NONE: "人しだい——理は届かない",
@@ -61,7 +61,9 @@ static func of(p: Dictionary) -> Array[Dictionary]:
 				Incidents.KIND_UPRISING:
 					raw = FAMINE
 				Incidents.KIND_ASSASSINATION:
-					if GameState.world.global_unrest < Incidents.ASSASSIN_UNREST:
+					# Only a feud that has gone far enough waits for the people as well.
+					var nearest := Incidents._nearest_to_killing()
+					if not nearest.is_empty() and nearest["bitter"] and float(nearest["share"]) < 1.0:
 						raw = FAMINE
 				Incidents.KIND_CAPITAL_SEIZURE:
 					if gates_wait_for_the_people():
@@ -81,14 +83,18 @@ static func of(p: Dictionary) -> Array[Dictionary]:
 			raw = [[DIAL, &"harvest", -1], [DIAL, &"monster", 1], [CALAMITY, &"plague", 1],
 				[CALAMITY, &"drought", 1]]
 		ProphecyBook.HUNT:
-			raw = [[DIAL, &"monster", 1], [CALAMITY, &"monster_incursion", 1]]
+			# Where there is anybody to go: a call sends them after it, and, if they go of
+			# themselves, more come back where few press. More of them bring nobody out.
+			var s := ProphecyBook.place_of(p)
+			if s != null and not DeedOdds.hunters_of(s, SimClock.current_tick).is_empty():
+				if DeedOdds.is_pressed(s) and not DeedOdds.beast_of(s, SimClock.current_tick).is_empty():
+					raw.append([DIAL, &"monster", -1])
+				raw.append([CALAMITY, &"monster_incursion", 1])
 		ProphecyBook.HUNGER:
 			# Not a drought on the place: a lord may answer that before anybody starves.
 			raw = [[DIAL, &"harvest", -1]]
 		ProphecyBook.BUILD:
-			# Ore and timber are both what is built of and what is grown rich by.
-			raw = [[DIAL, &"ore", 1], [DIAL, &"wood", 1], [CALAMITY, &"mineral_strike", 1],
-				[CALAMITY, &"blessed_grove", 1]]
+			raw = for_means_to_build(ProphecyBook.place_of(p))
 	var out := _tidy(raw)
 	# A prophecy about one place is served by a call on that place.
 	var place := ProphecyBook.place_of(p)
@@ -96,6 +102,22 @@ static func of(p: Dictionary) -> Array[Dictionary]:
 		for lever in out:
 			if lever["kind"] == CALAMITY:
 				lever["place"] = place.id
+	return out
+
+
+## What brings a town the means to build, where stone and timber or a road that
+## monsters shut are all it lacks. One that has the means waits only for its lord, and
+## nothing hurries that; one too poor or too small waits for generations.
+static func for_means_to_build(s: SettlementState) -> Array[Array]:
+	var out: Array[Array] = []
+	for want in DeedOdds.wants(s) if s != null else ([] as Array[String]):
+		if want == "material":
+			out.append_array([[DIAL, &"ore", 1], [DIAL, &"wood", 1], [CALAMITY, &"mineral_strike", 1],
+				[CALAMITY, &"blessed_grove", 1]])
+		elif want == "road" and Trade.cut_off(s.id) == Trade.MONSTERS:
+			out.push_front([DIAL, &"monster", -1])
+		else:
+			return []
 	return out
 
 
@@ -122,11 +144,24 @@ static func reach(p: Dictionary) -> Reach:
 	if of(p).is_empty():
 		return Reach.NONE
 	match String(p["kind"]):
-		ProphecyBook.NEW_FAITH, ProphecyBook.REGIME, ProphecyBook.FALL, ProphecyBook.DECLINE:
+		ProphecyBook.NEW_FAITH, ProphecyBook.DECLINE:
 			return Reach.EASY
 		ProphecyBook.INCIDENT:
 			return Reach.EASY if StringName(p["target"]) == Incidents.KIND_UPRISING else Reach.PARTLY
+		ProphecyBook.BUILD:
+			# There are levers only where a town lacks the means, and then it lacks
+			# nothing else: a learned lord is there already.
+			return Reach.EASY
 	return Reach.PARTLY
+
+
+## Whether nothing would come of a prophecy but for the god: as good as never, for a
+## god who leaves the dials alone. A hunger comes of itself only where it is already.
+static func only_by_hand(p: Dictionary) -> bool:
+	if reach(p) == Reach.EASY:
+		return true
+	var place := ProphecyBook.place_of(p)
+	return String(p["kind"]) == ProphecyBook.HUNGER and place != null and not place.is_starving()
 
 
 ## The lever of `levers` that is this tool, or {} if none is.
@@ -159,40 +194,47 @@ static func _tidy(raw: Array[Array]) -> Array[Dictionary]:
 	return out
 
 
-## What a dial pushed all the way for a generation makes of each reading of the
-## world: multiplied by the first number, then the second added. Rough on purpose,
-## and only ever used to tell which way of turning helps whom.
-## (Measured on the world of the third wave; to be measured again when what the
-## dials do is changed.)
+## What a dial held low or high for a generation makes of each reading of the world,
+## and what a calamity does while it is felt: multiplied by the first number, then
+## the second added. Rough on purpose, and only ever used to tell which way of
+## turning helps whom.
+## (Measured by tools/oracle_odds.gd --levers, between a young world and a grown one;
+## to be measured again when what the dials do is changed.)
 const PUSHED: Array[Dictionary] = [
 	{"levers": [[DIAL, &"ore", 1], [CALAMITY, &"mineral_strike", 1]],
-		"moves": {&"global_ore": [2.5, 300.0], &"global_wealth": [1.4, 300.0], &"world.settlements.avg_wealth": [1.4, 40.0],
-			&"org.governed.avg_wealth": [1.4, 40.0], &"trade_volume": [1.8, 5.0]}},
+		"moves": {&"global_ore": [7.0, 300.0], &"global_wealth": [1.55, 0.0], &"world.settlements.avg_wealth": [1.55, 0.0],
+			&"org.governed.avg_wealth": [1.55, 0.0], &"trade_volume": [2.4, 0.0]}},
 	{"levers": [[DIAL, &"ore", -1]],
-		"moves": {&"global_ore": [0.1, 0.0], &"global_wealth": [0.75, 0.0], &"world.settlements.avg_wealth": [0.75, 0.0],
-			&"org.governed.avg_wealth": [0.75, 0.0], &"trade_volume": [0.55, 0.0]}},
+		"moves": {&"global_ore": [0.0, 0.0], &"global_wealth": [0.76, 0.0], &"world.settlements.avg_wealth": [0.76, 0.0],
+			&"org.governed.avg_wealth": [0.76, 0.0], &"trade_volume": [0.55, 0.0]}},
 	{"levers": [[DIAL, &"wood", 1], [CALAMITY, &"blessed_grove", 1]],
-		"moves": {&"global_wood": [2.5, 300.0], &"global_wealth": [1.3, 200.0], &"world.settlements.avg_wealth": [1.3, 25.0],
-			&"org.governed.avg_wealth": [1.3, 25.0], &"trade_volume": [1.5, 5.0]}},
+		"moves": {&"global_wood": [3.0, 300.0], &"global_wealth": [1.5, 0.0], &"world.settlements.avg_wealth": [1.5, 0.0],
+			&"org.governed.avg_wealth": [1.5, 0.0], &"trade_volume": [1.9, 0.0]}},
 	{"levers": [[DIAL, &"wood", -1], [CALAMITY, &"wildfire", 1]],
-		"moves": {&"global_wood": [0.1, 0.0], &"global_wealth": [0.75, 0.0], &"world.settlements.avg_wealth": [0.75, 0.0],
+		"moves": {&"global_wood": [0.0, 0.0], &"global_wealth": [0.75, 0.0], &"world.settlements.avg_wealth": [0.75, 0.0],
 			&"org.governed.avg_wealth": [0.75, 0.0], &"trade_volume": [0.5, 0.0]}},
 	{"levers": [[DIAL, &"harvest", 1], [CALAMITY, &"bountiful_harvest", 1]],
-		"moves": {&"global_harvest_modifier": [0.0, 2.0], &"global_population": [1.1, 0.0],
-			&"world.settlements.avg_unrest": [0.6, 0.0], &"world.settlements.starving_fraction": [0.0, 0.0]}},
+		"moves": {&"global_harvest_modifier": [0.0, 2.0], &"world.settlements.starving_fraction": [0.0, 0.0]},
+		# Plenty does nothing for a land that is fed.
+		"where_lean": {&"global_population": [3.2, 0.0], &"world.settlements.avg_unrest": [0.45, 0.0]}},
 	{"levers": [[DIAL, &"harvest", -1], [CALAMITY, &"drought", 1]],
-		"moves": {&"global_harvest_modifier": [0.0, 0.0], &"global_population": [0.15, 0.0],
-			&"global_ore": [0.6, 0.0], &"global_wood": [0.6, 0.0],
-			&"global_wealth": [0.65, 0.0], &"world.settlements.avg_wealth": [0.65, 0.0], &"org.governed.avg_wealth": [0.65, 0.0],
-			&"trade_volume": [0.25, 0.0], &"world.settlements.avg_unrest": [0.0, 0.85], &"world.settlements.max_unrest": [0.0, 1.0],
-			&"world.settlements.starving_fraction": [0.0, 1.0], &"recent_disaster_pressure": [1.0, 1.0]}},
-	{"levers": [[DIAL, &"monster", 1], [CALAMITY, &"monster_incursion", 1]],
-		"moves": {&"global_monster_threat_level": [1.0, 0.2], &"peak_disaster_magnitude": [1.0, 0.3],
-			&"world.settlements.avg_unrest": [1.0, 0.1], &"recent_disaster_pressure": [1.0, 1.0]}},
+		"moves": {&"global_harvest_modifier": [0.0, 0.35], &"global_population": [0.3, 0.0],
+			&"global_ore": [0.65, 0.0], &"global_wood": [0.7, 0.0],
+			&"global_wealth": [0.68, 0.0], &"world.settlements.avg_wealth": [0.68, 0.0], &"org.governed.avg_wealth": [0.68, 0.0],
+			&"trade_volume": [0.17, 0.0], &"world.settlements.avg_unrest": [0.0, 0.6], &"world.settlements.max_unrest": [0.0, 0.75],
+			&"world.settlements.starving_fraction": [0.0, 1.0]}},
+	# In a grown country the threat hardly stirs, however many are sent: what they
+	# do is shut the roads.
+	{"levers": [[DIAL, &"monster", 1]],
+		"moves": {&"global_monster_threat_level": [1.0, 0.1], &"global_wealth": [0.83, 0.0],
+			&"world.settlements.avg_wealth": [0.83, 0.0], &"org.governed.avg_wealth": [0.83, 0.0], &"trade_volume": [0.02, 0.0]}},
 	{"levers": [[DIAL, &"monster", -1]],
-		"moves": {&"global_monster_threat_level": [0.3, 0.0]},
-		# Only where they are thick do monsters shut the roads (see Trade).
-		"where_thick": {&"trade_volume": [1.0, 25.0]}},
+		"moves": {},
+		"where_thick": {&"global_monster_threat_level": [0.0, 0.0], &"trade_volume": [1.0, 165.0]}},
+	# No dial does what the memory of a calamity does.
+	{"levers": [[CALAMITY, &"monster_incursion", 1], [CALAMITY, &"drought", 1]],
+		"moves": {&"global_monster_threat_level": [1.0, 0.2], &"peak_disaster_magnitude": [0.0, 1.0],
+			&"recent_disaster_pressure": [1.0, 1.0]}},
 ]
 ## Points of influence a dial has to be worth before it is named.
 const WORTH_NAMING := 2.0
@@ -208,8 +250,10 @@ static func swings_toward(org: Organization) -> Array[Dictionary]:
 		return out
 	for push in PUSHED:
 		var moves: Dictionary = push["moves"]
-		if push.has("where_thick") and GameState.world.monsters_high():
+		if push.has("where_thick") and DeedOdds.is_pressed(null):
 			moves = moves.merged(push["where_thick"])
+		if push.has("where_lean") and GameState.world.global_harvest_modifier < LEAN_HARVEST:
+			moves = moves.merged(push["where_lean"])
 		var worth := _moved_by(org, moves) - _moved_by(ranked[0], moves)
 		if worth >= WORTH_NAMING:
 			out.append({"levers": push["levers"], "worth": worth})

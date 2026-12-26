@@ -306,7 +306,7 @@ func _top_up(tick: int) -> void:
 			var fits := true
 			for offer in offers:
 				fits = fits and offer["kind"] != candidate["kind"] and (any_reach
-					or Levers.reach(offer) != Levers.Reach.EASY or Levers.reach(candidate) != Levers.Reach.EASY)
+					or not Levers.only_by_hand(offer) or not Levers.only_by_hand(candidate))
 			if fits:
 				offers.append(candidate)
 

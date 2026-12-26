@@ -59,6 +59,18 @@ func _speak(kind: String, reward: int, sworn: bool, target := "", param := 0.0, 
 	return Oracle.prophecies.back()
 
 
+## A family nobody would crown: what is foretold of it may have any term, and does
+## not come true by accident.
+func _a_small_house() -> String:
+	var least := ""
+	var power := INF
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if not house.is_noble() and house.member_count > 3 and house.power_score < power:
+			power = house.power_score
+			least = String(house.org_id)
+	return least
+
+
 func _rise() -> void:
 	HistoryLog.emit_event(HistoryEvent.EventType.INCIDENT, SimClock.current_tick, "民が立ち上がった。",
 		{"incident_kind": "uprising"})
@@ -161,7 +173,7 @@ func _swearing() -> void:
 	# A short term is a wager without an oath.
 	_clear()
 	Oracle.chain = 3
-	var hurried := _speak(ProphecyBook.INCIDENT, 50, false, "excommunication", 0.0, 3, ProphecyBook.Term.QUICK)
+	var hurried := _speak(ProphecyBook.THRONE, 50, false, _a_small_house(), 0.0, 3, ProphecyBook.Term.QUICK)
 	check_eq(int(hurried["stake"]), 0, "a word in a hurry stakes no might")
 	SimTestHarness.advance(10)
 	check_eq(String(hurried["state"]), "failed", "but if it does not come")
@@ -178,7 +190,7 @@ func _swearing() -> void:
 	news.free()
 	_clear()
 	Oracle.chain = 3
-	hurried = _speak(ProphecyBook.INCIDENT, 50, false, "excommunication", 0.0, 3, ProphecyBook.Term.QUICK)
+	hurried = _speak(ProphecyBook.THRONE, 50, false, _a_small_house(), 0.0, 3, ProphecyBook.Term.QUICK)
 	hurried.erase("risks")
 	SimTestHarness.advance(10)
 	check_eq(Oracle.chain, 3, "one spoken before that was the rule does not end it")
@@ -201,7 +213,7 @@ func _what_may_not_be_sworn() -> void:
 	second.set("power_score", first.power_score * 0.5)
 	check(Oracle.oath_refused(near).is_empty(), "what is far off may be")
 	second.set("power_score", kept)
-	var far := ProphecyBook._make(ProphecyBook.INCIDENT, "excommunication", "", 0.0, tick, 30, 50, "", "")
+	var far := ProphecyBook._make(ProphecyBook.THRONE, _a_small_house(), "", 0.0, tick, 30, 50, "", "")
 	Oracle.might = 27.0
 	check(not Oracle.oath_refused(far).is_empty(), "nobody stakes what they do not have")
 	Oracle.might = 29.0
@@ -466,7 +478,7 @@ func _saves() -> void:
 	_clear()
 	_speak(ProphecyBook.INCIDENT, 50, true, "uprising")
 	_rise()
-	check(not _speak(ProphecyBook.INCIDENT, 45, true, "excommunication", 0.0, 50, ProphecyBook.Term.SLOW).is_empty(),
+	check(not _speak(ProphecyBook.THRONE, 45, true, _a_small_house(), 0.0, 50, ProphecyBook.Term.SLOW).is_empty(),
 		"an oath to be saved")
 	GodPowerAPI.set_harvest_modifier(0.35)
 	GodPowerAPI.trigger_disaster(&"wildfire")
@@ -561,8 +573,8 @@ func _the_desk() -> void:
 	# From an offer to an oath by the way a finger would go.
 	panel.open_page(panel.ORACLE)
 	Oracle.prophecies.clear()
-	Oracle.offers = [ProphecyBook._make(ProphecyBook.INCIDENT, "excommunication", "破門", 0.0,
-		SimClock.current_tick, 40, 50, "40年のうちに、破門が起きる", "信仰")]
+	Oracle.offers = [ProphecyBook._make(ProphecyBook.THRONE, _a_small_house(), "乙", 0.0,
+		SimClock.current_tick, 40, 50, "40年のうちに、乙の者が座に就く", "人しだい")]
 	Oracle.offers_tick = SimClock.current_tick
 	panel._open_offers()
 	await _frames(3)
@@ -605,8 +617,8 @@ func _the_table_moves_on(panel: Control) -> void:
 			break
 	Oracle.offers = [ProphecyBook._make(ProphecyBook.THRONE, String(other.org_id), "甲", 0.0, tick, 60, 60,
 			"60年のうちに、甲の者が座に就く", "人しだい"),
-		ProphecyBook._make(ProphecyBook.INCIDENT, "excommunication", "破門", 0.0, tick, 40, 50,
-			"40年のうちに、破門が起きる", "信仰")]
+		ProphecyBook._make(ProphecyBook.THRONE, _a_small_house(), "乙", 0.0, tick, 40, 50,
+			"40年のうちに、乙の者が座に就く", "人しだい")]
 	Oracle.offers_tick = tick
 	panel._open_offers()
 	panel._choose(1, ProphecyBook.Term.SLOW)

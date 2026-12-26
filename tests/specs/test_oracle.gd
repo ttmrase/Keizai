@@ -13,6 +13,8 @@ func run() -> void:
 	_might_accrues()
 	_offers_are_real_and_harmless()
 	_offers_fit_the_world()
+	_a_date_draws_nearer_on_the_table()
+	_a_title_waits_its_time()
 	_declaring()
 	_an_event_fulfils_a_prophecy()
 	_a_deadline_fails_a_prophecy()
@@ -40,7 +42,7 @@ func _offers_are_real_and_harmless() -> void:
 	var steerable := false
 	for offer in offers:
 		kinds[offer["kind"]] = true
-		steerable = steerable or Levers.reach(offer) == Levers.Reach.EASY
+		steerable = steerable or Levers.only_by_hand(offer)
 		check(not String(offer["text"]).is_empty(), "every offer should say what it foretells")
 		check(not String(offer["hint"]).is_empty(), "every offer should say how it might come about")
 		check_gt(float(offer["reward"]), 0.0, "every offer should be worth something")
@@ -53,7 +55,8 @@ func _offers_are_real_and_harmless() -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = draw
 		var table := ProphecyBook.offers(rng, SimClock.current_tick, [])
-		var by_hand := table.filter(func(p: Dictionary) -> bool: return Levers.reach(p) == Levers.Reach.EASY).size()
+		var by_hand := table.filter(func(p: Dictionary) -> bool:
+			return Levers.only_by_hand(p)).size()
 		check(table.size() < 3 or by_hand <= 1, "a god who leaves the dials alone needs the other two (%d)" % by_hand)
 	Oracle.reroll()
 	check_eq(JSON.stringify(GameState.to_dict()), world_before,
@@ -88,10 +91,72 @@ func _offers_fit_the_world() -> void:
 		var incident := ProphecyBook._candidate(ProphecyBook.INCIDENT, rng, tick)
 		if incident.is_empty():
 			continue
+		if String(incident["target"]) != String(Incidents.KIND_UPRISING):
+			check_eq(int(incident["years"]), ProphecyBook._barred_years(incident, tick) + ProphecyBook.READY_COMES_IN,
+				"one that waits only for its day is not given years to spare")
+			check(not ProphecyBook.still_open(incident, tick + (ProphecyBook.READY_COMES_IN + 1) * SimConfig.TICKS_PER_YEAR),
+				"nor left on the table until it has")
+			check(int(incident["reward"]) < ProphecyBook._worth(ProphecyBook.EVEN), "nor paid for as if it were even odds")
 		for entry: Dictionary in Incidents.pressures():
 			if String(entry["kind"]) == String(incident["target"]):
 				check(float(entry["ready"]) >= 1.0 or Levers.reach(incident) != Levers.Reach.NONE,
 					"a rupture is foretold when it is ready or the dials reach it: %s" % incident["text"])
+
+
+## What waits only for a date is given years past that date, counted when it is spoken
+## and not when it was laid on the table.
+func _a_date_draws_nearer_on_the_table() -> void:
+	var tick := SimClock.current_tick
+	var kind := Incidents.KIND_ASSASSINATION
+	var ledger := Incidents._ledger()
+	var kept := ledger.last_fired_tick.duplicate()
+	ledger.last_fired_tick[Incidents._key(kind)] = tick
+	var years := ProphecyBook._wait_for(kind, tick) + ProphecyBook.READY_COMES_IN
+	check_gt(float(years), 10.0, "one just past does not come again soon")
+	var offer := ProphecyBook._make(ProphecyBook.INCIDENT, String(kind), "", 0.0, tick, years, 21,
+		"%d年のうちに、暗殺が起きる" % years, "")
+	for lain: int in [0, 2]:
+		var now := tick + lain * SimConfig.TICKS_PER_YEAR
+		var said := ProphecyBook.with_term(offer, ProphecyBook.Term.PLAIN, now)
+		check_eq([int(said["years"]), int(said["deadline"]), said["text"]], [years - lain, tick + years * SimConfig.TICKS_PER_YEAR,
+			"%d年のうちに、暗殺が起きる" % (years - lain)], "the day is the same after %d years on the table" % lain)
+	ledger.last_fired_tick = kept
+
+
+## A family raised yesterday is nowhere near its next title, however it stands: the
+## years it has to wait count, are told on the card, and nothing is offered that
+## cannot come in good time.
+func _a_title_waits_its_time() -> void:
+	var tick := SimClock.current_tick
+	var house: Organization = null
+	for one in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if one.is_noble() and one.rank_tier < HouseRank.TIER_NAMES.size() - 1 and not HouseRank.is_royal(one):
+			house = one
+			break
+	var kept := house.last_fired_tick.duplicate()
+	var goal := house.rank_tier + 1
+	var p := ProphecyBook._make(ProphecyBook.ASCENT, String(house.org_id), "", float(goal), tick, 50, 30, "", "")
+	house.last_fired_tick.erase(HouseRank.LOST_LAND)
+	house.last_fired_tick[HouseRank.OUTGROWN] = tick - HouseRank.PROVEN_FOR
+	house.last_fired_tick[HouseRank.RANKED] = tick - 100 * SimConfig.TICKS_PER_YEAR
+	check_near(ProphecyBook.closeness(p, tick), ProphecyBook._title_share(house, goal), 0.0001,
+		"with nothing to wait for it is as near as its standing")
+	check(not ProphecyBook.progress(p, tick).contains("早くとも"), "and the card names no date")
+	house.last_fired_tick[HouseRank.RANKED] = tick
+	var years := ceili(float(HouseRank.may_rise_from(house) - tick) / SimConfig.TICKS_PER_YEAR)
+	check_eq(ProphecyBook._barred_years(p, tick), years, "a title is borne for a generation")
+	check(ProphecyBook.closeness(p, tick) <= ProphecyBook.NOT_YET * 0.6, "which is far from the next: %f"
+		% ProphecyBook.closeness(p, tick))
+	check(ProphecyBook.progress(p, tick).contains("早くともあと%d年" % years), "and the card says how far: %s"
+		% ProphecyBook.progress(p, tick))
+	check(not ProphecyBook.terms(p, tick).has(ProphecyBook.Term.QUICK), "nor can it be foretold in a hurry")
+	house.last_fired_tick = kept
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	for i in 20:
+		var offer := ProphecyBook._candidate(ProphecyBook.ASCENT, rng, tick)
+		check(offer.is_empty() or ProphecyBook._barred_years(offer, tick) * 2 <= int(offer["years"]),
+			"a title that may come in half the years at the soonest")
 
 
 func _declaring() -> void:

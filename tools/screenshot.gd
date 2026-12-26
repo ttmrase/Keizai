@@ -673,7 +673,8 @@ func _capture_foretold(shell: Control) -> void:
 	Oracle.prophecies.clear()
 	Oracle.record.clear()
 	Oracle.chain = 2
-	GodPowerAPI.set_monster_spawn_rate(3.0)
+	# Enough monsters for beasts, and not so many that every road is shut.
+	GodPowerAPI.set_monster_spawn_rate(1.8)
 	GodPowerAPI.set_ore_supply_rate(3.0)
 	GodPowerAPI.set_wood_supply_rate(3.0)
 	var there: Array[Dictionary] = []
@@ -681,7 +682,7 @@ func _capture_foretold(shell: Control) -> void:
 		there.assign(kinds.map(func(kind: String) -> Dictionary: return _offer(kind)).filter(
 			func(offer: Dictionary) -> bool: return not offer.is_empty()))
 		# All three at once if that can be had, or else 飢饉, the rarest, and another.
-		if there.size() == kinds.size() or year > 60 and there.size() > 1 and there.back()["kind"] == ProphecyBook.HUNGER:
+		if there.size() == kinds.size() or year > 120 and there.size() > 1 and there.back()["kind"] == ProphecyBook.HUNGER:
 			break
 		# Hunger is neither always there nor never.
 		GodPowerAPI.set_harvest_modifier(0.3 if year % 40 < 20 else 0.9)
@@ -692,6 +693,8 @@ func _capture_foretold(shell: Control) -> void:
 	shell.show_tab("god")
 	var god: Control = shell._screens["god"]
 	god.open_page(god.ORACLE)
+	# The years just gone by put their captions over everything.
+	await get_tree().create_timer(5.0).timeout
 	god._open_offers()
 	await _sheet_up("foretold_offers")
 	for i in Oracle.offers.size():
@@ -719,6 +722,28 @@ func _capture_foretold(shell: Control) -> void:
 			await _settle()
 			await _capture("%s/foretold_left_alone.png" % _out_dir)
 			beast["called"] = false
+	# A work is seldom there beside the other two: the years go on until one is.
+	GodPowerAPI.set_harvest_modifier(1.0)
+	for year in 80:
+		var work := _offer(ProphecyBook.BUILD)
+		if there.any(func(offer: Dictionary) -> bool: return offer["kind"] == ProphecyBook.BUILD):
+			break
+		if work.is_empty() or Oracle.prophecies.size() >= Oracle.MAX_ACTIVE:
+			SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
+			continue
+		await get_tree().create_timer(5.0).timeout
+		Oracle.offers = [work]
+		Oracle.offers_tick = SimClock.current_tick
+		god.open_page(god.ORACLE)
+		god._open_offers()
+		god._choose(0, ProphecyBook.Term.PLAIN)
+		await _sheet_up("foretold_offer_build")
+		god._sheet.close()
+		_spoken(work, true, SimClock.current_tick)
+		god._sync()
+		await _settle()
+		await _capture("%s/foretold_running_build.png" % _out_dir)
+		break
 	var told := {}
 	for year in 240:
 		for kind in kinds:
@@ -751,6 +776,7 @@ func _capture_foretold(shell: Control) -> void:
 	god._put_up(ProphecySheets.open_book(god))
 	await _sheet_up("foretold_book")
 	god._sheet.close()
+	await _work_by_hand(god)
 	EventBus.event_recorded.connect(news._on_event)
 	EventBus.tick_advanced.connect(news._on_tick)
 	Oracle.prophecy_resolved.connect(news._on_prophecy)
@@ -765,6 +791,28 @@ func _capture_foretold(shell: Control) -> void:
 			await _wait_frames(30)
 			await _capture("%s/foretold_news.png" % _out_dir)
 			break
+
+
+## A work that waits for the god: no stone or timber is to be had for it.
+func _work_by_hand(god: Control) -> void:
+	GodPowerAPI.set_harvest_modifier(1.0)
+	GodPowerAPI.set_monster_spawn_rate(1.0)
+	GodPowerAPI.set_ore_supply_rate(0.0)
+	GodPowerAPI.set_wood_supply_rate(0.0)
+	for year in 60:
+		SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
+		var p := _offer(ProphecyBook.BUILD)
+		if p.is_empty() or not Levers.only_by_hand(p):
+			continue
+		await get_tree().create_timer(5.0).timeout
+		Oracle.offers = [p]
+		Oracle.offers_tick = SimClock.current_tick
+		god._open_offers()
+		god._choose(0, ProphecyBook.Term.PLAIN)
+		await _sheet_up("foretold_offer_build_by_hand")
+		god._sheet.close()
+		Oracle.offers.clear()
+		return
 
 
 ## The land of a family that ended, wherever it is told who has it now: the place

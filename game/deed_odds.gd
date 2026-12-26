@@ -13,6 +13,9 @@ const NO_CALAMITY := {"here": {}, "raid": 0.0, "from": {}}
 const OLD := 60
 ## As sure as anything that hangs on one person can be called.
 const SUREST := 0.95
+## The share of those who could go after a beast that a year takes: dead, too old, gone
+## to live elsewhere, or known for another's.
+const HUNTERS_LOST := 0.03
 
 
 static func _in_years(yearly: float, years: float) -> float:
@@ -54,18 +57,44 @@ static func hunters_of(s: SettlementState, tick: int) -> Array[NotableIndividual
 	return Deeds._hunters_of(s, tick)
 
 
-## A year's chance that a known beast is brought down. Somebody goes after it
-## whether or not monsters press; fewer fall to one that strayed in alone.
+## A year's chance that somebody goes after a known beast. It is the same whether or
+## not monsters press.
+static func yearly_hunt() -> float:
+	return minf(1.0, Deeds.BEAST_CHANCE * Deeds.KNOWN_BEAST)
+
+
+## How often whoever goes is killed and the beast is not: less by one that strayed
+## in where no others press.
+static func falls_to_it(pressed: bool) -> float:
+	return Deeds.HUNT_FELL * (1.0 if pressed else Deeds.LONE_BEAST)
+
+
+## A year's chance that a known beast is brought down, while there is somebody to go.
 static func yearly_kill(pressed := true) -> float:
-	return minf(1.0, Deeds.BEAST_CHANCE * Deeds.KNOWN_BEAST) \
-		* (1.0 - Deeds.HUNT_FELL * (1.0 if pressed else Deeds.LONE_BEAST))
+	return yearly_hunt() * (1.0 - falls_to_it(pressed))
 
 
-## The chance as things stand; with `pushed`, if the god sees to it that monsters press.
-static func of_hunt(s: SettlementState, tick: int, years: float, pushed := false) -> float:
-	if beast_of(s, tick).is_empty() or hunters_of(s, tick).is_empty():
+## The chance that a beast is brought down within so many years by those who could go
+## today. Nobody goes twice, and years take some who never went, so where they are few
+## the first may be the last.
+static func of_hunt(s: SettlementState, tick: int, years: float) -> float:
+	var hunters := hunters_of(s, tick).size()
+	if beast_of(s, tick).is_empty() or hunters == 0:
 		return 0.0
-	return _in_years(yearly_kill(pushed or is_pressed(s)), minf(years, rumour_left(s, tick)))
+	var falls := falls_to_it(is_pressed(s))
+	var killed := 0.0
+	# How likely it is that the beast lives and so many of them are left.
+	var left: Array[float] = []
+	left.resize(hunters + 1)
+	left[hunters] = 1.0
+	for year in int(minf(years, rumour_left(s, tick))):
+		for n in range(1, hunters + 1):
+			var went := left[n] * yearly_hunt()
+			killed += went * (1.0 - falls)
+			var lost := (left[n] - went) * minf(1.0, HUNTERS_LOST * n)
+			left[n - 1] += went * falls + lost
+			left[n] -= went + lost
+	return minf(SUREST, killed)
 
 
 # ---------------------------------------------------------------------- 普請
@@ -80,17 +109,28 @@ static func builder_of(s: SettlementState, tick: int) -> NotableIndividual:
 	return lord
 
 
-static func is_rich(s: SettlementState) -> bool:
-	return Deeds._prospers(s)
+## What a town lacks of the means for one: "food", "wealth", "people", "road" and
+## "material" — the conditions of Deeds, taken apart. None where it could be begun.
+static func wants(s: SettlementState) -> Array[String]:
+	var out: Array[String] = []
+	if s.is_starving():
+		out.append("food")
+	if s.wealth < Deeds.RICH_WEALTH:
+		out.append("wealth")
+	if s.fullness() < Deeds.WELL_PEOPLED and not Industry.is_rich(s) \
+			and float(Industry.wealth_rank(s) - 1) >= float(GameState.world.settlements.size()) * Deeds.RICH_SHARE:
+		out.append("people")
+	if Trade.cut_off(s.id) != "":
+		out.append("road")
+	if not Deeds._has_material(s):
+		out.append("material")
+	return out
 
 
-static func has_material(s: SettlementState) -> bool:
-	return Deeds._has_material(s)
-
-
+## The chance as things stand; with `pushed`, once the god has seen to the means.
 static func of_building(s: SettlementState, tick: int, years: float, pushed := false) -> float:
 	var lord := builder_of(s, tick)
-	if lord == null or not (pushed or (is_rich(s) and has_material(s))):
+	if lord == null or not (pushed or wants(s).is_empty()):
 		return 0.0
 	return _in_years(Deeds.BUILD_CHANCE, minf(years, _years_in_the_seat(lord, tick)))
 
@@ -117,12 +157,13 @@ static func could_hunger(s: SettlementState) -> bool:
 	return s.is_starving() or s.years_of_store() < INF or not s.feeds_itself()
 
 
-## `pushed` is with no harvest at all: hunger comes when the store is eaten.
-static func of_hunger(s: SettlementState, tick: int, years: float, pushed := false) -> float:
+## The chance that the lord answers a hunger that is there, or that a god brings by
+## leaving no harvest at all: it comes when the store is eaten. No such thing can be
+## said of a fed town left alone: one whose store is running down mostly finds its feet.
+static func of_hunger(s: SettlementState, tick: int, years: float) -> float:
 	if answer_of(s, tick) == "":
 		return 0.0
-	var wait := 0.0 if s.is_starving() else (s.food_seasons() / SimConfig.TICKS_PER_YEAR if pushed
-		else s.years_of_store())
+	var wait := 0.0 if s.is_starving() else s.food_seasons() / SimConfig.TICKS_PER_YEAR
 	var left := minf(years, _years_in_the_seat(lord_of(s, tick), tick))
 	return _in_years(Deeds.HUNGER_CHANCE, left - wait)
 

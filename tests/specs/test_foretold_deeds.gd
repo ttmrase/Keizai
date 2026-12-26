@@ -81,6 +81,9 @@ func _against_the_record() -> void:
 				ProphecyBook.HUNGER:
 					GodPowerAPI.set_harvest_modifier(0.5)
 			for step in 100:
+				for s: SettlementState in GameState.world.settlements.values():
+					check_eq(DeedOdds.wants(s).is_empty(), Deeds._prospers(s) and Deeds._has_material(s),
+						"what a town lacks is what the rule for deeds asks of it: %s %s" % [s.display_name, DeedOdds.wants(s)])
 				var p := ProphecyBook._candidate(kind, rng, SimClock.current_tick)
 				if not p.is_empty() and not _live.any(func(q: Dictionary) -> bool: return q["target"] == p["target"]):
 					check(ProphecyBook.still_open(p, SimClock.current_tick), "what is offered may be spoken: %s" % p["text"])
@@ -165,6 +168,17 @@ func _starve(i: int) -> void:
 	_town(i).food_stock = 0.0
 
 
+## Rich, peopled, fed and on an open road, with timber lying about: all that Deeds
+## asks of a place where something is to be built.
+func _with_means(i: int) -> void:
+	var s := _town(i)
+	s.wealth = 100.0 * Deeds.RICH_WEALTH
+	s.starving = false
+	s.local_wood = s.population
+	GameState.world.trade_flows.clear()
+	check(DeedOdds.wants(s).is_empty(), "%s wants for nothing" % s.display_name)
+
+
 func _everybody_plain() -> void:
 	for p in GameState.living_people():
 		p.personality_tags = [&"loyal"] as Array[StringName]
@@ -200,20 +214,54 @@ func _the_offer_and_its_odds() -> void:
 	var s := _a_beast()
 	var hunt := _offer(ProphecyBook.HUNT)
 	check_eq([hunt["target"], hunt["target_name"]], [String(s.id), String(s.beast["name"])], "the beast that is abroad")
+	# Only the lord to go: they do or they do not, and only one of them comes back.
+	for p in DeedOdds.hunters_of(s, tick):
+		if p != GameState.get_current_leader(s.ruling_house_id):
+			p.deeds.append({"kind": "hunt", "tick": tick})
+	check_eq(DeedOdds.hunters_of(s, tick).size(), 1, "one hunter")
+	# Each year they go, or stay and may not be there to go the next.
+	var yearly := Deeds.BEAST_CHANCE * Deeds.KNOWN_BEAST
+	var stays := (1.0 - yearly) * (1.0 - DeedOdds.HUNTERS_LOST)
+	var goes := yearly * (1.0 - pow(stays, 10.0)) / (1.0 - stays)
 	GodPowerAPI.set_monster_spawn_rate(3.0)
-	check_near(DeedOdds.of_hunt(s, tick, 10.0), 1.0 - pow(1.0 - Deeds.BEAST_CHANCE * Deeds.KNOWN_BEAST
-		* (1.0 - Deeds.HUNT_FELL), 10.0), 0.0001, "odds should be what the rule for deeds makes them")
+	check_near(DeedOdds.of_hunt(s, tick, 10.0), goes * (1.0 - Deeds.HUNT_FELL), 0.0001,
+		"odds should be what the rule for deeds makes them")
+	var pressed := DeedOdds.of_hunt(s, tick, 10.0)
+	check_eq(int(Levers.find(Levers.of(hunt), Levers.DIAL, &"monster").get("dir", 0)), -1, "fewer monsters serve it")
 	GodPowerAPI.set_monster_spawn_rate(0.0)
 	GameState.world.global_monster_threat_level = 0.0
-	check_near(DeedOdds.of_hunt(s, tick, 10.0), 1.0 - pow(1.0 - Deeds.BEAST_CHANCE * Deeds.KNOWN_BEAST
-		* (1.0 - Deeds.HUNT_FELL * Deeds.LONE_BEAST), 10.0), 0.0001, "a beast that is known is gone after though nothing presses")
-	check(DeedOdds.of_hunt(s, tick, 10.0, true) < DeedOdds.of_hunt(s, tick, 10.0), "and more fall to it where the god sends more")
+	check_near(DeedOdds.of_hunt(s, tick, 10.0), goes * (1.0 - Deeds.HUNT_FELL * Deeds.LONE_BEAST), 0.0001,
+		"a beast that is known is gone after though nothing presses")
+	check(pressed < DeedOdds.of_hunt(s, tick, 10.0), "and more fall to it where the god sends more")
+	check(Levers.find(Levers.of(hunt), Levers.DIAL, &"monster").is_empty(), "where none press there are no fewer to be had")
+	for p in GameState.house_members(s.ruling_house_id):
+		p.deeds.clear()
+	check(DeedOdds.of_hunt(s, tick, 10.0) < 1.0 - pow(1.0 - DeedOdds.yearly_kill(false), 10.0) + 0.0001,
+		"and never more than if there were always another to go")
 	s.beast["called"] = true
 	check(_offer(ProphecyBook.HUNT).is_empty(), "one that was called down draws nobody, and is not foretold")
 
 	var builder := _lord(&"scholarly", 1)
+	_with_means(1)
 	var build := _offer(ProphecyBook.BUILD)
 	check_eq(build["target"], String(_town(1).id), "a work is foretold where a learned lord sits")
+	check_near(DeedOdds.of_building(_town(1), tick, float(build["years"])), 1.0 - pow(1.0 - Deeds.BUILD_CHANCE,
+		float(build["years"])), 0.0001, "at the odds the rule makes them")
+	check(DeedOdds.of_building(_town(1), tick, float(build["years"])) < 0.7, "in too few years to be sure of it")
+	check(Levers.of(build).is_empty() and not Levers.only_by_hand(build), "nothing hurries a lord who has the means")
+	_town(1).local_ore = 0.0
+	_town(1).local_wood = 0.0
+	build = _offer(ProphecyBook.BUILD)
+	check(Levers.only_by_hand(build), "without stone or timber nothing comes of it by itself")
+	check_eq(int(Levers.find(Levers.of(build), Levers.DIAL, &"ore").get("dir", 0)), 1, "and ore brings it")
+	check(DeedOdds.of_building(_town(1), tick, float(build["years"]), true) < DeedOdds.SUREST,
+		"but not in years enough to be sure of it, for ore is free: %d" % build["years"])
+	check_eq(ProphecyBook.terms(build, tick), [ProphecyBook.Term.PLAIN], "as surely in a hurry as not")
+	check(ProphecyBook.progress(build, tick).contains("石と材"), "which the card says: %s" % ProphecyBook.progress(build, tick))
+	_with_means(1)
+	_town(1).starving = true
+	check(_offer(ProphecyBook.BUILD).is_empty(), "nothing is said of a town that starves")
+	_town(1).starving = false
 	_town(1).last_deeds["build"] = tick
 	check(_offer(ProphecyBook.BUILD).is_empty(), "and not where one has only just been built")
 	builder.personality_tags = [&"loyal"] as Array[StringName]
@@ -225,7 +273,15 @@ func _the_offer_and_its_odds() -> void:
 	check_eq(ProphecyBook.subject_of(hunger), lord.person_id, "the prophecy is about the lord")
 	lord.personality_tags = [&"pious"] as Array[StringName]
 	check(String(_offer(ProphecyBook.HUNGER)["target"]).ends_with("|open"), "and a pious one open the granary")
+	check(not Levers.only_by_hand(_offer(ProphecyBook.HUNGER)), "where they starve already it comes of itself")
 	_town(2).starving = false
+	_town(2).food_stock = _town(2).food_use() * 3 * YEAR
+	_town(2).grown = 0.0
+	_town(2).relief = 0.0
+	check(_town(2).years_of_store() < INF, "a store that is being eaten")
+	hunger = _offer(ProphecyBook.HUNGER)
+	check(Levers.only_by_hand(hunger), "is no hunger yet, and mostly comes to none unless the god sees to it")
+	check(String(hunger["hint"]).contains("持ち直す"), "which the card says: %s" % hunger["hint"])
 	_town(2).food_stock = _town(2).granary()
 	_town(2).grown = 2.0
 	_town(2).industry = Industry.FARMING
@@ -245,8 +301,16 @@ func _withdrawn() -> void:
 	check(not Oracle.declare(0), "nor may it be spoken")
 
 	var builder := _lord(&"scholarly", 1)
+	_with_means(1)
 	var build := _offer(ProphecyBook.BUILD)
 	check(ProphecyBook.still_open(build, tick), "a work lies on the table")
+	_town(1).local_wood = 0.0
+	_town(1).local_ore = 0.0
+	check(not ProphecyBook.still_open(build, tick), "but not while there is nothing to build with")
+	var bare := _offer(ProphecyBook.BUILD)
+	_with_means(1)
+	check(int(bare["years"]) > int(build["years"]) and not ProphecyBook.still_open(bare, tick),
+		"nor are the years it takes to bring that given once it is there")
 	Deeds._record({"kind": "build", "settlement_id": String(_town(1).id), "age": 40, "seat": "head", "thing": "bridge",
 		"material": "wood", "landmark": "甲橋"}, _town(1), builder, &"", tick)
 	check(not ProphecyBook.still_open(build, tick), "until it stands")
@@ -347,6 +411,12 @@ func _nobody_after_it() -> void:
 		p.deeds.clear()
 	check(ProphecyBook.progress(hunt, tick).contains("再びこの地に下せば討ち手が立つ"), "but where there is, the way is told")
 	check_eq(ProphecyBook.glance(hunt, tick), "追う者なし", "and the strip says nobody goes of themselves")
+	check_eq(Levers.of(hunt).map(func(l: Dictionary) -> String: return l["kind"]), [Levers.CALAMITY],
+		"nor is a dial named that would do nothing for it")
+	_everybody_plain()
+	for p in DeedOdds.hunters_of(s, tick):
+		p.deeds.append({"kind": "hunt", "tick": tick})
+	check(Levers.of(hunt).is_empty(), "and where nobody could go nothing is")
 
 	s = _a_beast()
 	tick = SimClock.current_tick
@@ -367,12 +437,14 @@ func _in_its_last_season() -> void:
 	for late: bool in [false, true]:
 		var s := _a_beast()
 		GodPowerAPI.set_monster_spawn_rate(0.0)
-		# Between two weighings, so that nothing but the deadline can settle it; and
-		# nobody to go after the beast in the season the towns are looked at.
+		# Between two weighings, so that nothing but the deadline can settle it.
 		_everybody_plain()
 		SimTestHarness.advance(1)
 		_lord(&"martial")
 		var p := _speak(_offer(ProphecyBook.HUNT))
+		# And nobody to go of themselves, whatever season the town is looked at in.
+		for hunter in DeedOdds.hunters_of(s, SimClock.current_tick):
+			hunter.deeds.append({"kind": "hunt", "tick": SimClock.current_tick})
 		var due := SimClock.current_tick + 3
 		p["deadline"] = due
 		SimTestHarness.advance(2 if not late else 3)
@@ -420,7 +492,6 @@ func _levers_name_the_place() -> void:
 	var hunt := _offer(ProphecyBook.HUNT)
 	var call := Levers.find(Levers.of(hunt), Levers.CALAMITY, &"monster_incursion")
 	check_eq(StringName(call.get("place", "")), s.id, "a call that serves it is a call on that place")
-	check_eq(int(Levers.find(Levers.of(hunt), Levers.DIAL, &"monster").get("dir", 0)), 1, "and more monsters serve it")
 	check_eq(ProphecyBook.subject_of(hunt), s.id, "a hunt is about the place")
 	check(ProphecyCard.can_follow(s.id) and ProphecyCard.follow_words(s.id) == "地図で見る", "which the map can open")
 	for kind: String in [ProphecyBook.HUNT, ProphecyBook.BUILD, ProphecyBook.HUNGER]:
@@ -455,11 +526,12 @@ func _feats() -> void:
 
 func _saved() -> void:
 	_a_beast()
-	_lord(&"scholarly", 1)
+	_lord(&"just", 1)
+	_starve(1)
 	GodPowerAPI.set_monster_spawn_rate(3.0)
 	var hunt := _offer(ProphecyBook.HUNT)
 	Oracle.chain = 2
-	var p := _speak(_offer(ProphecyBook.BUILD), ProphecyBook.Term.QUICK)
+	var p := _speak(_offer(ProphecyBook.HUNGER), ProphecyBook.Term.QUICK)
 	Oracle.offers = [hunt]
 	check(Oracle.declare(0), "and a hunt beside it")
 	check(ProphecyBook.risks_the_run(p), "a short term is a wager")
