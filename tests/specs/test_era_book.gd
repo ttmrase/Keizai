@@ -101,6 +101,149 @@ func _check_the_screen(host: Node) -> void:
 	page.queue_free()
 	await host.get_tree().process_frame
 	await _check_the_news_of_it(host)
+	await _check_only_what_changed(host)
+	await _check_the_shell_reads_ahead(host)
+
+
+func _all_there(page: Control) -> void:
+	for i in 400:
+		if page._next_chapter < 0:
+			break
+		await page.get_tree().process_frame
+
+
+## The words of every card on the page, the newest first.
+func _cards(page: Control) -> Array[String]:
+	var out: Array[String] = []
+	for card in page._list.get_children():
+		var text := ""
+		for label in card.find_children("*", "Label", true, false):
+			text += (label as Label).text + "\n"
+		out.append(text)
+	return out
+
+
+## Every ten years the page is brought up to date, and only what is told differently
+## is written again: the chapter still going on, the one that has just closed, and all
+## of them when something in them has been given another name.
+func _check_only_what_changed(host: Node) -> void:
+	var decade := 10 * SimConfig.TICKS_PER_YEAR
+	var page: Control = load("res://ui/screens/ChronicleView.tscn").instantiate()
+	host.add_child(page)
+	page.open_mode(&"eras")
+	await _all_there(page)
+	await host.get_tree().process_frame
+	page._scroll.scroll_vertical = 900
+	await host.get_tree().process_frame
+	var at: int = page._scroll.scroll_vertical
+	check_gt(at, 0, "there is something to read down")
+	var made := [0]
+	var count := func(node: Node) -> void:
+		if node.get_parent() == page._list:
+			made[0] += 1
+	host.get_tree().node_added.connect(count)
+	for decades in 8:
+		var before: Array = page._list.get_children()
+		var chapters := EraBook.current_index()
+		made[0] = 0
+		SimTestHarness.advance(decade)
+		await _all_there(page)
+		await host.get_tree().process_frame
+		var closed := EraBook.current_index() - chapters
+		check_eq(made[0], 1 + closed, "in ten years the chapter being written, and one that has closed, get a card")
+		var after: Array = page._list.get_children()
+		check_eq(after.size(), before.size() + closed, "a card for each chapter")
+		for i in range(2, before.size()):
+			check(after[i + closed] == before[i], "what was over stands as it was")
+		check_eq(page._scroll.scroll_vertical, at, "and the reader where they were")
+	# Kept or written afresh, the page says the same.
+	var kept := _cards(page)
+	var fresh: Control = load("res://ui/screens/ChronicleView.tscn").instantiate()
+	host.add_child(fresh)
+	fresh.open_mode(&"eras")
+	await _all_there(fresh)
+	check_eq(_cards(fresh), kept, "a page kept for eighty years should read as one written now")
+	fresh.queue_free()
+	# Another name for a house is another telling of everything that names it.
+	made[0] = 0
+	var house := GameState.organizations_of_kind(Organization.OrgKind.HOUSE)[0]
+	for one in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if kept.any(func(text: String) -> bool: return text.contains(one.short_name())):
+			house = one
+	check(NamingService.rename_organization(house.org_id, "ナナシ"), "a house can be named")
+	page._rebuild()
+	await _all_there(page)
+	check_eq(made[0], EraBook.current_index() + 1, "every card is written again after a naming")
+	check("".join(_cards(page)).contains("ナナシ"), "and says the new name")
+	host.get_tree().node_added.disconnect(count)
+	# Another world leaves nothing of this one on the page.
+	SimTestHarness.fresh_world(12)
+	SimTestHarness.advance(60 * SimConfig.TICKS_PER_YEAR)
+	page._rebuild()
+	await _all_there(page)
+	check_eq(page._list.get_child_count(), 3, "another world has its own chapters and no more")
+	page.queue_free()
+
+
+## The shell reads a long record through before any page asks for it, a little a frame;
+## starts over if the world changes meanwhile; and changes nothing by it.
+func _check_the_shell_reads_ahead(host: Node) -> void:
+	var state := {}
+	for ahead: bool in [false, true]:
+		SimTestHarness.fresh_world(11)
+		SimTestHarness.advance(120 * SimConfig.TICKS_PER_YEAR)
+		WorldMemory.forget()
+		var shell: Control = null
+		if ahead:
+			var before := _state()
+			shell = load("res://ui/main/ObservationShell.tscn").instantiate()
+			host.add_child(shell)
+			await host.get_tree().process_frame
+			await host.get_tree().process_frame
+			check(not shell._record_read, "a record is not read in one frame")
+			for i in 400:
+				if shell._record_read:
+					break
+				await host.get_tree().process_frame
+			check(shell._record_read, "but it is all read")
+			check_eq(LifeIndex._read, HistoryLog.buffer.size(), "the lives in it")
+			check_eq(ChroniclePage._turning_cursor.at(), HistoryLog.buffer.size(), "and its turning points")
+			check_eq(shell._read_in.keys(), ["map"], "no page's scripts are read while the world is on the screen")
+			check_eq(_state(), before, "nothing in the world is changed by it")
+		SimTestHarness.advance(40 * SimConfig.TICKS_PER_YEAR)
+		var lines := PackedStringArray()
+		for e in HistoryLog.buffer:
+			lines.append("%s %d %s" % [e.event_id, e.tick, e.description])
+		state[ahead] = _state() + "\n".join(lines).sha256_text()
+		if shell == null:
+			continue
+		# Half-way through, another world is there.
+		WorldMemory.forget()
+		shell._record_read = false
+		await host.get_tree().process_frame
+		SimTestHarness.fresh_world(12)
+		SimTestHarness.advance(60 * SimConfig.TICKS_PER_YEAR)
+		check(not shell._record_read, "another world is another record")
+		for i in 400:
+			if shell._record_read:
+				break
+			await host.get_tree().process_frame
+		check_eq(LifeIndex._read, HistoryLog.buffer.size(), "read to its own end")
+		# Under the title there is time for the pages themselves.
+		shell.visible = false
+		shell._next_page_in = 0.0
+		await host.get_tree().process_frame
+		await host.get_tree().process_frame
+		check_eq(shell._read_in.keys(), ["map", "chronicle"],
+			"under the title they are read in, one at a time, from the first not there yet")
+		shell._read_a_page_in(1.0)
+		shell._read_a_page_in(1.0)
+		check_eq(shell._read_in.size(), 2, "the long frame one was read in is not the pause after it")
+		shell.show_tab("relations")
+		check(shell._read_in.has("relations"), "one a tap came to first is there as well")
+		shell.queue_free()
+		await host.get_tree().process_frame
+	check_eq(state[true], state[false], "a world read ahead has the history it would have had")
 
 
 ## The news that a chapter has closed does not hold the season up: just after a load

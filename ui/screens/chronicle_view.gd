@@ -70,8 +70,12 @@ var _stale := true
 var _since_refresh := 0.0
 var _timeline: TimelinePanel
 var _picker: Sheet
-## The chapter to go on the page of 時代 next, downwards; -1 when all are there.
+## The chapter to be seen to next on the page of 時代, downwards; -1 when all are as
+## they should be.
 var _next_chapter := -1
+## Chapter -> its card on the page of 時代, and the chapter as it was written there.
+var _chapter_cards: Dictionary[int, Control] = {}
+var _on_card: Dictionary[int, Dictionary] = {}
 ## What stands there until the first of them can be written.
 var _reading_back: Label
 
@@ -141,6 +145,8 @@ func _on_world_changed() -> void:
 	_span_name = ""
 	_shown = PAGE
 	_as_of = -1
+	_chapter_cards.clear()
+	_next_chapter = -1
 	_scroll.scroll_vertical = 0
 	if _timeline != null:
 		_timeline.start_over()
@@ -578,6 +584,15 @@ func _rebuild(standing := false) -> void:
 	_since_refresh = 0.0
 	_written.clear()
 	_sync_news()
+	# The history book is kept on the page while it is open: what is over in it
+	# stands as it was written.
+	if _mode == &"eras" and not _chapter_cards.is_empty():
+		_next_chapter = EraBook.current_index()
+		_add_chapters()
+		return
+	_chapter_cards.clear()
+	_on_card.clear()
+	_next_chapter = -1
 	for child in _list.get_children():
 		_list.remove_child(child)
 		child.queue_free()
@@ -1076,15 +1091,18 @@ func open_book() -> BookReader:
 	return BookReader.open(self)
 
 
-## Puts chapters on the page, the newest first: all of them at once where they are
-## written already. One that has still to be written has a frame to itself, and its card
-## comes in the next.
+## Sees to the chapters of the page, the newest first and no more in a frame than there
+## is time for: one that is not there yet, or not as it is told now, gets a card made,
+## and the rest are left standing. EraBook hands out the same chapter for as long as
+## there is nothing to change in it, so that is what a card is held against. One that
+## has still to be written has a frame to itself, and its card comes in the next.
 func _add_chapters() -> void:
 	var until := Time.get_ticks_usec() + int(SimClock.FRAME_BUDGET_USEC * 0.7)
 	# Nothing is written before the record has been read, a little a frame too.
 	if not EraBook.make_ready(until):
 		return
 	if is_instance_valid(_reading_back):
+		_list.remove_child(_reading_back)
 		_reading_back.queue_free()
 	_reading_back = null
 	var added := 0
@@ -1095,9 +1113,27 @@ func _add_chapters() -> void:
 			if added == 0:
 				EraBook.chapter(_next_chapter)
 			return
-		_list.add_child(_chapter_card(EraBook.chapter(_next_chapter)))
+		var chapter := EraBook.chapter(_next_chapter)
+		if not _chapter_cards.has(_next_chapter) or not is_same(_on_card[_next_chapter], chapter):
+			if added > 0 and Time.get_ticks_usec() >= until:
+				return
+			_put_chapter(_next_chapter, chapter)
+			added += 1
 		_next_chapter -= 1
-		added += 1
+
+
+## A chapter's card, in its place: under the way into the book and every later one.
+func _put_chapter(index: int, chapter: Dictionary) -> void:
+	if _chapter_cards.has(index):
+		_list.remove_child(_chapter_cards[index])
+		_chapter_cards[index].queue_free()
+		_chapter_cards.erase(index)
+	var later := _chapter_cards.keys().filter(func(other: int) -> bool: return other > index).size()
+	var card := _chapter_card(chapter)
+	_list.add_child(card)
+	_list.move_child(card, 1 + later)
+	_chapter_cards[index] = card
+	_on_card[index] = chapter
 
 
 ## One chapter of the history book: its number and name, the years it covers, the

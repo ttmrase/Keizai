@@ -29,6 +29,7 @@ func run_in_tree(host: Node) -> void:
 	await _a_list_over_a_followed_record()
 	await _focus_reaches_the_screen()
 	await _back_undoes_one_thing_at_a_time()
+	await _a_sheet_goes_with_its_screen()
 	await _leaving_is_asked_about()
 
 	_shell.queue_free()
@@ -277,6 +278,43 @@ func _back_undoes_one_thing_at_a_time() -> void:
 	await _back()
 	check(not SimClock.seeking, "back should stop a seek")
 	check(not is_instance_valid(_shell._exit), "and no more than that")
+
+
+## Whatever a screen had opened over itself is put away when the reader leaves it, by
+## any road still in reach beside the sheet: left there, the finger of the god would
+## lie over the next town looked at, and act on the last.
+func _a_sheet_goes_with_its_screen() -> void:
+	var map: Control = _shell._screens["map"]
+	var towns: Array = GameState.world.settlements.keys()
+	var roads: Dictionary[String, Callable] = {
+		"the might in the status bar": func() -> void: _shell._status.oracle_requested.emit(),
+		"a headline": func() -> void: _shell._news.follow({"tab": "power", "subject": &""}),
+		"the way back": func() -> void: _shell._back_chip.pressed.emit(),
+		"the dock": func() -> void: _shell._on_dock("power"),
+	}
+	for road: String in roads:
+		_shell._on_dock("chronicle")
+		await _frames(2)
+		_shell.reveal({"tab": "map", "settlement": towns[0]})
+		await _frames(4)
+		map._open_hand()
+		await _frames(2)
+		check_eq(_open_sheets(), 1, "the finger of the god is over the town")
+		roads[road].call()
+		check(_shell.current_tab() != "map", "%s leads away" % road)
+		check_eq(_open_sheets(), 0, "and leaves no sheet behind (%s)" % road)
+		_shell.reveal({"tab": "map", "settlement": towns[1]})
+		await _wait(0.3)
+		check(map.find_children("*", "Sheet", true, false).is_empty(), "nor over the next town (%s)" % road)
+	# On the screen itself, one thing leading to another closes nothing.
+	map._open_hand()
+	_shell.reveal({"tab": "map"})
+	await _frames(2)
+	check_eq(_open_sheets(), 1, "staying on the screen leaves its sheet be")
+	_shell._on_dock("map")
+	check_eq(_open_sheets(), 0, "but its own tab puts it away")
+	await _wait(0.3)
+	map.go_back(false)
 
 
 func _leaving_is_asked_about() -> void:

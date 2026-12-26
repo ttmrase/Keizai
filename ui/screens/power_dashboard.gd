@@ -68,9 +68,9 @@ func _ready() -> void:
 	EventBus.game_loaded.connect(_on_another_world)
 	EventBus.world_reset.connect(_on_another_world)
 	_sync_tabs()
-	_rebuild()
 
 
+## The page is written whenever it is shown, the first time included.
 func on_shown() -> void:
 	_rebuild()
 

@@ -261,6 +261,13 @@ func _the_incidents_tab(shell: Control) -> void:
 	check(absi(scroll.scroll_vertical - at) <= 2, "to the same place on the page")
 	sheet = _open_sheet()
 	check(sheet != null and _texts(sheet).contains(EventNames.of_event(oldest)), "with the saga open again")
+	# Left by a road beside the sheet rather than through it, there is still one of it.
+	shell._status.oracle_requested.emit()
+	check(_open_sheet() == null, "leaving the screen puts the saga away")
+	await _frames(20)
+	shell.step_back()
+	await _frames(8)
+	check_eq(_host.get_tree().get_nodes_in_group(Sheet.GROUP).size(), 1, "and coming back opens it once")
 	shell.go_back()
 	await _frames(20)
 	check(_open_sheet() == null, "which the back button closes")

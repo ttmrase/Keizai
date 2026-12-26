@@ -30,6 +30,12 @@ const BADGE_PRESSURE := 0.75
 const TRAIL_MAX := 12
 ## The keys of a focus that name a thing rather than a screen (see `reveal`).
 const SUBJECT_KEYS: Array[String] = ["person", "org", "doctrine", "settlement", "war", "event"]
+## Under the title, how long before the first page's scripts are read in, and from
+## one page's to the next: the title has risen by then, and a tap on it is answered
+## in between. No longer than that takes, because whoever goes straight on has only
+## what was read by then.
+const FIRST_PAGE_AFTER := 0.6
+const NEXT_PAGE_AFTER := 0.1
 
 var _screens: Dictionary = {}
 var _current_id: String = ""
@@ -44,6 +50,11 @@ var _exit: ExitPrompt
 var _trail: Array[Dictionary] = []
 ## What the last follow arrived at, while the reader is still looking at it.
 var _arrived: Dictionary = {}
+## Whether everything the pages are written from has been read, in this world.
+var _record_read := false
+## tab id -> its scene, once it has been read in, by a tap or before one.
+var _read_in: Dictionary[String, PackedScene] = {}
+var _next_page_in := FIRST_PAGE_AFTER
 
 @onready var _root: Control = $Root
 @onready var _status: Control = $Root/StatusBar
@@ -85,6 +96,8 @@ func _ready() -> void:
 	EventBus.seek_changed.connect(_on_seek_changed)
 	EventBus.world_reset.connect(_forget_trail)
 	EventBus.game_loaded.connect(_forget_trail)
+	EventBus.world_reset.connect(_read_again)
+	EventBus.game_loaded.connect(_read_again)
 	_build_fx()
 	show_tab("map")
 
@@ -159,6 +172,49 @@ func show_help() -> void:
 	move_child(_fx, get_child_count() - 1)
 
 
+# ------------------------------------------------------- ready before it is asked
+
+## A long world just opened has a third of a second of record behind it that no page
+## has read, and each page a good part of a second of scripts; left to the first tap
+## on a tab, both are a screen standing still. The record is read here a few
+## milliseconds a frame, by the same readers the pages use, so nothing is known any
+## differently for it; the scripts can only be read a page at a time, which is done
+## where nobody is waiting on a frame.
+func _process(delta: float) -> void:
+	if not _record_read and not SimClock.seeking:
+		var until := Time.get_ticks_usec() + int(SimClock.FRAME_BUDGET_USEC * 0.3)
+		_record_read = EraBook.make_ready(until) and ChroniclePage.read_on(until)
+	if not is_visible_in_tree():
+		_read_a_page_in(delta)
+
+
+func _read_again() -> void:
+	_record_read = false
+
+
+## Under the title, and not while it is being touched or has a sheet over it.
+func _read_a_page_in(delta: float) -> void:
+	if _read_in.size() == TABS.size() or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) \
+			or not get_tree().get_nodes_in_group(Sheet.GROUP).is_empty():
+		return
+	# The frame a page was read in is a long one, and is not the pause after it: a few
+	# are drawn, and a tap that came meanwhile answered, before the next.
+	_next_page_in -= minf(delta, NEXT_PAGE_AFTER * 0.25)
+	if _next_page_in > 0.0:
+		return
+	_next_page_in = NEXT_PAGE_AFTER
+	for tab: Dictionary in TABS:
+		if not _read_in.has(tab["id"]):
+			_scene_of(tab)
+			return
+
+
+func _scene_of(tab: Dictionary) -> PackedScene:
+	if not _read_in.has(tab["id"]):
+		_read_in[tab["id"]] = load(tab["scene"])
+	return _read_in[tab["id"]]
+
+
 func current_tab() -> String:
 	return _current_id
 
@@ -217,6 +273,7 @@ func show_tab(id: String) -> void:
 		_sync_dock()
 		return
 	_current_id = id
+	_close_screen_sheets()
 
 	for child in _screen_host.get_children():
 		child.visible = false
@@ -224,7 +281,7 @@ func show_tab(id: String) -> void:
 	if not _screens.has(id):
 		for tab in TABS:
 			if tab["id"] == id:
-				var screen: Control = load(tab["scene"]).instantiate()
+				var screen: Control = _scene_of(tab).instantiate()
 				screen.set_anchors_preset(Control.PRESET_FULL_RECT)
 				if screen.has_signal("reveal_requested"):
 					screen.reveal_requested.connect(reveal)
@@ -407,13 +464,21 @@ func _forget_trail() -> void:
 
 
 ## Choosing a tab is setting out afresh, not following something, so there is
-## nothing to come back to; and whatever sheet a screen had opened is put away with it.
+## nothing to come back to; and whatever sheet a screen had opened is put away with
+## it, even if the tab is the one already open.
 func _on_dock(id: String) -> void:
 	_forget_trail()
+	_close_screen_sheets()
+	show_tab(id)
+
+
+## A sheet a screen opened goes with the screen, by whichever way it is left: what it
+## was about is not what the screen will be showing when it is next come to. A story
+## that is to be there on the way back is said in `current_focus`, and opened again.
+func _close_screen_sheets() -> void:
 	for node in get_tree().get_nodes_in_group(Sheet.GROUP):
 		if _screen_host.is_ancestor_of(node):
 			(node as Sheet).close()
-	show_tab(id)
 
 
 # -------------------------------------------------------------- the back button

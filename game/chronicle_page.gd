@@ -83,6 +83,13 @@ static func _is_first_day(e: HistoryEvent) -> bool:
 
 
 static func _turning_places() -> Array[int]:
+	read_on()
+	return _turning
+
+
+## Reads on from where it was left; false if `until` (Time.get_ticks_usec) came
+## before the end of the record.
+static func read_on(until := -1) -> bool:
 	if not _turning_cursor.stands():
 		_turning = []
 		_turning_cursor.start_over()
@@ -90,8 +97,11 @@ static func _turning_places() -> Array[int]:
 		var e: HistoryEvent = HistoryLog.buffer[i]
 		if not _NEVER_TURNING.has(e.event_type) and is_turning(e):
 			_turning.append(i)
+		if until >= 0 and i % 32 == 31 and Time.get_ticks_usec() >= until:
+			_turning_cursor.catch_up(i + 1)
+			return false
 	_turning_cursor.catch_up()
-	return _turning
+	return true
 
 
 ## How an event is announced: as the news would, but by its own name if the
