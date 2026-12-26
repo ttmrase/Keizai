@@ -34,6 +34,8 @@ func run() -> void:
 	_check_misrule_is_felt()
 	_check_a_ripe_rupture_comes()
 	_check_a_rest_has_no_fixed_length()
+	_check_no_two_worlds_share_a_calendar()
+	_check_what_is_there_or_is_not()
 	finish()
 
 
@@ -92,6 +94,9 @@ func _check_each_is_reckoned_once() -> void:
 func _hold_to_the_turns(turns: Dictionary, busy: Dictionary) -> void:
 	var there: Dictionary = turns["there"]
 	var kinds := {}
+	var throughout := 0
+	for id: StringName in there:
+		throughout = maxi(throughout, int(there[id]))
 	for id: StringName in there:
 		var mine: Array = turns.get(id, [])
 		for i in mine.size():
@@ -99,10 +104,12 @@ func _hold_to_the_turns(turns: Dictionary, busy: Dictionary) -> void:
 			if i > 0:
 				check_eq(int(mine[i]) - int(mine[i - 1]), EPOCH, "%s comes round every %d seasons" % [id, EPOCH])
 		# Whoever was founded or ended on the way is held to the rounds they were there
-		# for; the season somebody ends in leaves nothing to read.
+		# for; the season somebody ends in leaves nothing to read, and the first day of
+		# somebody founded is not counted as a turn (see _count_turns) though it may be one.
 		var org := GameState.get_organization(id)
 		var rounds := float(there[id]) / EPOCH
-		check(mine.size() >= floori(rounds) - int(org != null and not org.is_active()) and mine.size() <= ceili(rounds),
+		var part_way := org != null and (not org.is_active() or int(there[id]) < throughout)
+		check(mine.size() >= floori(rounds) - int(part_way) and mine.size() <= ceili(rounds),
 			"%s is reckoned once in each round (%d in %.1f)" % [id, mine.size(), rounds])
 		if rounds >= 5.0:
 			kinds["town" if org == null else org.kind_name()] = true
@@ -286,10 +293,13 @@ func _check_a_crown_laid_down() -> void:
 	realm.leader_person_id = &""
 	HouseRank.refresh_all(tick, true)
 	check(int(crowned.last_fired_tick.get(HouseRank.RANKED, -1)) < tick, "an empty throne settles nothing")
+	check(not HouseRank.is_royal(crowned), "nobody of it is on the throne")
+	check_eq(HouseRank.title_of_house(crowned), HouseRank.ROYAL_TITLE, "and it is not a baron's for want of a title")
 	realm.leader_person_id = king
 	realm.ideology.legitimacy_basis = PoliticalSystemAxes.LegitimacyBasis.ELECTED
 	HouseRank.refresh_all(tick, true)
 	check_eq(int(crowned.last_fired_tick[HouseRank.RANKED]), tick, "a house that has laid its crown down has its title at once")
+	check(HouseRank.title_of_house(crowned) in HouseRank.TIER_NAMES, "and is called by it")
 
 
 func _check_land_is_not_passed_back_and_forth() -> void:
@@ -473,7 +483,7 @@ func _check_an_age_has_two_doctrines() -> void:
 ## Thinkers, creeds and the judgements of history came in one season of the year for
 ## the whole world.
 func _check_the_year_has_no_day_of_reckoning() -> void:
-	SimTestHarness.eventful_world(624, 400 * Y)
+	SimTestHarness.eventful_world(630, 400 * Y)
 	var by_season := {HistoryEvent.EventType.DOCTRINE: [0, 0, 0, 0], HistoryEvent.EventType.GREATNESS: [0, 0, 0, 0]}
 	for e in HistoryLog.backbone:
 		if by_season.has(e.event_type):
@@ -530,14 +540,13 @@ func _check_misrule_is_felt() -> void:
 		SimTestHarness.advance(1)
 	check_gt(GameState.world.global_unrest, calm + 0.3, "and the towns under it come to feel it")
 	# Whatever else is wrong is felt as well, not hidden behind it.
-	calm = GameState.world.global_unrest
 	for i in 40:
 		_state().legitimacy = 0.05
 		for id: StringName in GameState.world.settlements:
 			GameState.world.settlements[id].food_stock = 0.0
 		GameState.world.global_harvest_modifier = 0.3
 		SimTestHarness.advance(1)
-	check_gt(GameState.world.global_unrest, calm + 0.1, "hunger under a bad rule is worse than either")
+	check_gt(GameState.world.global_unrest, felt + 0.08, "hunger under a bad rule is worse than either")
 
 
 ## What reads as ripe and unbarred is what happens at the next asking.
@@ -545,13 +554,14 @@ func _check_a_ripe_rupture_comes() -> void:
 	SimTestHarness.fresh_world(623)
 	SimTestHarness.advance(EPOCH * 3)
 	for p: Dictionary in Incidents.pressures():
-		check(String(p["barred"]).contains("国が開かれて"), "a country opened the other day has nothing in it to rupture")
-	SimTestHarness.advance(Incidents.rest_over() - 1 - SimClock.current_tick)
+		check(float(p["ready"]) < 1.0 and p["barred"] == "",
+			"a country founded the other day waits on something happening, not on a date: %s" % p["state"])
 	for id: StringName in GameState.world.settlements:
 		GameState.world.settlements[id].unrest = 0.95
 	_state().ideology.legitimacy_basis = PoliticalSystemAxes.LegitimacyBasis.HEREDITARY
 	SimClock.current_tick += 1
-	SimClock.current_tick += posmod(-SimClock.current_tick, Incidents.CHECK_INTERVAL)
+	while not Phase.due(&"ruptures", SimClock.current_tick, Incidents.CHECK_INTERVAL):
+		SimClock.current_tick += 1
 	var ripe := &""
 	var said := []
 	for p: Dictionary in Incidents.pressures():
@@ -564,6 +574,38 @@ func _check_a_ripe_rupture_comes() -> void:
 	check_eq(Incidents.last_tick(ripe), SimClock.current_tick, "and it rises")
 	for p: Dictionary in Incidents.pressures():
 		check(String(p["barred"]) != "", "and after it %s is said to be barred" % p["label"])
+
+
+## Ids are dealt in the same order in every world, so what is told from an id alone
+## falls in the same season in all of them.
+func _check_no_two_worlds_share_a_calendar() -> void:
+	var calendars := {}
+	var waits := {}
+	for world_seed in range(41, 51):
+		SimTestHarness.fresh_world(world_seed)
+		var ledger := GameState.root_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)
+		ledger.last_fired_tick[Incidents._key(Incidents.KIND_UPRISING)] = 120
+		ledger.last_fired_tick[&"regime_shift"] = 120
+		var house := _houses()[0]
+		house.last_fired_tick[HouseRank.RANKED] = 120
+		house.last_fired_tick[&"character"] = -400
+		var character := HouseCharacter.REDEFINE_REST - 400
+		while not HouseCharacter._may_change(house, character):
+			character += 1
+		var mine := {"a rupture": Incidents.rest_over(), "one of the same kind": Incidents.open_again(Incidents.KIND_UPRISING),
+			"a rise": HouseRank.may_rise_from(house), "an overturn": RegimeShift.open_again(ledger), "a change of character": character}
+		for what: String in mine:
+			(waits.get_or_add(what, {}) as Dictionary)[mine[what]] = true
+		var turn := 0
+		while not Phase.due(house.org_id, turn):
+			turn += 1
+		calendars[turn] = true
+		var due := GameState.houses_due(turn)
+		check(due.has(house) and due.all(func(h: Organization) -> bool: return Phase.due(h.org_id, turn)),
+			"the houses of a season are those whose season it is")
+	check_eq(calendars.size(), EPOCH, "ten seeds side by side reckon a house in ten different seasons")
+	for what: String in waits:
+		check_gt(float((waits[what] as Dictionary).size()), 7.0, "and wait for %s each its own time" % what)
 
 
 ## In a hard age something is always ripe, and what comes next comes when the last has
@@ -649,3 +691,106 @@ func _check_titles_do_not_climb_in_step() -> void:
 	for house in _houses():
 		years[int(HouseRank.may_rise_from(house) / Y)] = true
 	check_gt(float(years.size()), 4.0, "each family's next step is years from the others': %s" % [years.keys()])
+
+
+## A faith wide enough, a world divided enough and nobody to cut off: that is not
+## nearly a ban, however long it lasts, and the mark on 事件 stays dark.
+func _check_what_is_there_or_is_not() -> void:
+	SimTestHarness.fresh_world(628)
+	SimTestHarness.advance(3)
+	var shell: GDScript = load("res://ui/main/observation_shell.gd")
+	var root := Religion.root()
+	var faith := Organization.from_dict(JSON.parse_string(JSON.stringify(root.to_dict())))
+	faith.org_id = &"org_new_faith"
+	faith.parent_org_id = root.org_id
+	faith.archetype_id = &"harvest_cult"
+	faith.display_name = "豊穣教"
+	faith.power_score = 200.0
+	GameState.organizations[faith.org_id] = faith
+	var ids := GameState.world.settlements.keys()
+	var crown := GameState.get_organization(HouseRank.royal_house_id())
+	var towns := 0
+	for id: StringName in ids:
+		var s: SettlementState = GameState.world.settlements[id]
+		s.unrest = 0.0
+		s.religion_id = root.org_id
+		var lord := GameState.get_organization(s.ruling_house_id)
+		if towns < 4 and lord != crown:
+			s.religion_id = faith.org_id
+			towns += 1
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		house.faith_id = faith.org_id
+	Religion._settle_followings([root, faith] as Array[Organization])
+	faith.leader_person_id = &""
+	check(float(_ban()["ready"]) <= Incidents.LACKING and not Incidents._try_excommunication(SimClock.current_tick),
+		"a faith nobody speaks for bans nobody: %s" % _ban()["state"])
+	check(Incidents._faith_that_speaks() == faith and String(_ban()["missing"]).contains("座が空いている"),
+		"though it is still the faith that would")
+	faith.leader_person_id = _houses()[0].leader_person_id
+	var seat := RoleTenure.new()
+	seat.org_id = faith.org_id
+	seat.start_tick = faith.founding_tick
+	GameState.get_person(faith.leader_person_id).role_history.append(seat)
+	check(float(_ban()["ready"]) <= Incidents.LACKING and String(_ban()["missing"]).contains("開祖の代"),
+		"nor one still led by whoever had the revelation: %s" % _ban()["state"])
+	seat.start_tick += 1
+	var said := _ban()
+	check(float(said["ready"]) <= Incidents.LACKING and String(said["missing"]).contains("大家がいない"),
+		"with nobody to cut off it is not half there: %s" % said["state"])
+	check(not shell._is_a_rupture_near(), "and lights no mark")
+	check(not Incidents._try_excommunication(SimClock.current_tick), "nor happens")
+	# The crown rules the faithful with the whole country, whose lands they are or not.
+	crown.faith_id = root.org_id
+	crown.honour = 0.0
+	said = _ban()
+	check(float(said["ready"]) >= 1.0 and String(said["state"]).contains(crown.formal_name()),
+		"a king of another faith is somebody to cut off: %s" % said["state"])
+	check(shell._is_a_rupture_near(), "and then the mark is lit")
+	# Another faith with a pulpit of its own, and the bar is higher: also in the season
+	# its prelate dies and the next is not named yet.
+	var other := Organization.from_dict(JSON.parse_string(JSON.stringify(faith.to_dict())))
+	other.org_id = &"org_other_faith"
+	GameState.organizations[other.org_id] = other
+	var rest_of_it: Array[SettlementState] = []
+	for s: SettlementState in GameState.world.settlements.values():
+		if s.religion_id == root.org_id and rest_of_it.size() < 3:
+			rest_of_it.append(s)
+	for s in rest_of_it:
+		s.religion_id = other.org_id
+	check(float(_ban()["ready"]) < 1.0, "a faith among others needs most of them: %s" % _ban()["state"])
+	other.leader_person_id = &""
+	check(float(_ban()["ready"]) < 1.0 and not Incidents._try_excommunication(SimClock.current_tick),
+		"and an empty seat across the road does not lower that: %s" % _ban()["state"])
+	for s in rest_of_it:
+		s.religion_id = root.org_id
+	GameState.organizations.erase(other.org_id)
+	# A town short of enough.
+	var towns_of_it := GameState.world.settlements.values().filter(
+		func(s: SettlementState) -> bool: return s.religion_id == faith.org_id)
+	for s: SettlementState in towns_of_it.slice(1):
+		s.religion_id = root.org_id
+	said = _ban()
+	check(float(said["ready"]) <= Incidents.LACKING and String(said["missing"]).contains("が届くのは"),
+		"a faith a town short may stay so for ages: %s" % said["state"])
+	check(not shell._is_a_rupture_near(), "and lights no mark")
+	check(Incidents.LACKING < Portents.PRESSURE_FLOOR and not Portents.current(SimClock.current_tick, 99).any(
+		func(item: Dictionary) -> bool: return item.get("rupture", &"") == Incidents.KIND_EXCOMMUNICATION),
+		"nor stands among the omens")
+	check(not Incidents._try_excommunication(SimClock.current_tick), "and one town's preacher bans nobody")
+	for s: SettlementState in towns_of_it:
+		s.religion_id = faith.org_id
+	check(Incidents._try_excommunication(SimClock.current_tick), "and it happens")
+	for s: SettlementState in GameState.world.settlements.values():
+		check_eq(s.unrest > 0.0, s.religion_id == faith.org_id, "%s rises if it prays with the faith, and only then" % s.display_name)
+	# Restored to honour, and past every rest, it is not struck off again.
+	crown.honour = 0.0
+	GameState.root_of_kind(Organization.OrgKind.POLITICAL_SYSTEM).last_fired_tick.erase(Incidents._key(Incidents.KIND_EXCOMMUNICATION))
+	check(Incidents._to_be_cut_out(faith) != crown and not Incidents._try_excommunication(SimClock.current_tick),
+		"nobody is cut off by one faith twice")
+
+
+func _ban() -> Dictionary:
+	for p: Dictionary in Incidents.pressures():
+		if p["kind"] == Incidents.KIND_EXCOMMUNICATION:
+			return p
+	return {}

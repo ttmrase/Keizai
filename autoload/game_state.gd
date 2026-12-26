@@ -149,7 +149,7 @@ func _settle_kind_index() -> void:
 ## They are most of who there is, and every system asks every season.
 func houses_due(tick: int) -> Array[Organization]:
 	_settle_kind_index()
-	return (_house_turns[posmod(-tick, _house_turns.size())] as Array[Organization]).duplicate()
+	return (_house_turns[Phase.turn_at(tick, _house_turns.size())] as Array[Organization]).duplicate()
 
 
 func active_organizations() -> Array[Organization]:

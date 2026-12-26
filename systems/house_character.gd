@@ -161,7 +161,7 @@ static func refresh_all(tick: int, due_only := false) -> void:
 
 static func _may_change(house: Organization, tick: int) -> bool:
 	var last := int(house.last_fired_tick.get(&"character", -999999))
-	return tick - last >= REDEFINE_REST + hash("%s:%d" % [house.org_id, last]) % REDEFINE_REST_SPREAD \
+	return tick - last >= REDEFINE_REST + Phase.wait_of("character:%s:%d" % [house.org_id, last], REDEFINE_REST_SPREAD) \
 		and not _changed_under_this_head(house)
 
 

@@ -1187,7 +1187,9 @@ func _moment(e: HistoryEvent) -> Control:
 		# A war, a rupture or a quarrel at court is what its line is about, not whoever
 		# ruled the country it came to or was behind it.
 		var focus: Variant = subject
-		if e.payload.get("war") is Dictionary:
+		if e.payload.get("battle") is Dictionary:
+			focus = {"tab": "incidents", "event": e.event_id, "war": StringName(String(e.payload["war_id"]))}
+		elif e.payload.get("war") is Dictionary:
 			focus = {"tab": "incidents", "event": e.event_id, "war": StringName(String(e.payload["war"].get("war_id", "")))}
 		elif e.event_type == HistoryEvent.EventType.CONFLICT_RESOLVED and e.payload.has("war_id"):
 			focus = {"tab": "incidents", "event": e.event_id, "war": StringName(String(e.payload["war_id"]))}

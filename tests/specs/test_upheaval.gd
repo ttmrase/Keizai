@@ -313,36 +313,56 @@ func _check_what_is_said_of_a_killing_is_what_happens() -> void:
 	Grudges._version += 1
 	GameState.world.global_unrest = 0.6
 
-	# Short of the bar by itself, and past it with the grudge that comes below.
-	hater.house_relations[seated.org_id] = Incidents.ASSASSIN_HOSTILITY + 0.1
+	# The worst enmity there is, of somebody who has done them no wrong.
+	hater.house_relations[seated.org_id] = -1.0
 	var said := _said_of_a_killing()
-	check(String(said["missing"]).contains(hater.short_name()) and float(said["ready"]) < 1.0,
+	check(String(said["missing"]).contains(hater.short_name()) and String(said["missing"]).contains("恨みはない"),
 		"dislike is not enough: %s" % said["state"])
+	check(float(said["ready"]) <= Incidents.LACKING, "nor reads as nearly so")
 	check(not Incidents._try_assassination(tick), "and nobody dies of it")
 
 	if unseated != null:
 		var other := seated if unseated == hater else hater
 		other.house_relations[unseated.org_id] = -0.95
+		_wrong(other, unseated, tick)
 		var land := unseated.held_settlement_ids
 		unseated.held_settlement_ids = [] as Array[StringName]
 		said = _said_of_a_killing()
-		check(String(said["missing"]).contains("座も所領も持たない") and float(said["ready"]) < 1.0,
+		check(float(said["ready"]) <= Incidents.LACKING,
 			"a house with neither office nor land has nobody worth it: %s" % said["state"])
+		check(String(said["missing"]).contains("座も所領も持たない"), "and that is what is said, not that nobody hates it")
 		check(not Incidents._try_assassination(tick), "and is left alone")
 		unseated.held_settlement_ids = land
 		other.house_relations.erase(unseated.org_id)
+		GameState.world.grudges = []
 
-	# The same dislike with something unforgiven under it.
-	var wrong := HistoryEvent.new()
-	wrong.tick = tick
-	Grudges._add(hater.org_id, seated.org_id, &"", &"", 1.0, wrong, "succession", "")
+	# Something unforgiven, and next to no enmity over it.
+	hater.house_relations[seated.org_id] = 0.4
+	_wrong(hater, seated, tick)
+	said = _said_of_a_killing()
+	check(String(said["missing"]).contains("刃を向けるほどではない"), "nor is a wrong alone: %s" % said["state"])
+	check(not Incidents._try_assassination(tick), "and nobody dies of that")
+	# It is seen coming, in a country with nothing else the matter with it.
+	GameState.world.global_unrest = 0.0
+	var before := -1.0
+	for step in 40:
+		hater.house_relations[seated.org_id] = 0.4 - step * 0.01
+		said = _said_of_a_killing()
+		check(float(said["ready"]) >= before, "the deeper the feud, the higher it reads")
+		before = float(said["ready"])
+	check(before >= 0.9 and before < 1.0, "and at the last step short of blood it says so: %s" % said["state"])
+	check(not Incidents._try_assassination(tick), "though nobody is dead yet")
+	hater.house_relations[seated.org_id] = -0.01
+	check_eq(_said_of_a_killing()["ready"], 1.0, "one more and it is ready, calm or not")
+	# And just deep enough, where it takes the country as well.
+	hater.house_relations[seated.org_id] = 0.05
 	GameState.world.global_unrest = 0.1
 	said = _said_of_a_killing()
-	check(String(said["missing"]).contains("世の不満"), "in a calm country it waits on the country: %s" % said["state"])
+	check(String(said["missing"]).contains("静かな世でも起きる"), "it names the other way there: %s" % said["state"])
+	check(String(said["missing"]).contains("世が静かすぎる"), "in a calm country it waits on the country: %s" % said["state"])
 	GameState.world.global_unrest = 0.6
 	said = _said_of_a_killing()
 	check(said["missing"] == "" and float(said["ready"]) >= 1.0, "then it is ready: %s" % said["state"])
-	check(float(said["pressure"]) < 1.0, "though feelings alone would not say so")
 	check(Incidents._try_assassination(tick), "and it happens")
 	# Afterwards: years while there are years, and never a year too many.
 	said = _said_of_a_killing()
@@ -362,6 +382,12 @@ func _check_what_is_said_of_a_killing_is_what_happens() -> void:
 			check(String(said["barred"]).contains("まもなく") if left <= 4
 				else String(said["barred"]).contains("あと%d年" % (left / 4)), "%d seasons left: %s" % [left, said["barred"]])
 	SimClock.current_tick = tick
+
+
+func _wrong(holder: Organization, target: Organization, tick: int) -> void:
+	var wrong := HistoryEvent.new()
+	wrong.tick = tick
+	Grudges._add(holder.org_id, target.org_id, &"", &"", 1.0, wrong, "succession", "")
 
 
 func _said_of_a_killing() -> Dictionary:

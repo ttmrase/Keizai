@@ -104,7 +104,7 @@ static func _consider(polity: Organization, tick: int) -> void:
 ## The first season in which this state's order could be overturned again.
 static func open_again(polity: Organization) -> int:
 	var last := int(polity.last_fired_tick.get(&"regime_shift", -999999))
-	return last + COOLDOWN_TICKS - hash("%s:%d" % [polity.org_id, last]) % COOLDOWN_SPREAD
+	return last + COOLDOWN_TICKS - Phase.wait_of("regime:%s:%d" % [polity.org_id, last], COOLDOWN_SPREAD)
 
 
 ## Whether this claim would end the state rather than rearrange it.

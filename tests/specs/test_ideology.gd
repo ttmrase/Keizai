@@ -50,10 +50,10 @@ func _hold(open: bool) -> void:
 func _run_held(world_seed: int, open: bool, years: int) -> Dictionary:
 	SimTestHarness.fresh_world(world_seed)
 	var argued := 0
-	# Every year, so a state founded in between is held too.
-	for year in years:
+	# Every season, so a state founded in between is held before anybody argues in it.
+	for season in years * SimConfig.TICKS_PER_YEAR:
 		_hold(open)
-		SimTestHarness.advance(SimConfig.TICKS_PER_YEAR)
+		SimTestHarness.advance(1)
 	for d in Doctrines.all():
 		if d.derivation != "governance" and d.model_ruler_id == &"":
 			argued += 1

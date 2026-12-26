@@ -44,7 +44,7 @@ static func step(tick: int) -> void:
 		# tick. Asking every house at once means that whenever the conditions are
 		# generally true, five families have the same crisis in the same season,
 		# which reads as a bug because it is one.
-		if (tick + absi(hash(house.org_id))) % CHECK_INTERVAL != 0:
+		if not Phase.due(house.org_id, tick, CHECK_INTERVAL):
 			continue
 		_try_unfit_heir(house, tick)
 

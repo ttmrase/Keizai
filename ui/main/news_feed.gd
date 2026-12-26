@@ -421,8 +421,10 @@ static func classify(e: HistoryEvent) -> Dictionary:
 					return _item(e, Weight.NOTABLE, "思想弾圧", Palette.DANGER, &"scroll", "lineage")
 				"state":
 					if String(e.payload.get("state", "")) == "faded":
-						return _item(e, Weight.NOTABLE, "思想の衰退", Palette.TEXT_MUTED, &"scroll",
+						var item := _item(e, Weight.NOTABLE, "思想の衰退", Palette.TEXT_MUTED, &"scroll",
 							"lineage")
+						item["subject"] = StringName(e.payload.get("doctrine_id", ""))
+						return item
 		HistoryEvent.EventType.INTRIGUE:
 			if String(e.payload.get("action", "")) == "resolve":
 				var outcome := String(e.payload.get("outcome", ""))

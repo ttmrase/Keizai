@@ -164,7 +164,7 @@ static func _may_move(house: Organization, tick: int) -> bool:
 ## bears.
 static func may_rise_from(house: Organization) -> int:
 	var last := int(house.last_fired_tick.get(RANKED, -999999))
-	return last + RISE_AFTER + hash("%s:%d" % [house.org_id, last]) % RISE_AFTER_SPREAD
+	return last + RISE_AFTER + Phase.wait_of("rise:%s:%d" % [house.org_id, last], RISE_AFTER_SPREAD)
 
 
 ## Whether a throne that goes by blood stands empty: whose house it left is not
@@ -180,8 +180,12 @@ static func _is_a_crown_waiting() -> bool:
 ## The families of the first day, and one that has just laid down a crown, are
 ## given the rank they stand at rather than made to climb to it from the bottom.
 static func _is_seated_afresh(house: Organization, tick: int) -> bool:
-	return tick == 0 or int(house.last_fired_tick.get(CROWNED, -999999)) \
-		> int(house.last_fired_tick.get(RANKED, -999999))
+	return tick == 0 or _has_no_title_yet(house)
+
+
+## Whether it has worn a crown since it was last given a title.
+static func _has_no_title_yet(house: Organization) -> bool:
+	return int(house.last_fired_tick.get(CROWNED, -999999)) > int(house.last_fired_tick.get(RANKED, -999999))
 
 
 static func _seat(house: Organization, peers: Array[Organization], tick: int) -> void:
@@ -627,7 +631,9 @@ static func is_royal(house: Organization) -> bool:
 static func title_of_house(house: Organization) -> String:
 	if house == null or house.kind != Organization.OrgKind.HOUSE:
 		return ""
-	if is_royal(house):
+	# One that has just laid a crown down, or lost the country with it, has no title
+	# until it is given one: it is still called what it was, not by the lowest there is.
+	if is_royal(house) or (house.is_noble() and _has_no_title_yet(house)):
 		return ROYAL_TITLE
 	return tier_name(house.rank_tier, house.standing)
 

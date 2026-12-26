@@ -226,15 +226,18 @@ func _has_a_quarrel_made_a_house() -> bool:
 
 
 ## Three hundred hard years, and as many more as it takes to see a house founded in
-## a quarrel, read for every name in them.
+## a quarrel, read for every name in them. There are worlds in which none ever is.
 func _a_history() -> void:
-	SimTestHarness.fresh_world(42)
-	GodPowerAPI.set_monster_spawn_rate(2.2)
-	SimTestHarness.advance(200 * SimConfig.TICKS_PER_YEAR)
-	GodPowerAPI.set_harvest_modifier(0.35)
-	SimTestHarness.advance(100 * SimConfig.TICKS_PER_YEAR)
-	while not _has_a_quarrel_made_a_house() and SimClock.year() < 600:
-		SimTestHarness.advance(50 * SimConfig.TICKS_PER_YEAR)
+	for world_seed in range(42, 47):
+		SimTestHarness.fresh_world(world_seed)
+		GodPowerAPI.set_monster_spawn_rate(2.2)
+		SimTestHarness.advance(200 * SimConfig.TICKS_PER_YEAR)
+		GodPowerAPI.set_harvest_modifier(0.35)
+		SimTestHarness.advance(100 * SimConfig.TICKS_PER_YEAR)
+		while not _has_a_quarrel_made_a_house() and SimClock.year() < 600:
+			SimTestHarness.advance(50 * SimConfig.TICKS_PER_YEAR)
+		if _has_a_quarrel_made_a_house():
+			break
 
 	var by_name := {}
 	var cited := 0
