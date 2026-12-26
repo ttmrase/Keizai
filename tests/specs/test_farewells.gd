@@ -95,7 +95,10 @@ func _they_read() -> void:
 		check(not text.contains("なお続いている") and not text.contains("なお根付いている"),
 			"what was so when a great was recognised is not said to be so still: %s" % text)
 		check(said.has("focus"), "each should lead somewhere")
-		check(not String(Farewells.line_of(farewell)["title"]).is_empty(), "and fit on a line")
+		# On the row there is room for some thirty letters of the name, and a few more under it.
+		var line := Farewells.line_of(farewell)
+		check(not String(line["title"]).is_empty() and String(line["title"]).length() <= 28 and String(line["text"]).length() <= 32,
+			"and fit on a line: %s／%s" % [line["title"], line["text"]])
 	check(Farewells.read({"kind": Farewells.PERSON, "event": &"gone", "subject": &"", "tick": 0}).is_empty(),
 		"an event that is not there reads as nothing")
 
@@ -206,8 +209,9 @@ func _what_they_did() -> void:
 		var said := Farewells.read({"kind": Farewells.PERSON, "event": e.event_id, "subject": p.person_id, "org": &"", "tick": e.tick,
 			"marked": false, "pauses": false, "fell": false})
 		check((said["facts"] as Array).has(["最期", end]), "it is on their card")
-		check(Farewells.line_of({"kind": Farewells.PERSON, "event": e.event_id, "subject": p.person_id, "tick": e.tick,
-			"marked": false})["text"].contains("　"), "and in the line of it")
+		var line := String(Farewells.line_of({"kind": Farewells.PERSON, "event": e.event_id, "subject": p.person_id, "tick": e.tick,
+			"marked": false})["text"])
+		check(line.contains({"beast": "魔物", "vigil": "疫病"}[cause]), "and in the line of it, for what it was: %s" % line)
 		if cause == "vigil":
 			check(end.contains(GameState.world.settlements[StringName(deed.payload["settlement_id"])].display_name), "among whose sick: %s" % end)
 			continue

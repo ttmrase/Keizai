@@ -10,7 +10,18 @@ extends RefCounted
 ##                          the next time, so that a change of wording is read in seconds
 
 
+const ANNALS := "user://tool_annals.cfg"
+
+
+## Worlds made by a tool unlock feats like any other; they go in a record of their
+## own, blank each time, never the player's. For every tool that makes a world.
+static func keep_own_annals() -> void:
+	Oracle.use_annals(ANNALS)
+	DirAccess.remove_absolute(ANNALS)
+
+
 static func live(args: Dictionary, flags: PackedStringArray) -> void:
+	keep_own_annals()
 	ContentRegistry.ensure_loaded()
 	var slot := int(args.get("keep", -1))
 	if slot >= 0 and SaveManager.has_save(slot) and SaveManager.load_game(slot):

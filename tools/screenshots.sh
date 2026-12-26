@@ -8,7 +8,8 @@
 # of its own ($KEIZAI_DATA, default /tmp/keizai-shots-data), so a second run
 # takes a minute instead of several, and nothing touches a game being played on
 # this machine. To start from a world somebody else already fast-forwarded, set
-# KEIZAI_SHOT_SEED to their $KEIZAI_DATA and it is copied in first.
+# KEIZAI_SHOT_SEED to their $KEIZAI_DATA and it is copied in first. Leaves with 1
+# if anything broke on the way, after printing what.
 set -u
 OUT="${1:?usage: tools/screenshots.sh OUTDIR [--seed=N] [--ticks=N]}"
 shift
@@ -28,6 +29,11 @@ XDG_DATA_HOME="$DATA" xvfb-run -a --server-args="-screen 0 720x1600x24" \
 	"$GODOT" --path . --resolution 720x1600 res://tools/Screenshot.tscn -- \
 	--phone --cache --out="$OUT" $ticks "$@" > "$OUT/screenshots.log" 2>&1
 status=$?
-grep -E "SCRIPT ERROR|Parse Error" -A4 "$OUT/screenshots.log" | head -40
+# A script error stops the part it happened in and nothing else, and Godot still
+# leaves with 0: whatever that part had yet to draw is simply missing.
+if grep -qE "SCRIPT ERROR|Parse Error" "$OUT/screenshots.log"; then
+	grep -E "SCRIPT ERROR|Parse Error" -A4 "$OUT/screenshots.log" | head -40
+	[ "$status" -ne 0 ] || status=1
+fi
 echo "$(ls "$OUT"/*.png 2>/dev/null | wc -l) screenshots in $OUT (log: $OUT/screenshots.log)"
 exit $status

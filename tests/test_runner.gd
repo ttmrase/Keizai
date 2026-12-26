@@ -49,9 +49,13 @@ func _ready() -> void:
 	if not only.is_empty():
 		var filtered: Array[String] = []
 		for path in paths:
-			if path.contains(only):
+			if path.get_file() == "test_%s.gd" % only:
 				filtered.append(path)
 		paths = filtered
+		if paths.is_empty():
+			print("  FAIL  %-34s there is no such spec" % only)
+			get_tree().quit(1)
+			return
 
 	var errors := ScriptErrors.new()
 	OS.add_logger(errors)
@@ -59,7 +63,9 @@ func _ready() -> void:
 	for path in paths:
 		errors.said.clear()
 		var script: GDScript = load(path)
-		if script == null:
+		# One that does not parse loads all the same, as a script nothing can be made of.
+		if script == null or not script.can_instantiate():
+			print("  FAIL  %-34s does not load" % path.get_file().get_basename())
 			all_failures.append("%s: failed to load" % path)
 			failed_specs += 1
 			continue

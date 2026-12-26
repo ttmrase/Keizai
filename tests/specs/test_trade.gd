@@ -113,10 +113,11 @@ func _check_food_moves() -> void:
 		check(sent >= 0.0 and came <= sent, "no more should arrive than was sent")
 		check_near(came, sent * SimConfig.FOOD_TRANSPORT_EFFICIENCY, 0.001, "some is lost on the way")
 	check(towns[0].food_stock >= kept - 0.001, "a town should never sell the bread it keeps for itself")
-	towns[0].food_stock = towns[0].granary()
-	towns[1].food_stock = towns[1].granary()
+	# One with bread to throw away beside one with room for a tenth of a season's.
+	towns[0].food_stock = towns[0].granary() * 4.0
+	towns[1].food_stock = towns[1].granary() - towns[1].food_use() * 0.1
 	Trade.step(4000)
-	check(towns[1].food_stock <= towns[1].granary() + 0.001, "nor be sent more than it can store")
+	check_near(towns[1].food_stock, towns[1].granary(), 0.001, "nor be sent more than it can store")
 
 
 func _check_goods_move() -> void:
@@ -147,8 +148,12 @@ func _check_what_shuts_a_road() -> void:
 	GameState.world.global_monster_threat_level = 0.3
 	var slowed := float(Trade.condition(road)["open"])
 	check(slowed < 1.0 and slowed > 0.0, "monsters slow the carts")
+	var short := road.duplicate()
+	short["length"] = SimConfig.TRADE_LONG_ROAD * 0.5
+	var watched := float(Trade.condition(short)["open"])
+	check(watched > slowed - 0.0001, "less on a short road")
 	towns[0].industry = Industry.FRONTIER
-	check(float(Trade.condition(road)["open"]) < slowed + 0.0001, "worst of all on the march")
+	check(float(Trade.condition(short)["open"]) < watched - 0.01, "worst of all on the march, however short")
 	GameState.world.global_monster_threat_level = 0.8
 	check_eq(Trade.condition(road)["cut"], Trade.MONSTERS, "and then stop them")
 	check_eq(Trade.condition(road)["food"], SimConfig.TRADE_FOOD_UNDER_ARMS, "but for a little bread under arms")

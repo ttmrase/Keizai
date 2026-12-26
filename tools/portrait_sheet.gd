@@ -37,6 +37,7 @@ func _ready() -> void:
 			_page = int(arg.split("=")[1])
 	get_window().content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	ContentRegistry.ensure_loaded()
+	ToolWorld.keep_own_annals()
 	if slot < 0 or not SaveManager.load_game(slot):
 		WorldGenerator.generate(world_seed)
 		SimClock.start(0)

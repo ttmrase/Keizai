@@ -12,6 +12,7 @@ var _seed := 20260908
 
 func _ready() -> void:
 	_parse_args()
+	ToolWorld.keep_own_annals()
 	print("=== Keizai diagnostic run: seed=%d ticks=%d ===\n" % [_seed, _ticks])
 
 	WorldGenerator.generate(_seed)

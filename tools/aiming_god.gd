@@ -19,10 +19,12 @@ extends Node
 ## --hardship multiplies what a regional calamity adds to unrest, for trying a
 ## balance before writing it into data/disasters.
 ##
-## Uses save slots 1 and 2: run it with a user:// directory of its own
-## (XDG_DATA_HOME).
+## Uses save slot 8 and deletes it when done: run it with a user:// directory of
+## its own (XDG_DATA_HOME) all the same.
 
-const SLOT := 1
+## No place on the player's shelf (SaveManager.SHELF_SLOTS), and not the one the
+## Trials and the screenshots use.
+const SLOT := 8
 const WAR_LIMIT_YEARS := 40
 const HARVESTS: Array[float] = [1.0, 0.75, 0.6]
 const RUIN: Array[StringName] = [&"drought", &"plague", &"monster_incursion", &"wildfire"]
@@ -75,6 +77,7 @@ func _ready() -> void:
 	if _only not in ["wars", "deeds"]:
 		for size in _sizes:
 			_measure_uprisings(size)
+	SaveManager.delete_save(SLOT)
 	get_tree().quit(0)
 
 

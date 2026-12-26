@@ -38,6 +38,7 @@ func _ready() -> void:
 		elif arg.begins_with("--only="):
 			_only = arg.split("=")[1]
 	ContentRegistry.ensure_loaded()
+	ToolWorld.keep_own_annals()
 	for part: Array in [["calamities", _calamities], ["struck", _struck], ["fallen", _fallen],
 			["siege", _siege], ["levers", _levers]]:
 		if _only == "" or _only == part[0]:

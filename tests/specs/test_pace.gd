@@ -502,6 +502,16 @@ func _check_the_year_has_no_day_of_reckoning() -> void:
 		if realm.reign_marks["ruler"] != "nobody":
 			marks.append(i)
 	check_eq(marks.size(), 4, "a seat is looked at once a year")
+	# And not on one day for everybody.
+	var seats := GameState.active_organizations().filter(func(org: Organization) -> bool: return Greatness._watched(org))
+	var seasons := {}
+	for i in Y:
+		for org: Organization in seats:
+			org.reign_marks["ruler"] = "nobody"
+		Greatness._watch_reigns(SimClock.current_tick + i)
+		seasons[i] = seats.filter(func(org: Organization) -> bool: return org.reign_marks["ruler"] != "nobody").size()
+	check_eq(seasons.values().reduce(func(sum: int, n: int) -> int: return sum + n, 0), seats.size(), "each of them once")
+	check((seasons.values().max() as int) < seats.size(), "and not all in one season: %s" % seasons)
 
 
 func _check_a_crown_raises_too() -> void:
@@ -620,7 +630,9 @@ func _check_a_rest_has_no_fixed_length() -> void:
 		var rest := Incidents.rest_over() - tick
 		check(rest <= Incidents.GLOBAL_COOLDOWN and rest > Incidents.GLOBAL_COOLDOWN - Incidents.GLOBAL_COOLDOWN_SPREAD,
 			"a country rests a generation from a rupture (%d seasons)" % rest)
-		check(Incidents.open_again(Incidents.KIND_UPRISING) >= Incidents.rest_over(), "and longer from another like it")
+		var like := Incidents.open_again(Incidents.KIND_UPRISING) - tick
+		check(like > rest and like > Incidents.KIND_COOLDOWN - Incidents.KIND_COOLDOWN_SPREAD and like <= Incidents.KIND_COOLDOWN,
+			"and longer from another like it (%d seasons)" % like)
 		rests[int(rest / Y)] = true
 	check_gt(float(rests.size()), 12.0, "a long one or a short one")
 	# What is foretold goes by the same calendar as what happens.

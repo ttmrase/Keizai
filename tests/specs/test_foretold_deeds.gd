@@ -54,6 +54,10 @@ func _notice(e: HistoryEvent) -> void:
 func _judge(tick: int) -> void:
 	for p in _live.duplicate():
 		var verdict := ProphecyBook.judge(p, tick)
+		# The standings are weighed before the season's deeds: like the Oracle, no
+		# giving up in the last season until it is over.
+		if verdict == ProphecyBook.Verdict.FAILED and tick == int(p["deadline"]):
+			continue
 		if verdict != ProphecyBook.Verdict.PENDING:
 			_live.erase(p)
 			p["fulfilled"] = verdict == ProphecyBook.Verdict.FULFILLED
@@ -425,7 +429,9 @@ func _nobody_after_it() -> void:
 	s.beast["last"] = tick - (Deeds.BEAST_FORGOTTEN_YEARS - ProphecyBook.HUNT_LEAST - 1) * YEAR
 	var late := _offer(ProphecyBook.HUNT)
 	check_eq(int(late["years"]), mini(int(hunt["years"]), ProphecyBook.HUNT_LEAST + 1), "no longer than it is spoken of")
-	check(int(late["reward"]) >= int(hunt["reward"]), "and priced by those years")
+	# As the odds are, the full term is no longer than the rumour lasts; if it were, less time would have to pay more.
+	check(int(late["reward"]) > int(hunt["reward"]) or late["reward"] == hunt["reward"] and late["years"] == hunt["years"],
+		"and priced by those years: %d for %d, %d for %d" % [late["reward"], late["years"], hunt["reward"], hunt["years"]])
 	check(ProphecyBook.progress(late, tick).contains("噂はあと%d年" % (ProphecyBook.HUNT_LEAST + 1)), "which the card tells")
 	s.beast["last"] = tick - (Deeds.BEAST_FORGOTTEN_YEARS - ProphecyBook.HUNT_LEAST + 1) * YEAR
 	check(_offer(ProphecyBook.HUNT).is_empty(), "one all but forgotten is not foretold")
@@ -519,9 +525,25 @@ func _told() -> void:
 
 
 func _feats() -> void:
-	for id: String in ["beast_slain", "named_work", "open_granary"]:
-		check(not Feats.find(id).is_empty(), "%s should be a feat" % id)
-	check(Oracle.is_unlocked("beast_slain"), "a beast brought down should be one witnessed")
+	var kept := Oracle.annals_path
+	Oracle.use_annals("user://test_foretold_annals.cfg")
+	DirAccess.remove_absolute(Oracle.annals_path)
+	var s := _a_beast()
+	var tick := SimClock.current_tick
+	var lord := GameState.get_current_leader(s.ruling_house_id)
+	var done := {
+		"beast_slain": func() -> void: Deeds._hunt(s, lord, s.beast, "slain", _sky(), tick),
+		"named_work": func() -> void: Deeds._record({"kind": "build", "settlement_id": String(s.id), "age": 40, "seat": "head",
+			"thing": "bridge", "material": "wood", "landmark": "甲橋"}, s, lord, &"", tick),
+		"open_granary": func() -> void: Deeds._record({"kind": "open", "settlement_id": String(s.id), "age": 40, "seat": "head",
+			"trouble": "famine"}, s, lord, &"", tick),
+	}
+	for id: String in done:
+		check(not Feats.find(id).is_empty() and not Oracle.is_unlocked(id), "%s should be a feat, not yet witnessed" % id)
+		(done[id] as Callable).call()
+		check(Oracle.is_unlocked(id), "and %s one witnessed once it is done" % id)
+	DirAccess.remove_absolute(Oracle.annals_path)
+	Oracle.use_annals(kept)
 
 
 func _saved() -> void:
@@ -545,3 +567,29 @@ func _saved() -> void:
 	SimTestHarness.advance(200)
 	check(var_to_bytes(Oracle.to_dict()) == straight, "and end as it would have")
 	check(Oracle.prophecies.is_empty(), "within its years")
+	_from_before_deeds()
+
+
+## What a save from before there were deeds has of the oracle: a prophecy with only
+## what they had then, no run, no dials seen.
+func _from_before_deeds() -> void:
+	SimTestHarness.fresh_world(42)
+	SimTestHarness.advance(80)
+	var p := ProphecyBook._make(ProphecyBook.INCIDENT, String(Incidents.KIND_UPRISING), "", 0.0, SimClock.current_tick,
+		10, 50, "10年のうちに、民が蜂起する", "")
+	p["state"] = "active"
+	p["id"] = 3
+	var old := Oracle.to_dict()
+	for key: String in ["chain", "dials_seen"]:
+		old.erase(key)
+	old["prophecies"] = [p]
+	old["record"] = []
+	Oracle.from_dict(JSON.parse_string(JSON.stringify(old)))
+	check_eq(Oracle.prophecies.size(), 1, "one spoken before there were deeds should be there")
+	SimTestHarness.advance(10 * YEAR - 1)
+	check_eq(Oracle.prophecies.size() + Oracle.record.size(), 1, "and carry on")
+	SimTestHarness.advance(2)
+	check(Oracle.prophecies.is_empty() and Oracle.record.size() == 1, "to the end of its years")
+	var told: Dictionary = Oracle.record.back()
+	check(int(told["id"]) == 3 and String(told["state"]) in ["fulfilled", "failed"], "and be judged: %s" % told["state"])
+	check(not ProphecyTale.lines(told).is_empty(), "with a story to read")

@@ -139,6 +139,51 @@ const FORBIDDEN := [
 	".held_settlement_ids.erase(",
 	".held_settlement_ids.clear(",
 	"\"escheat\": true",
+	# The ruptures, and what follows a fall, come when the country is ripe for them.
+	"Incidents.consider_all(",
+	"Incidents._try_",
+	"Incidents._record(",
+	"RegimeShift.force_overturn(",
+	"RegimeShift._",
+	"CivilWar._",
+	# Not all of Aftermath: what became of somebody is read by its label.
+	"Aftermath.settle_",
+	"Aftermath._",
+	# What a house is worth, whom it answers to and what it believes.
+	"PowerCalculator.recalculate_all(",
+	"PowerCalculator.calculate(",
+	"PowerCalculator._",
+	"Religion.refresh_all(",
+	"Religion._",
+	"Honours._",
+	"Retainers._",
+	"HouseCharacter.refresh_all(",
+	"HousePartition.step(",
+	"HousePartition.try_",
+	"HouseRelations.refresh_all(",
+	"SocialTies.refresh_all(",
+	"PolityFormEvaluator.refresh_all(",
+	"PoliticalSystemGenerator.drift_all(",
+	".merits.append(",
+	".merits.clear(",
+	".merits.erase(",
+	"_apply_deed(",
+	# The clock, the season's reckoning and the world's dice are the world's.
+	"GameState.step_resources(",
+	"GameState.from_dict(",
+	"GameState.reset(",
+	"SimClock.advance_n_ticks_instant(",
+	"RngService.stream(",
+	"world.set(",
+]
+
+## What the world keeps count of, and the dials: read anywhere, written — by any of
+## =, += and the rest, or by set() — by the simulation, and the dials through
+## GodPowerAPI alone.
+const KEPT_BY_THE_WORLD := [
+	"unrest", "population", "wealth", "food_stock", "loyalty", "honour", "rank_tier", "standing",
+	"power_score", "legitimacy", "member_count", "dignity", "leader_person_id", "ideology", "merits",
+	"monster_spawn_rate", "harvest_rate_modifier", "ore_supply_rate", "wood_supply_rate",
 ]
 
 ## Anything on GodPowerAPI naming one of these would be a way to command society
@@ -150,6 +195,7 @@ const FORBIDDEN_API_TERMS := [
 
 
 func run() -> void:
+	_check_a_write_is_known_for_one()
 	_check_ui_never_writes_simulation_state()
 	_check_oracle_never_writes_simulation_state()
 	_check_god_powers_take_no_political_target()
@@ -178,6 +224,27 @@ func _check_land_passes_only_on_the_record() -> void:
 	check_gt(float(applied), 0.0, "the entries that pass land on should be found")
 
 
+## The lines of a script that write to something the world keeps.
+func _writes_in(text: String) -> Array[String]:
+	var names := "(?:%s)" % "|".join(PackedStringArray(KEPT_BY_THE_WORLD))
+	var write := RegEx.create_from_string("\\.%s\\s*[-+*/%%]?=[^=]|\\.set(?:_deferred)?\\(\\s*&?[\"']%s[\"']" % [names, names])
+	var out: Array[String] = []
+	for line in text.split("\n"):
+		if write.search(line.get_slice("#", 0) + " ") != null:
+			out.append(line.strip_edges())
+	return out
+
+
+## The pattern itself: what is a write to it, and what is only a reading.
+func _check_a_write_is_known_for_one() -> void:
+	for line: String in ["town.unrest = 1.0", "town.population *= 0.5", "s.unrest += 0.5", "house.set(\"power_score\", 9.0)",
+			"world.set(&\"harvest_rate_modifier\", 0.0)", "house.standing = Organization.Standing.NOBLE",
+			"town.wealth %= 2.0", "town.set('unrest', 0.0)"]:
+		check_eq(_writes_in(line).size(), 1, "this writes to the world: %s" % line)
+	for line: String in ["if town.unrest == 1.0:", "x = town.population", "if s.wealth >= 3.0 and s.unrest <= 1.0:", "# s.unrest = 1.0"]:
+		check(_writes_in(line).is_empty(), "this only reads it: %s" % line)
+
+
 func _check_ui_never_writes_simulation_state() -> void:
 	var scripts := _gd_files(UI_DIR)
 	check_gt(float(scripts.size()), 0.0, "there should be UI scripts to scan")
@@ -186,6 +253,7 @@ func _check_ui_never_writes_simulation_state() -> void:
 		for needle in FORBIDDEN:
 			check(not text.contains(needle),
 				"%s contains '%s' — screens must not write simulation state" % [path, needle])
+		check_eq(_writes_in(text), [] as Array[String], "%s writes what the world keeps" % path)
 
 
 ## The oracle and what it reads from — prophecies, feats, the history book —
@@ -195,6 +263,7 @@ func _check_ui_never_writes_simulation_state() -> void:
 func _check_oracle_never_writes_simulation_state() -> void:
 	var scripts := _gd_files("res://game")
 	scripts.append("res://autoload/oracle.gd")
+	scripts.append("res://autoload/watchlist.gd")
 	check_gt(float(scripts.size()), 3.0, "there should be oracle scripts to scan")
 	for path in scripts:
 		var text := FileAccess.get_file_as_string(path)
@@ -202,6 +271,7 @@ func _check_oracle_never_writes_simulation_state() -> void:
 		for needle in FORBIDDEN:
 			check(not text.contains(needle),
 				"%s contains '%s' — the oracle must not write simulation state" % [path, needle])
+		check_eq(_writes_in(text), [] as Array[String], "%s writes what the world keeps" % path)
 
 
 ## Watching somebody helps nobody and harms nobody. No rule may so much as ask who

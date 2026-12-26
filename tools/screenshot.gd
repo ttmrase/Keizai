@@ -339,9 +339,16 @@ func _ready() -> void:
 	await _capture_sheets(shell)
 	await _capture_watch(shell)
 	await _capture_war(shell)
+	# While it is still the usual world: 交易 makes one of its own.
+	await _capture_land(shell)
 	await _capture_economy(shell)
 	await _capture_deeds(shell)
 	await _capture_worlds(shell, frame, margins)
+	# Last, for it runs the usual world on by a hundred and fifty years.
+	_run_world()
+	SimClock.set_time_scale(0.0)
+	_foretell()
+	await _capture_told(shell)
 
 	print("captured to %s" % _out_dir)
 	get_tree().quit(0)
@@ -827,7 +834,7 @@ func _capture_land(shell: Control) -> void:
 				> LandRecord.lords_of(place).filter(func(l: Dictionary) -> bool: return l["how"] == "escheat").size():
 			place = id
 	shell._screens["map"]._open_town(place, RegionSheet.Height.FULL)
-	sheet._all_lords = true
+	sheet._unfolded = ["lords"] as Array[String]
 	sheet._stale = true
 	sheet.refresh()
 	for i in 4:
@@ -1988,7 +1995,19 @@ func _settle() -> void:
 		await get_tree().process_frame
 
 
+## The strip of portents turns over by the clock on the wall and fades as it does:
+## held on the first of them, so that two runs draw the same one, and draw it whole.
+func _still_the_portents() -> void:
+	for strip: PortentStrip in get_tree().root.find_children("*", "PortentStrip", true, false):
+		if not strip.is_processing():
+			continue
+		strip.set_process(false)
+		strip._index = 0
+		strip.hold_still()
+
+
 func _capture(path: String) -> void:
+	_still_the_portents()
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
 	image.save_png(path)

@@ -25,6 +25,7 @@ func _ready() -> void:
 		var parts := arg.trim_prefix("--").split("=")
 		if parts.size() == 2 and _args.has(parts[0]):
 			_args[parts[0]] = int(parts[1])
+	ToolWorld.keep_own_annals()
 	if flags.has("--stops"):
 		for followed: bool in [false, true]:
 			_count_stops(flags, followed)

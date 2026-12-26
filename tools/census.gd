@@ -78,6 +78,7 @@ func _ready() -> void:
 		elif arg == "--pace":
 			_pace = CensusPace.new()
 	ContentRegistry.ensure_loaded()
+	ToolWorld.keep_own_annals()
 	var total_ms := 0
 	var total_ticks := 0
 	for world_seed in _seeds:

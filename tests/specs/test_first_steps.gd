@@ -42,9 +42,17 @@ func _letters_can_be_read() -> void:
 	var sizes := RegEx.create_from_string("font_size\\\"?\\s*[,=]\\s*(\\d+)")
 	var called := RegEx.create_from_string("Palette\\.label\\([^\\n]*?,\\s*(\\d+)\\s*,")
 	var dim := RegEx.create_from_string("(label\\([^\\n]*|font_color\\\",\\s*)Palette\\.TEXT_DIM\\b(?!\\.lightened)")
+	# The size a string is drawn at comes after how it is aligned and how wide it may be.
+	var drawn := RegEx.create_from_string("HORIZONTAL_ALIGNMENT_\\w+,\\s*[^,\\n]+,\\s*(\\d+)\\s*[,)]")
+	var less := RegEx.create_from_string("\\b(FONT_CAPTION|FONT_BODY|FONT_TITLE|FONT_HEAD)\\s*-\\s*(\\d+)")
+	var named := {"FONT_CAPTION": Palette.FONT_CAPTION, "FONT_BODY": Palette.FONT_BODY,
+		"FONT_TITLE": Palette.FONT_TITLE, "FONT_HEAD": Palette.FONT_HEAD}
 	for path in _files("res://ui"):
 		var source := FileAccess.get_file_as_string(path)
-		for pattern: RegEx in [sizes, called]:
+		for found in less.search_all(source):
+			var left := int(named[found.get_string(1)]) - int(found.get_string(2))
+			check(left >= SMALLEST, "%s: letters of %s, which is %d" % [path, found.get_string(), left])
+		for pattern: RegEx in [sizes, called, drawn]:
 			for found in pattern.search_all(source):
 				check(int(found.get_string(1)) >= SMALLEST, "%s: letters of %s" % [path, found.get_string(1)])
 		for found in dim.search_all(source):
@@ -52,10 +60,12 @@ func _letters_can_be_read() -> void:
 			check(found.get_string().contains("›"), "%s: words too dim to read: %s" % [path, found.get_string()])
 
 
-## Whatever decides a number may change it: the help reads it from there.
+## Whatever decides a number may change it: the help reads it from there. A limit in
+## kanji is one too (「五つまで」); 一つずつ and 四つの理 are only words.
 func _no_number_is_written_out() -> void:
-	var digits := RegEx.create_from_string("[0-9０-９]|[半一二三四五六七八九十百千数]+(年|世紀|割)")
-	var written := RegEx.create_from_string("\"(?:text|title|body)\": \"([^\"]*)\"")
+	var digits := RegEx.create_from_string("[0-9０-９]|[半一二三四五六七八九十百千数]+(年|世紀|割|(つ|人|家|度|回|倍)まで)")
+	# Everything in quotation marks with a word of Japanese in it.
+	var written := RegEx.create_from_string("\"([^\"\\n]*[ぁ-んァ-ヶ一-龠][^\"\\n]*)\"")
 	for path: String in ["res://ui/widgets/help_sheet.gd", "res://ui/main/guide.gd"]:
 		var lines := written.search_all(FileAccess.get_file_as_string(path))
 		check_gt(float(lines.size()), 5.0, "%s should have something to say" % path)

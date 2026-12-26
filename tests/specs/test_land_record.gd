@@ -83,6 +83,16 @@ static func _is_escheat(e: HistoryEvent) -> bool:
 	return bool(e.payload.get("escheat", false))
 
 
+## How an entry says a place changed hands, read off the entry.
+static func _how_it_says(e: HistoryEvent) -> String:
+	if e.event_type == HistoryEvent.EventType.FOUNDING:
+		return "founding"
+	for given: String in ["estate", "escheat"]:
+		if bool(e.payload.get(given, false)):
+			return given
+	return String(e.payload.get("reason", ""))
+
+
 ## The same houses in the same order, each within one reckoning of the day it was.
 static func _is_the_same_by_the_old_reckoning(told: Array, real: Array) -> bool:
 	if told.size() != real.size():
@@ -98,6 +108,13 @@ static func _is_the_same_by_the_old_reckoning(told: Array, real: Array) -> bool:
 func _check_told(world: String, written: bool) -> int:
 	var given := 0
 	_untold = 0
+	var place_in := {}
+	var changed_heads := {}
+	for i in HistoryLog.backbone.size():
+		var e := HistoryLog.backbone[i]
+		place_in[e.event_id] = i
+		if e.event_type == HistoryEvent.EventType.SUCCESSION:
+			(changed_heads.get_or_add(e.subject_org_id, []) as Array).append(i)
 	for id: StringName in GameState.world.settlements:
 		var where := "%s, %s" % [world, _at(id).display_name]
 		var lords := LandRecord.lords_of(id)
@@ -124,6 +141,12 @@ func _check_told(world: String, written: bool) -> int:
 				var e := HistoryLog.find_event(lord["event"])
 				check(e != null and e.tick == lord["tick"] and e.subject_org_id == lord["house"],
 					"%s: and told in an entry of that season" % where)
+				check_eq(lord["how"], _how_it_says(e), "%s: as that entry has it" % where)
+				# The first of them, and everybody who followed until the next house came.
+				var gone: int = place_in[lords[i + 1]["event"]] if i + 1 < lords.size() else HistoryLog.backbone.size()
+				var heads := (changed_heads.get(lord["house"], []) as Array).filter(func(at: int) -> bool:
+					return at > int(place_in[lord["event"]]) and at < gone).size() + 1
+				check_eq(lord["heads"], heads, "%s: under so many heads of %s" % [where, lord["house"]])
 			var line := RegionSheet.lord_line(lord, lord == lords.back())
 			_check_years(line)
 			check(not line.is_empty() and not line.contains("-") and not line.contains("記録なし"), "and reads: %s" % line)

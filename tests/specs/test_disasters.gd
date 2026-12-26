@@ -23,7 +23,9 @@ func _check_drought_applies_and_expires() -> void:
 	check(GameState.world.global_harvest_modifier < normal * 0.75,
 		"a drought at full intensity should sharply cut the harvest")
 
-	SimTestHarness.advance(def.duration_ticks)
+	SimTestHarness.advance(def.duration_ticks - int(def.duration_ticks * 0.5) - 1)
+	check_eq(GameState.world.active_disasters.size(), 1, "it should last as long as it says")
+	SimTestHarness.advance(1)
 	check_eq(GameState.world.active_disasters.size(), 0,
 		"the drought should have expired once its duration elapsed")
 	check_near(GameState.world.global_harvest_modifier, normal, 0.001,
@@ -39,8 +41,8 @@ func _check_disaster_is_chronicled() -> void:
 	var recent := HistoryLog.recent(1)
 	check_eq(recent[0].event_type, HistoryEvent.EventType.DISASTER_OCCURRED,
 		"the recorded event should be a disaster")
-	check(not recent[0].description.is_empty(),
-		"the chronicle entry should have readable text, not a blank line")
+	check(recent[0].description.contains("世界") and not recent[0].description.contains("{"),
+		"the chronicle entry should say where, with no slot left open: %s" % recent[0].description)
 
 	check(GodPowerAPI.trigger_disaster(&"no_such_disaster", &"", 1.0) == null,
 		"an unknown disaster id should be refused rather than half-applied")

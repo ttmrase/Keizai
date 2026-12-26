@@ -151,6 +151,7 @@ func _walk(tab: String, set_up: Callable, where: Callable) -> void:
 		for key: String in wanted:
 			if not key in ["stage", "chip", "tab"]:
 				check_eq(String(target.get(key, "")), String(wanted[key]), "%s: '%s' leads to the %s it shows" % [tab, words, key])
+		check(_is_the_place(target, words), "%s: '%s' leads to the place it names (%s)" % [tab, words, target])
 		if wanted.is_empty():
 			check(_is_spoken_of(target, words), "%s: '%s' says where it leads (%s)" % [tab, words, target])
 		var from: Dictionary = _shell._here()
@@ -220,6 +221,13 @@ func _is_spoken_of(target: Dictionary, words: String) -> bool:
 			or BY_READING.any(func(word: String) -> bool: return words.contains(word))
 	var doctrine := Doctrines.get_doctrine(StringName(target.get("doctrine", "")))
 	return doctrine == null or words.contains(doctrine.name)
+
+
+## Whether a link that opens a town, and has the name of one on it, has that one's.
+func _is_the_place(target: Dictionary, words: String) -> bool:
+	var place: SettlementState = GameState.world.settlements.get(StringName(target.get("settlement", "")))
+	return place == null or words.contains(place.display_name) \
+		or not GameState.world.settlements.values().any(func(s: SettlementState) -> bool: return words.contains(s.display_name))
 
 
 ## Links that are about a state of things rather than about whoever they open.
@@ -1001,6 +1009,8 @@ func _from_a_story() -> void:
 		if wanted.has("event"):
 			check_eq(_shell.current_tab(), "chronicle", "'%s' opens in the chronicle" % words)
 			check_eq(String(here.get("event", "")), String(wanted["event"]), "at its article")
+			var article := HistoryLog.find_event(StringName(here.get("event", "")))
+			check(article != null and words.contains(ChronicleText.year(article.tick)), "'%s': of the year it says" % words)
 		else:
 			check(_shell.current_tab() == "lineage" and _is_spoken_of(here, words), "'%s' leads to them (%s)" % [words, here])
 		_walked.get_or_add("saga", {})["chronicle:event" if wanted.has("event") else _sort_of(here)] = true

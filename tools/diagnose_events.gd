@@ -4,6 +4,7 @@ extends Node
 
 func _ready() -> void:
 	ContentRegistry.ensure_loaded()
+	ToolWorld.keep_own_annals()
 	for world_seed in [4101, 4102]:
 		WorldGenerator.generate(world_seed)
 		SimClock.start(0)

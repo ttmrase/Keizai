@@ -246,11 +246,15 @@ func _check_saves() -> void:
 	s.reach = 0.25
 	s.peak = 1234.5
 	var saved := s.to_dict()
-	check_eq(SettlementState.from_dict(saved).to_dict(), saved, "the ground should survive a save")
+	var again := SettlementState.from_dict(saved)
+	check_eq(again.to_dict(), saved, "the ground should survive a save")
+	# Against the town itself: what is not written down is missing from both of those.
 	for key: String in ["terrain", "fertility", "ore_vein", "timber", "capacity", "reach", "peak"]:
+		check_eq(again.get(key), s.get(key), "with its %s" % key)
 		saved.erase(key)
 	var old := SettlementState.from_dict(saved)
-	check_eq(old.fertility, 1.0, "a town saved before places differed yields what it did")
+	for key: String in ["fertility", "ore_vein", "timber"]:
+		check_eq(old.get(key), 1.0, "a town saved before places differed yields what it did: %s" % key)
 	check_near(old.land_feeds(), 3000.0, 0.001, "and carries as many people as it did")
 	check_eq(old.terrain_label(), "", "and is not said to stand on ground nobody dealt it")
 	check_eq(old.reach, 1.0, "with its roads open")
