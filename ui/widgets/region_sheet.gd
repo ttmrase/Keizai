@@ -847,7 +847,9 @@ func _beast_row(beast: Dictionary) -> Control:
 	var fell := (beast["fell"] as Array).size()
 	return _standing_row(&"beast", Palette.DANGER.lightened(0.15), String(beast["name"]), "%sから荒らしている%s" % [
 		ChronicleText.year(int(beast["since"])), "。挑んだ%d人が戻らない" % fell if fell > 0 else ""],
-		{"tab": "chronicle", "event": StringName(beast["event"]), "settlement": settlement_id})
+		# (A beast written down before its tale was kept has nothing to open.)
+		{"tab": "chronicle", "event": StringName(beast["event"]), "settlement": settlement_id}
+			if String(beast.get("event", "")) != "" else {})
 
 
 ## Somebody who went after it and did not come back.

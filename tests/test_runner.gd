@@ -12,6 +12,18 @@ const SPEC_DIR := "res://tests/specs"
 const TEST_ANNALS := "user://annals_test.cfg"
 
 
+## A script error inside an awaited helper stops that helper and lets the spec
+## carry on to finish(), so whatever it had yet to check would pass for checked.
+## Every script error while a spec runs is therefore a failure of that spec.
+class ScriptErrors extends Logger:
+	var said: Array[String] = []
+
+	func _log_error(_function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ErrorType.ERROR_TYPE_SCRIPT:
+			said.append("%s:%d %s" % [file, line, rationale if not rationale.is_empty() else code])
+
+
 func _ready() -> void:
 	# Worlds made here unlock feats like any other; they go in a record of their
 	# own, never the player's.
@@ -41,8 +53,11 @@ func _ready() -> void:
 				filtered.append(path)
 		paths = filtered
 
+	var errors := ScriptErrors.new()
+	OS.add_logger(errors)
 	print("running %d specs" % paths.size())
 	for path in paths:
+		errors.said.clear()
 		var script: GDScript = load(path)
 		if script == null:
 			all_failures.append("%s: failed to load" % path)
@@ -54,6 +69,10 @@ func _ready() -> void:
 		total_checks += spec.checks
 		if not spec.completed:
 			spec.failures.append("spec did not reach finish() — it aborted partway through")
+		for error: String in errors.said.slice(0, 8):
+			var line := "script error: %s" % error
+			if not spec.failures.has(line):
+				spec.failures.append(line)
 		if spec.failures.is_empty():
 			print("  PASS  %-34s %d checks" % [spec.spec_name(), spec.checks])
 		else:

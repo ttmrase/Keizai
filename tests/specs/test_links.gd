@@ -658,7 +658,7 @@ func _from_the_map() -> void:
 	for id: StringName in [_a_storied_place(), GameState.world.settlements.keys()[0]]:
 		var opened := func() -> void:
 			await _on_tab("map", {"settlement": id, "height": RegionSheet.Height.FULL}).call()
-			sheet._all_lords = true
+			sheet._unfolded = ["events", "lords", "losses"] as Array[String]
 			sheet._stale = true
 			sheet.refresh()
 		await opened.call()
@@ -865,8 +865,12 @@ func _walk_over(kind: String, open: Callable) -> void:
 	print("      %s: %d links" % [kind, count])
 
 
-## The pill of what is on the page already.
+## The pill of what is on the page already, or of how a switch already stands.
 func _is_chosen(kind: String, words: String) -> bool:
+	if kind == "heard:watched":
+		for entry: Array in WatchSheet.RULERS:
+			if entry[1] == words and entry[0] == Watching.rulers_choice():
+				return true
 	return kind == "heard:memory" and words == WatchSheet.KINDS[0][1]
 
 

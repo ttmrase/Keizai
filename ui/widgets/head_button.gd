@@ -38,7 +38,9 @@ var dot := false:
 static func make(shown: StringName, called: String) -> HeadButton:
 	var button := HeadButton.new()
 	button.mark = shown
-	button.name = called
+	# (A node may not be given an empty name; one made only to be looked at has none.)
+	if called != "":
+		button.name = called
 	button.tooltip_text = called
 	return button
 
