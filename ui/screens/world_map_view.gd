@@ -822,7 +822,7 @@ func _lay_out() -> void:
 	var roads: Array[Dictionary] = []
 	for road: Dictionary in now[2]:
 		roads.append(road.duplicate())
-	_layout = MapLayout.of(facts, roads, now[0], _canvas.get_theme_default_font())
+	_layout = MapLayout.of(facts, roads, now[0], _canvas.get_theme_default_font(), _land_bounds())
 
 
 func _what_stands() -> Array:

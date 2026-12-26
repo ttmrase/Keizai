@@ -550,7 +550,18 @@ func _check_readers() -> void:
 	for year in 400:
 		if _town(2).landmarks.is_empty():
 			Deeds._build(_town(2), SimClock.current_tick)
-	check(ChroniclePage.is_turning(_deeds("build").back()), "and so is a landmark")
+	var first: HistoryEvent = _deeds("build").back()
+	check(ChroniclePage.is_turning(first), "and so is the first landmark a town ever had")
+	for year in 4000:
+		if _town(2).landmarks.size() < 2:
+			other.deeds.clear()
+			_town(2).last_deeds.clear()
+			Deeds._build(_town(2), SimClock.current_tick)
+	var second: HistoryEvent = _deeds("build").back()
+	check(second != first and NewsFeed.classify(second)["label"] == "普請", "the next is news")
+	check(not ChroniclePage.is_turning(second), "but no turning point")
+	_town(2).landmarks.pop_front()
+	check(ChroniclePage.is_turning(first) and not ChroniclePage.is_turning(second), "though the first no longer stands")
 	check(Biography.epithet_word(other.person_id) in ["橋を架けた", "堤を築いた", "塔を建てた"], "whose builder is known by it")
 	Deeds._harm(_town(3), {}, _sky(), SimClock.current_tick, RngService.stream(&"deeds"))
 	var harm: HistoryEvent = _deeds("harm").back()

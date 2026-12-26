@@ -84,6 +84,7 @@ static func forget() -> void:
 	LandRecord._told = {}
 	Timeline._cursor = RecordCursor.new()
 	Timeline._facts = {}
+	NewsFeed._first_works = {}
 	ChroniclePage._turning_cursor = RecordCursor.new()
 	ChroniclePage._turning = []
 	PowerHistory.clear()

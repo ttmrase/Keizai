@@ -78,9 +78,11 @@ func _ready() -> void:
 
 
 ## The first layout happens before the control has been given a size, so framing
-## it then would divide by nothing. Re-frame once a real size arrives.
+## it then would divide by nothing. Re-frame once a real size arrives — and again
+## when that settles, for as long as the reader has not moved the chart: what missed
+## fitting by a hair in the first may fit in the second.
 func _on_resized() -> void:
-	if _needs_framing and not _focus_active:
+	if not _focus_active and (_needs_framing or _is_as_opened()):
 		frame_opening()
 
 
@@ -1230,6 +1232,8 @@ const READABLE_ZOOM := 0.9
 ## Where a chart opens when it is too large to be seen whole: the middle, a
 ## little low, because what lies above somebody is their history.
 const OPENING_ANCHOR := 0.62
+## What is left clear above the first row.
+const TOP_MARGIN := 28.0
 
 ## Whoever the chart should open on, set by the screen: the present ruler, the
 ## strongest family. A chart six centuries deep has no useful middle.
@@ -1263,8 +1267,7 @@ func rebuild_in_place() -> void:
 		return
 	if is_kin_focus():
 		_gather_kin()
-	if _needs_framing or _positions.is_empty() or (not _focus_active
-			and _opened_at == Transform2D(0.0, Vector2.ONE * view_zoom, 0.0, view_offset)):
+	if _needs_framing or _positions.is_empty() or (not _focus_active and _is_as_opened()):
 		rebuild()
 		if not _focus_active:
 			frame_opening()
@@ -1285,15 +1288,22 @@ func rebuild_in_place() -> void:
 		frame_opening()
 
 
-## Slides the view so there is no empty margin on a side where there is chart.
+## Whether the chart stands where it was opened, untouched since.
+func _is_as_opened() -> bool:
+	return _opened_at == Transform2D(0.0, Vector2.ONE * view_zoom, 0.0, view_offset)
+
+
+## Slides the view so there is no empty margin on a side where there is chart, nor
+## ever one above it: a chart no taller than the screen is read from its top.
 func _keep_chart_in_view() -> void:
 	var from := to_screen(_bounds.position)
 	var to := to_screen(_bounds.end)
-	if to.y - from.y > size.y:
-		if to.y < size.y - 48.0:
-			view_offset.y += size.y - 48.0 - to.y
-		elif from.y > 28.0:
-			view_offset.y += 28.0 - from.y
+	if to.y - from.y <= size.y - TOP_MARGIN:
+		view_offset.y += TOP_MARGIN - from.y
+	elif to.y < size.y - 48.0:
+		view_offset.y += size.y - 48.0 - to.y
+	elif from.y > TOP_MARGIN:
+		view_offset.y += TOP_MARGIN - from.y
 	if to.x - from.x > size.x:
 		if to.x < size.x - 20.0:
 			view_offset.x += size.x - 20.0 - to.x
@@ -1344,7 +1354,7 @@ func frame_all() -> void:
 	var scaled := _bounds.size * view_zoom
 	# Trees grow downward from their origin, so pin the top rather than centring
 	# vertically and leaving the roots floating in the middle of the screen.
-	view_offset = Vector2((size.x - scaled.x) * 0.5, 28.0) - _bounds.position * view_zoom
+	view_offset = Vector2((size.x - scaled.x) * 0.5, TOP_MARGIN) - _bounds.position * view_zoom
 	_needs_framing = false
 	queue_redraw()
 

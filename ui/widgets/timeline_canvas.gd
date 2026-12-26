@@ -665,12 +665,13 @@ func _draw_graph() -> void:
 
 	draw_string(font, Vector2(PAD, top + 24), series["label"], HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_BODY,
 		Palette.TEXT)
-	if _read_at < 0:
+	if _read_at >= 0:
+		_draw_reading(points, plot, high, top)
+	elif not points.is_empty():
+		# Before anything has been counted there is no scale to give.
 		var scale := "上端 %s" % spell(series, high)
 		draw_string(font, Vector2(size.x - PAD - _width_of(scale, Palette.FONT_CAPTION), top + 24), scale,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_CAPTION, Palette.TEXT_MUTED)
-	else:
-		_draw_reading(points, plot, high, top)
 
 
 func _draw_line_of(points: Array[Vector2], plot: Rect2, high: float) -> void:

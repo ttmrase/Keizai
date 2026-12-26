@@ -30,6 +30,7 @@ func run_in_tree(host: Node) -> void:
 
 	await _worlds_of_every_size()
 	await _nothing_over_anything()
+	await _the_longest_name()
 	await _open_and_read()
 	await _call_down()
 	await _ends_in_its_season()
@@ -128,6 +129,42 @@ func _nothing_over_anything() -> void:
 	_shell._news.dismiss()
 	_shell._news._clear()
 	_map._on_world_changed()
+	await _frames(3)
+
+
+## The field for a name takes more letters than there is room for: the map cuts such a
+## name short, and a sheet called by it stays as wide as the screen.
+func _the_longest_name() -> void:
+	var long := "あいうえおかきくけこさしすせそたちつてとなにぬねの".left(SimConfig.MAX_NAME_LENGTH)
+	check_eq(long.length(), SimConfig.MAX_NAME_LENGTH, "as long as the field for it")
+	_shell.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_shell.size = Vector2(720, 1492)
+	await _frames(4)
+	_map._frame_world()
+	for id: StringName in _map._order:
+		var s := _town(id)
+		var house := GameState.get_organization(s.ruling_house_id)
+		var were := [s.display_name, house.display_name if house != null else ""]
+		s.display_name = long
+		if house != null:
+			house.display_name = long
+		_map._refresh()
+		await _frames(1)
+		var said: Dictionary = _map.measure()
+		check((said["overlaps"] as Array).is_empty(), "%s with the longest name: %s" % [were[0], said["overlaps"]])
+		if id == _map._order[0]:
+			_map._open_town(id)
+			_map._open_hand()
+			await _frames(4)
+			var sheet: Sheet = _host.get_tree().get_nodes_in_group(Sheet.GROUP).back()
+			check_near(sheet._panel.size.x, 720.0, 1.0, "a sheet called by it is no wider than the screen")
+			sheet.close()
+			_map._close_detail()
+		s.display_name = were[0]
+		if house != null:
+			house.display_name = were[1]
+	_map._refresh()
+	_shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await _frames(3)
 
 

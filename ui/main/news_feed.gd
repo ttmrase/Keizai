@@ -331,10 +331,14 @@ func _queue(item: Dictionary) -> void:
 		return
 	# A rupture is never dropped, and is told in the order it happened.
 	_waiting.append(item)
-	if UiSettings.auto_pause() and SimClock.time_scale > 0.0 \
-			and (parting.is_empty() or bool(parting["pauses"])):
+	if not UiSettings.auto_pause() or not (parting.is_empty() or bool(parting["pauses"])):
+		return
+	if SimClock.time_scale > 0.0:
 		_resume_speed = SimClock.time_scale
 		SimClock.set_time_scale(0.0)
+		item["paused"] = true
+	elif _resume_speed > 0.0:
+		# Another card has stopped the clock already, and it stays stopped for this one.
 		item["paused"] = true
 
 
@@ -552,6 +556,13 @@ func _show_banner(item: Dictionary) -> void:
 	_banner_at = int(item.get("at", -1))
 	_banner_item = item
 	_banner_age = 0.0
+	# Whatever on the card it was that stopped the clock, and it may come later.
+	var holds: bool = item.get("paused", false) or _waiting.any(func(other: Dictionary) -> bool:
+		return other.get("paused", false) and int(other.get("at", -1)) == _banner_at)
+	if holds and SimClock.time_scale > 0.0:
+		# The reader set the clock going between two cards that it was stopped for.
+		_resume_speed = SimClock.time_scale
+		SimClock.set_time_scale(0.0)
 	var veil := ColorRect.new()
 	veil.color = Color(0.02, 0.01, 0.01, 0.72)
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -608,10 +619,8 @@ func _show_banner(item: Dictionary) -> void:
 			_close_banner(0.0)
 			follow_requested.emit(focus)))
 
-	# Whatever on the card it was that stopped the clock, and it may come later.
 	_pause_note = Palette.label("時は止められている。読み終えたら再び流そう。", Palette.FONT_CAPTION, Palette.TEXT_MUTED)
-	_pause_note.visible = item.get("paused", false) or _waiting.any(func(other: Dictionary) -> bool:
-		return other.get("paused", false) and int(other.get("at", -1)) == _banner_at)
+	_pause_note.visible = holds
 	frame.add_child(_pause_note)
 
 	# Everything the reader can answer with, kept as one block at the foot of the
@@ -967,8 +976,13 @@ static func is_turning_point(item: Dictionary) -> bool:
 		HistoryEvent.EventType.DOCTRINE:
 			return String(e.payload.get("action", "")) in ["born", "adopted", "suppressed"]
 		HistoryEvent.EventType.DEED:
-			return String(e.payload.get("seat", "")) in ["ruler", "head"] \
-				and (bool(e.payload.get("dead", false)) or e.payload.has("landmark"))
+			var seat := String(e.payload.get("seat", ""))
+			if not seat in ["ruler", "head"]:
+				return false
+			# Somebody somewhere raises a bridge every other decade. What is told of a
+			# century later is a ruler's, and the first a town ever had.
+			return bool(e.payload.get("dead", false)) \
+				or e.payload.has("landmark") and (seat == "ruler" or _is_first_work(e))
 		HistoryEvent.EventType.OFFICE:
 			# The regency becoming a family's by right, not every regent.
 			return String(e.payload.get("action", "")) == "hereditary" \
@@ -981,6 +995,23 @@ static func is_turning_point(item: Dictionary) -> bool:
 				return org.kind == Organization.OrgKind.POLITICAL_SYSTEM
 			return org.kind != Organization.OrgKind.HOUSE
 	return false
+
+
+## town -> the event of the first work ever raised there, which never changes.
+static var _first_works: Dictionary[String, StringName] = {}
+
+
+## Read out of what is kept of the record for good, not off the town, which loses the
+## oldest of its works when there are too many: the answer is the same in any century.
+static func _is_first_work(e: HistoryEvent) -> bool:
+	var place := String(e.payload.get("settlement_id", ""))
+	if not _first_works.has(place):
+		for other in HistoryLog.backbone:
+			if other.event_type == HistoryEvent.EventType.DEED and other.payload.has("landmark") \
+					and String(other.payload.get("settlement_id", "")) == place:
+				_first_works[place] = other.event_id
+				break
+	return e.event_id != &"" and _first_works.get(place, &"") == e.event_id
 
 
 ## Whether a headline ends a seek for `target`. A rupture ends any of them, and

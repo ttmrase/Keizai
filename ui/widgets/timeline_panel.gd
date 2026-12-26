@@ -134,7 +134,8 @@ func _on_series(index: int) -> void:
 
 func _sync_cards() -> void:
 	var world := GameState.world
-	var present := {&"population": world.global_population, &"unrest": world.global_unrest,
+	# Whole people, counted as the status bar over it counts them.
+	var present := {&"population": floorf(world.global_population), &"unrest": world.global_unrest,
 		&"wealth": world.global_wealth, &"threat": Wilds.of_the_world(SimClock.current_tick),
 		&"faith": world.faith_concentration, &"trade": world.trade_volume}
 	var counts := Timeline.noble_counts()

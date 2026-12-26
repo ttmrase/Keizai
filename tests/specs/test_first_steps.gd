@@ -23,6 +23,7 @@ func run_in_tree(host: Node) -> void:
 	await _the_guide()
 	await _help_is_short()
 	await _a_world_of_no_age()
+	await _charts_begin_at_their_top()
 	await _sheets_and_the_dock()
 	await _a_still_map_stands_still()
 	await _the_first_session()
@@ -183,6 +184,30 @@ func _a_world_of_no_age() -> void:
 	map._close_detail()
 
 
+## A young world's charts are wide and two rows deep: they open from the top, and what
+## fits the screen is on it.
+func _charts_begin_at_their_top() -> void:
+	_shell._on_dock("lineage")
+	await _frames(12)
+	var tree: Control = _shell._screens["lineage"]
+	var graph: LineageGraphView = tree._graph
+	var view := Rect2(Vector2.ZERO, graph.size)
+	var charts := {"first opened": func() -> void: pass, "組織": tree._show_institutions, "家": tree._show_houses,
+		"人物": tree._show_all_people}
+	for name: String in charts:
+		(charts[name] as Callable).call()
+		await _frames(4)
+		var top := INF
+		var seen := 0
+		for id: StringName in graph._positions:
+			var card := Rect2(graph.to_screen(graph._positions[id]), graph._card * graph.view_zoom)
+			top = minf(top, card.position.y)
+			seen += int(view.encloses(card))
+		check(top >= 0.0 and top < view.size.y / 3.0, "%s: the first card is %d down a view of %d" % [name, top, view.size.y])
+		if tree._mode == tree.Mode.INSTITUTIONS:
+			check_eq(seen, graph._positions.size(), "%s: a chart that fits is all there" % name)
+
+
 # ------------------------------------------------------- one way to put things away
 
 ## Every sheet has the same way out at the same corner, the back button puts it away,
@@ -313,6 +338,7 @@ func _the_first_session() -> void:
 	check(sworn, "a first prophecy can be sworn in the first season")
 	await _wait(0.3)
 	_shell._on_dock("map")
+	await _the_line_says_what_the_book_says(map)
 	var feed: NewsFeed = _host.get_tree().get_first_node_in_group(NewsFeed.GROUP)
 	var seasons := 0
 	while feed.history.is_empty() and seasons < 60 * SimConfig.TICKS_PER_YEAR:
@@ -322,6 +348,26 @@ func _the_first_session() -> void:
 	_shell.get_parent().queue_free()
 	Watchlist.forget()
 	await _frames(2)
+
+
+## With the clock stopped, the line over the map and the god's own card tell the same
+## of a prophecy, whether the map was open meanwhile or not.
+func _the_line_says_what_the_book_says(map: Control) -> void:
+	SimClock.running = false
+	for away: bool in [false, true, false]:
+		if away:
+			_shell._on_dock("power")
+			await _frames(2)
+		SimClock.set_time_scale(1.0)
+		SimClock.advance_n_ticks_instant(9)
+		SimClock.set_time_scale(0.0)
+		if away:
+			_shell._on_dock("map")
+		await _frames(3)
+		var fresh := Portents.current(SimClock.current_tick).slice(0, PortentStrip.SHOWN)
+		var said := func(items: Array) -> Array: return items.map(func(i: Dictionary) -> Array: return [i["title"], i["sub"]])
+		check_eq(said.call(map._portents._items), said.call(fresh), "the line should be up to date (map left: %s)" % away)
+	SimClock.running = true
 
 
 const TIMELINE_ON_A_PHONE := 997.0

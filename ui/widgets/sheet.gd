@@ -70,6 +70,10 @@ func _build(title: String, subtitle: String, margins: Vector4) -> void:
 	heading.text = title
 	heading.add_theme_font_size_override("font_size", Palette.FONT_HEAD)
 	heading.add_theme_color_override("font_color", Palette.ACCENT)
+	# A name somebody typed can be as long as the field for it: it is cut short
+	# rather than pushing the way out off the screen.
+	heading.clip_text = true
+	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	words.add_child(heading)
 	if not subtitle.is_empty():
 		var sub := Label.new()

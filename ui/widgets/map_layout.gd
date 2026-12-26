@@ -23,6 +23,9 @@ const MOST_MARK := 22.0
 ## The room the ground's own marks keep from everything else.
 const GROUND_ROOM := 5.0
 const GROUND_TRIES := 16
+## The most letters of a name on the map. The names the world gives are shorter;
+## one somebody typed can be twice that, and is cut short rather than laid over its neighbours.
+const MOST_LETTERS := 12
 
 ## town id -> {at, scale, keep, crown, tab, name, under, name_size, under_size, badges, marks}
 var towns: Dictionary[StringName, Dictionary] = {}
@@ -34,14 +37,20 @@ var ground: Array[Dictionary] = []
 var solid: Array[Array] = []
 
 var _font: Font
+## How far across the land runs, on the screen's scale: no name hangs off its edge.
+var _from := -INF
+var _to := INF
 
 
 ## `facts`: [{id, at (map units), scale, seed, name, under, capital, badges: [glyph],
 ## marks: [{kind, ...}], ground: glyph, grounds: how many}] in a settled order, and
-## `roads`: [{a, b (map units), cut, words}].
-static func of(facts: Array[Dictionary], roads: Array[Dictionary], zoom: float, font: Font) -> MapLayout:
+## `roads`: [{a, b (map units), cut, words}]. `land`: what of the map (map units) is
+## in view when all of it is.
+static func of(facts: Array[Dictionary], roads: Array[Dictionary], zoom: float, font: Font, land: Rect2) -> MapLayout:
 	var out := MapLayout.new()
 	out._font = font
+	out._from = land.position.x * zoom
+	out._to = land.end.x * zoom
 	for fact in facts:
 		out._stand(fact, zoom)
 	for fact in facts:
@@ -72,7 +81,7 @@ func is_free(rect: Rect2) -> bool:
 func _stand(fact: Dictionary, zoom: float) -> void:
 	var scale: float = fact["scale"]
 	var at: Vector2 = (fact["at"] as Vector2) * zoom
-	var town := {"at": at, "scale": scale, "marks": [], "name": fact["name"], "under": fact["under"],
+	var town := {"at": at, "scale": scale, "marks": [], "name": _short(fact["name"]), "under": _short(fact["under"]),
 		"badges": fact["badges"], "keep": Rect2(at.x - scale * 0.5, at.y - scale * 0.5, scale * 1.46, scale * 1.0)}
 	towns[fact["id"]] = town
 	_claim(town["keep"], fact["id"], &"keep")
@@ -92,9 +101,9 @@ func _name(fact: Dictionary, zoom: float) -> void:
 	var name_size := maxi(Palette.FONT_CAPTION + 1, int(20 * zoom))
 	var under_size := maxi(Palette.FONT_CAPTION, int(17 * zoom))
 	var badges: Array = town["badges"]
-	var wide := _wide(fact["name"], name_size) + badges.size() * (name_size + 4.0)
+	var wide := _wide(town["name"], name_size) + badges.size() * (name_size + 4.0)
 	if fact["under"] != "":
-		wide = maxf(wide, _wide(fact["under"], under_size))
+		wide = maxf(wide, _wide(town["under"], under_size))
 	var tall := name_size + 8.0 + (under_size + 3.0 if fact["under"] != "" else 0.0)
 	var box := Vector2(wide + 16.0, tall)
 	town["name_size"] = name_size
@@ -102,9 +111,11 @@ func _name(fact: Dictionary, zoom: float) -> void:
 	var at: Vector2 = town["at"]
 	var above := -scale * 0.5 - tall - 3.0 - (_crown_of(scale) if fact["capital"] else 0.0)
 	var foot := at + Vector2(-box.x * 0.5, scale * 0.52)
+	foot.x = clampf(foot.x, _from, maxf(_from, _to - box.x))
 	town["tab"] = Rect2(foot, box)
 	for try_at: Vector2 in [foot, foot + Vector2(-box.x * 0.3, 0), foot + Vector2(box.x * 0.3, 0),
 			at + Vector2(-box.x * 0.5, above)]:
+		try_at.x = clampf(try_at.x, _from, maxf(_from, _to - box.x))
 		if is_free(Rect2(try_at, box)):
 			town["tab"] = Rect2(try_at, box)
 			break
@@ -198,6 +209,10 @@ func _scatter(fact: Dictionary, roads: Array[Dictionary], zoom: float) -> void:
 		# Two of one town's do not stand on each other either.
 		_claim(box.grow(-GROUND_ROOM), fact["id"], &"ground")
 		wanted -= 1
+
+
+static func _short(words: String) -> String:
+	return words if words.length() <= MOST_LETTERS else words.left(MOST_LETTERS - 1) + "…"
 
 
 func _wide(words: String, points: int) -> float:

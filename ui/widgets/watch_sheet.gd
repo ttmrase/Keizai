@@ -168,10 +168,8 @@ func _headline(item: Dictionary) -> Control:
 	parts.add_child(words)
 	words.add_child(Palette.label("%s　%s%s" % [ChronicleText.year_label(item["year"]), item["label"],
 		"　" + name if name != "" else ""], Palette.FONT_CAPTION, (item["colour"] as Color).lightened(0.15)))
-	var text := FarewellSheet._wrapped(String(item["text"]).get_slice("\n", 0), Palette.FONT_BODY, Palette.TEXT)
-	text.max_lines_visible = 2
-	text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	words.add_child(text)
+	# In full: this is where a line the news bar cut short is read to its end.
+	words.add_child(FarewellSheet._wrapped(String(item["text"]).get_slice("\n", 0), Palette.FONT_BODY, Palette.TEXT))
 	if item.has("watched"):
 		parts.add_child(FarewellSheet._small(&"eye", Watching.COLOUR))
 	return row
@@ -182,7 +180,8 @@ func _headline(item: Dictionary) -> Control:
 func _fill_watched() -> void:
 	if _wanted != &"" and Watchlist.can_watch(_wanted) and not Watchlist.is_watched(_wanted) \
 			and Watchlist.is_full():
-		_note("一度に見守れるのは五つまで。%sを見守るには、どれかの印を外す。" % Watching.short_name_of(_wanted),
+		_note("一度に見守れるのは%dつまで。%sを見守るには、どれかの印を外す。" % [Watchlist.MAX,
+			Watching.short_name_of(_wanted)],
 			Palette.ACCENT, Palette.FONT_BODY)
 	elif _wanted != &"":
 		# Room has been made for whoever it was wanted for.

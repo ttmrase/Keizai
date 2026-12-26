@@ -98,7 +98,16 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
 
 	gui_input.connect(_on_input)
-	EventBus.power_recalculated.connect(func(_t): if is_visible_in_tree(): refresh())
+	# It tells of years left and of conditions met: read again as each year turns, when
+	# the clock stops, and when it comes back into sight, so that it says what the
+	# god's own book says. A card can stop the clock in the middle of a season.
+	EventBus.tick_advanced.connect(func(tick: int):
+		if tick % SimConfig.TICKS_PER_YEAR == 0:
+			_refresh_if_seen())
+	EventBus.speed_changed.connect(func(scale: float):
+		if scale <= 0.0:
+			_refresh_if_seen.call_deferred())
+	visibility_changed.connect(_refresh_if_seen)
 	EventBus.world_reset.connect(refresh)
 	EventBus.game_loaded.connect(refresh)
 	Oracle.prophecies_changed.connect(refresh)
@@ -125,6 +134,21 @@ func refresh() -> void:
 		if _items[i]["title"] == showing:
 			_index = i
 	_show()
+
+
+func _refresh_if_seen() -> void:
+	if is_visible_in_tree():
+		refresh()
+
+
+## Finishes a turn that is under way and holds what is showing for a while: for
+## whoever wants a picture of it.
+func hold_still() -> void:
+	if _turning != null:
+		_turning.kill()
+	_show()
+	modulate.a = 1.0
+	_since = TURN_SECONDS - HELD_SECONDS
 
 
 func _process(delta: float) -> void:

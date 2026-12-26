@@ -202,6 +202,13 @@ func _turning_points_are_read_from_events() -> void:
 			_item(T.OFFICE, {"action": "hereditary", "office": "regent",
 				"house": String(house.org_id)})]:
 		check(NewsFeed.is_turning_point(item), "%s should be a turning point" % item.get("label"))
+	# Works are common: a ruler's counts, and a town's first (test_deeds). A death does
+	# whichever of them it is.
+	for seat: String in ["ruler", "head", ""]:
+		var work := _item(T.DEED, {"kind": "build", "seat": seat, "landmark": "橋", "thing": "bridge"})
+		check_eq(NewsFeed.is_turning_point(work), seat == "ruler", "a work by '%s'" % seat)
+		var fallen := _item(T.DEED, {"kind": "hunt", "seat": seat, "dead": true})
+		check_eq(NewsFeed.is_turning_point(fallen), seat != "", "'%s' killed by a beast" % seat)
 	for item: Dictionary in [_item(T.BIRTH, {}), _item(T.SUCCESSION, {"contested": true}, house.org_id),
 			_item(T.POWER_TRANSFER, {"honour": true}, house.org_id),
 			_item(T.POWER_TRANSFER, {"war_id": "w", "battle": {}}),
@@ -340,6 +347,8 @@ func _through_the_shell() -> void:
 	check(not texts.has("大きい方"), "a rupture is told on its card alone")
 	shell._news.dismiss()
 
+	await _every_rupture_is_read_in_peace(shell._news)
+
 	# Nothing foretold: there is no such news to run to.
 	Oracle.prophecies.clear()
 	shell.begin_seek(&"oracle")
@@ -358,6 +367,60 @@ func _through_the_shell() -> void:
 
 	shell.queue_free()
 	await _frames(2)
+
+
+## Several ruptures in one season: the clock runs under none of them, and picks up at
+## the reader's own speed when the last has been read — or never stops, if they have
+## asked for that.
+func _every_rupture_is_read_in_peace(news: NewsFeed) -> void:
+	SimClock.running = false
+	var had := UiSettings.auto_pause()
+	for pauses: bool in [true, false]:
+		UiSettings.set_value("auto_pause", pauses)
+		for count: int in [2, 3]:
+			news._clear()
+			await _frames(1)
+			SimClock.set_time_scale(4.0)
+			for i in count:
+				news._queue({"weight": NewsFeed.Weight.MAJOR, "label": "破局%d" % i, "colour": Palette.DANGER,
+					"glyph": &"flame", "tab": "incidents", "subject": &"", "year": 60, "text": "その%d" % i})
+			for i in count:
+				var guard := 0
+				while not news.has_banner() and guard < 3000:
+					news._since_last = 99.0
+					await _frames(1)
+					guard += 1
+				check(news.has_banner(), "card %d of %d should come up" % [i + 1, count])
+				check_eq(SimClock.time_scale, 0.0 if pauses else 4.0, "the clock under card %d of %d" % [i + 1, count])
+				check_eq(news._pause_note.visible, pauses, "and the card should say so")
+				news.dismiss()
+				# Before the next has come up, too.
+				check_eq(SimClock.time_scale, 0.0 if pauses and i < count - 1 else 4.0,
+					"the clock after card %d of %d" % [i + 1, count])
+	# A speed pressed between two of them: the second stops the clock as the first did,
+	# and hands back the speed that was asked for.
+	UiSettings.set_value("auto_pause", true)
+	news._clear()
+	await _frames(1)
+	SimClock.set_time_scale(4.0)
+	for i in 2:
+		news._queue({"weight": NewsFeed.Weight.MAJOR, "label": "破局%d" % i, "colour": Palette.DANGER,
+			"glyph": &"flame", "tab": "incidents", "subject": &"", "year": 60, "text": "その%d" % i})
+	for i in 2:
+		var guard := 0
+		while not news.has_banner() and guard < 3000:
+			news._since_last = 99.0
+			await _frames(1)
+			guard += 1
+		check_eq(SimClock.time_scale, 0.0, "the clock under card %d, a speed having been pressed" % i)
+		check(news._pause_note.visible, "and the card says that it has stopped")
+		news.dismiss()
+		if i == 0:
+			SimClock.set_time_scale(1.0)
+	check_eq(SimClock.time_scale, 1.0, "the speed the reader asked for between the cards")
+	UiSettings.set_value("auto_pause", had)
+	SimClock.set_time_scale(0.0)
+	SimClock.running = true
 
 
 ## A seek that ends by itself brings back the screens under a finger that was on
