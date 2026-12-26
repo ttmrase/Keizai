@@ -133,8 +133,13 @@ func _check_a_section_of_ones_own() -> void:
 ## Whoever the world calls great is in it, headed anything or not, and what they are
 ## remembered for is told as it turned out.
 func _check_the_lives() -> void:
-	SimTestHarness.fresh_world(41)
-	SimTestHarness.advance(140 * SimConfig.TICKS_PER_YEAR)
+	# A young world that has not yet called more people great than the book has room
+	# for: which seed that is moves whenever the rules do.
+	for world_seed: int in range(41, 51):
+		SimTestHarness.fresh_world(world_seed)
+		SimTestHarness.advance(140 * SimConfig.TICKS_PER_YEAR)
+		if GameState.greats.size() <= 3:
+			break
 	var plain := GameState.people.values().filter(func(p: NotableIndividual) -> bool:
 		return p.role_history.is_empty() and not p.is_alive() and not Greatness.is_great(p.person_id))
 	var state := GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)[0]

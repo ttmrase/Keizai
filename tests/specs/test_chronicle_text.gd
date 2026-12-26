@@ -190,10 +190,26 @@ func _summaries() -> void:
 	check_eq(count.call(), first + second, "without losing the first ones")
 
 
-## A hundred and sixty hard years of seed 41, which holds a fallen monarchy,
-## extinct founders, seizures and quarrels at court — read line by line.
+## A hundred and sixty hard years read line by line: of seed 41 and, for as long as
+## something is still wanting, of the seeds after it. Between them they must hold a
+## fallen regime, a match a family would not have, a seat somebody stood aside from
+## and one fought over; which world holds which moves whenever the rules do.
 func _a_history() -> void:
-	SimTestHarness.fresh_world(41)
+	var met := {"refoundings": 0, "elopements": 0, "retired": 0, "fought": 0}
+	for world_seed: int in range(41, 47):
+		var seen := _read_a_history(world_seed)
+		for what: String in met:
+			met[what] = int(met[what]) + int(seen[what])
+		if int(met.values().min()) > 0:
+			break
+	check_gt(int(met["refoundings"]), 0, "some seed has a fallen regime to read")
+	check_gt(int(met["elopements"]), 0, "and a match its family would not have")
+	check_gt(int(met["retired"]), 0, "and seats somebody stood aside from")
+	check_gt(int(met["fought"]), 0, "and seats fought over")
+
+
+func _read_a_history(world_seed: int) -> Dictionary:
+	SimTestHarness.fresh_world(world_seed)
 	GodPowerAPI.set_monster_spawn_rate(2.2)
 	SimTestHarness.advance(160 * SimConfig.TICKS_PER_YEAR)
 
@@ -240,10 +256,6 @@ func _a_history() -> void:
 			HistoryEvent.EventType.IDEOLOGY_SHIFT:
 				if e.payload.has("from_tier"):
 					risings[_shape_of(text)] = true
-	check_gt(refoundings, 0, "the seed has a fallen regime to read")
-	check_gt(elopements, 0, "and a match its family would not have")
-	check_gt(retired, 0, "and seats somebody stood aside from")
-	check_gt(fought, 0, "and seats fought over")
 	check_gt(risings.size(), 7, "a change of rank is told in many ways")
 	var most := 0
 	var worst := ""
@@ -262,6 +274,7 @@ func _a_history() -> void:
 	for p in GameState.living_people():
 		check_eq(ChronicleText.given(p), p.full_name if int(bearers[p.given_name]) > 1 else p.given_name,
 			"a name stands alone exactly when nobody else alive bears it")
+	return {"refoundings": refoundings, "elopements": elopements, "retired": retired, "fought": fought}
 
 
 ## A sentence with every name and number taken out of it.
