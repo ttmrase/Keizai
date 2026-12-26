@@ -163,9 +163,11 @@ func _check_blessings() -> void:
 		calmed.append(_at(id).unrest)
 	check(calmed[0] < calmed[1] - 0.1, "a blessed harvest should calm an angry place (%.2f against %.2f)"
 		% [calmed[0], calmed[1]])
-	# And a calamity never does.
+	# And a calamity never does, unless its lord opens the granaries (see Deeds): this
+	# one is of no nature to.
 	for struck: bool in [true, false]:
 		id = _world()
+		GameState.get_current_leader(_at(id).ruling_house_id).personality_tags.clear()
 		_at(id).unrest = 0.95
 		if struck:
 			GodPowerAPI.trigger_disaster(&"drought", id, 1.0)

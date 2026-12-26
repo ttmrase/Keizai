@@ -37,15 +37,15 @@ extends RefCounted
 ## their life it would be a way to choose whose. Those who answer it come home; only
 ## what lies on the whole world takes them.
 ##
-## Once a year, from a stream of its own.
+## Each place is looked at once a year, in a season of its own (see Phase), or half
+## the news of a troubled country would come in one season of the four; from a stream
+## of its own.
 
 
 # ---------------------------------------------------------- when a deed can be
 #
 # Every condition is one of the predicates below and every threshold one of these
 # numbers, so that the economy can be changed under them and they retuned here.
-
-const STEP_SEASON := 1
 
 ## Beasts come down on the towns where the world lives in fear of monsters
 ## (WorldState.monsters_high); at this threat (0..1) they do as they like where
@@ -135,10 +135,12 @@ const BY_TRAIT_IN_PLAGUE := {&"just": "stay", &"pious": "stay", &"cautious": "fl
 
 
 static func step(tick: int) -> void:
-	if tick % SimConfig.TICKS_PER_YEAR != STEP_SEASON:
-		return
-	var skies := _calamities(tick)
+	var skies := {}
 	for id: StringName in GameState.world.settlements:
+		if not Phase.due(id, tick, SimConfig.TICKS_PER_YEAR):
+			continue
+		if skies.is_empty():
+			skies = _calamities(tick)
 		var s: SettlementState = GameState.world.settlements[id]
 		var sky: Dictionary = skies.get(id, skies[&""])
 		_beast(s, sky, tick)

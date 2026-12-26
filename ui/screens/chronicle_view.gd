@@ -696,7 +696,11 @@ func _entry(e: HistoryEvent, style: StyleBox, news: Dictionary) -> PanelContaine
 		subject = NewsFeed.subject_of(e)
 	if subject != &"":
 		entry.mouse_filter = Control.MOUSE_FILTER_PASS
-		entry.gui_input.connect(_on_entry_input.bind(entry, subject))
+		# The start of a war is about the war, not whoever led the country that split.
+		var focus: Variant = subject
+		if e.payload.get("war") is Dictionary:
+			focus = {"tab": "incidents", "event": e.event_id, "war": StringName(String(e.payload["war"].get("war_id", "")))}
+		entry.gui_input.connect(_on_entry_input.bind(entry, focus))
 	return entry
 
 
@@ -1180,10 +1184,16 @@ func _moment(e: HistoryEvent) -> Control:
 	var subject := StringName(e.payload.get("doctrine_id", "")) if e.event_type == HistoryEvent.EventType.DOCTRINE \
 		else StringName(news.get("subject", NewsFeed.subject_of(e)))
 	if subject != &"":
-		# A war is what its line is about, not whoever ruled the country that split.
+		# A war, a rupture or a quarrel at court is what its line is about, not whoever
+		# ruled the country it came to or was behind it.
 		var focus: Variant = subject
 		if e.payload.get("war") is Dictionary:
 			focus = {"tab": "incidents", "event": e.event_id, "war": StringName(String(e.payload["war"].get("war_id", "")))}
+		elif e.event_type == HistoryEvent.EventType.CONFLICT_RESOLVED and e.payload.has("war_id"):
+			focus = {"tab": "incidents", "event": e.event_id, "war": StringName(String(e.payload["war_id"]))}
+		elif e.event_type == HistoryEvent.EventType.INCIDENT or (e.event_type == HistoryEvent.EventType.INTRIGUE
+				and String(e.payload.get("action", "")) == "resolve" and String(e.payload.get("outcome", "")) != "faded"):
+			focus = {"tab": "incidents", "event": e.event_id}
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.custom_minimum_size.y = Palette.TOUCH_MIN
 		row.gui_input.connect(_on_entry_input.bind(row, focus))

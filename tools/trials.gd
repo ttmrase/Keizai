@@ -9,7 +9,8 @@ extends Node
 ## calamities  each calamity and blessing at magnitude 1, on the whole world and on
 ##             one town, against the same world left alone
 ## struck      one town emptied to a fiftieth of what its ground carries, in every
-##             town in turn: how much of the ground is peopled ten to sixty years on
+##             town in turn: how much of the ground was peopled before, how much is
+##             ten to sixty years on, and how much would have been
 ## fallen      the same with every town emptied at once
 ## siege       a town that does not feed itself, cut off by a front: the years till
 ##             its first hungry season, and what the sheet promised
@@ -135,12 +136,21 @@ const EMPTIED := 0.02
 
 func _struck() -> void:
 	var sums: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var before := 0.0
+	var untouched := 0.0
 	var least := 1.0
 	var n := 0
 	for world_seed in _seeds:
 		_grow(world_seed, _year)
+		SimClock.advance_n_ticks_instant(60 * SimConfig.TICKS_PER_YEAR)
+		var twin := {}
+		for s in _towns():
+			twin[s.id] = s.fullness()
 		for id: StringName in GameState.world.settlements.keys():
 			SaveManager.load_game(SLOT)
+			var held := GameState.world.get_settlement(id).fullness()
+			before += held
+			untouched += twin[id]
 			_empty(GameState.world.get_settlement(id))
 			var line: Array[String] = []
 			for decade in 6:
@@ -151,10 +161,10 @@ func _struck() -> void:
 			var s := GameState.world.get_settlement(id)
 			least = minf(least, s.fullness())
 			n += 1
-			print("  %d %s（%s・器%d） %s　不満%.2f" % [world_seed, s.display_name, Industry.label(s.industry),
-				int(s.capacity), " ".join(line), s.unrest])
-	print("  平均 %s　六十年後の最も少ない町 %.2f" % [" ".join(sums.map(func(x: float) -> String:
-		return "%.2f" % (x / maxf(1.0, n)))), least])
+			print("  %d %s（%s・器%d） 前%.2f → %s（無事なら%.2f）　不満%.2f" % [world_seed, s.display_name,
+				Industry.label(s.industry), int(s.capacity), held, " ".join(line), twin[id], s.unrest])
+	print("  平均 前%.2f → %s（無事なら%.2f）　六十年後の最も少ない町 %.2f" % [before / maxf(1.0, n), " ".join(sums.map(func(x: float) -> String:
+		return "%.2f" % (x / maxf(1.0, n)))), untouched / maxf(1.0, n), least])
 
 
 func _empty(s: SettlementState) -> void:

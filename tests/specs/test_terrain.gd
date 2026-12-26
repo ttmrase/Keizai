@@ -15,6 +15,7 @@ func run() -> void:
 	_check_hunger_answers_the_dial()
 	_check_hunger_ebbs()
 	_check_a_hardship_passes()
+	_check_a_young_country_comes_back()
 	_check_quiet_towns()
 	_check_monsters_do_not_freeze_a_world()
 	_check_saves()
@@ -134,35 +135,90 @@ func _check_hunger_ebbs() -> void:
 
 
 ## A town emptied to a fiftieth of what its ground carries. In sixty years of food
-## and peace an old country's has half of that again, and a young one's half as much
-## of its ground as the country has of all of it.
+## and peace an old country's has half its ground peopled again, and a young one's,
+## where no town has filled its ground yet, most of what it would have had.
 func _check_a_hardship_passes() -> void:
 	for year: int in [200, 400]:
-		SimTestHarness.fresh_world(SEEDS[0])
-		SimTestHarness.advance(year * SimConfig.TICKS_PER_YEAR)
-		var struck := GameState.world.settlements.values().slice(0, 3)
-		for s: SettlementState in struck:
-			s.population = s.capacity * 0.02
-			s.food_stock = s.food_use() * 8.0
-		SimTestHarness.advance(60 * SimConfig.TICKS_PER_YEAR)
-		var room := 0.0
-		for s: SettlementState in GameState.world.settlements.values():
-			room += s.capacity
-		var wanted := 0.5 if year == 400 else 0.5 * GameState.world.global_population / room
-		for s: SettlementState in struck:
-			check(s.fullness() >= wanted, "%s, struck in year %d, should have climbed back: %.2f of %.2f"
-				% [s.display_name, year, s.fullness(), wanted])
+		var untouched := {}
+		for strike: bool in [false, true]:
+			SimTestHarness.fresh_world(SEEDS[0])
+			SimTestHarness.advance(year * SimConfig.TICKS_PER_YEAR)
+			var struck := GameState.world.settlements.values().slice(0, 3)
+			var held := {}
+			for s: SettlementState in struck:
+				held[s.id] = s.peak
+				check(s.peak >= s.population, "%s knows the most it has held" % s.display_name)
+				if strike:
+					s.population = s.capacity * 0.02
+					s.food_stock = s.food_use() * 8.0
+			SimTestHarness.advance(60 * SimConfig.TICKS_PER_YEAR)
+			for s: SettlementState in struck:
+				if not strike:
+					untouched[s.id] = s.fullness()
+					continue
+				var wanted := 0.5 if year == 400 else 0.6 * float(untouched[s.id])
+				check(s.fullness() >= wanted, "%s, struck in year %d, should have climbed back: %.2f of %.2f, and %.2f untouched"
+					% [s.display_name, year, s.fullness(), wanted, untouched[s.id]])
+				if year == 200:
+					check(s.peak > float(held[s.id]) * 1.1, "%s is held to what it would have grown to: %d, from %d"
+						% [s.display_name, int(s.peak), int(held[s.id])])
+				check(s.peak <= maxf(s.capacity, held[s.id]), "and to no more than its ground carries")
 
 
-## Untouched worlds with towns that buy their bread and never fill their ground.
+## A whole country brought low in its first centuries by thirty years without a
+## harvest to speak of, against the same country left alone: sixty years later it is
+## well on its way, and does not merely grow at the pace it first grew at. Seed 46,
+## half of whose towns buy their bread, falls among the furthest.
+func _check_a_young_country_comes_back() -> void:
+	const AFTER := 60 * SimConfig.TICKS_PER_YEAR
+	for from: int in [40, 150]:
+		for world_seed: int in [SEEDS[1], 46]:
+			var people: Array[Array] = []
+			for hungry: bool in [false, true]:
+				SimTestHarness.fresh_world(world_seed)
+				SimTestHarness.advance(from * SimConfig.TICKS_PER_YEAR)
+				if hungry:
+					GodPowerAPI.set_harvest_modifier(0.35)
+				SimTestHarness.advance(30 * SimConfig.TICKS_PER_YEAR)
+				GodPowerAPI.set_harvest_modifier(1.0)
+				var counts := [GameState.world.global_population]
+				SimTestHarness.advance(AFTER)
+				counts.append(GameState.world.global_population)
+				people.append(counts)
+			var fell: float = people[1][0] / people[0][0]
+			var stands: float = people[1][1] / people[0][1]
+			check(fell < 0.55, "%d: a famine from year %d halves a country: %.2f" % [world_seed, from, fell])
+			check(stands >= 0.6, "%d: and sixty years on it is back to %.3f of its twin" % [world_seed, stands])
+
+
+## Untouched worlds with towns that buy their bread. In peace nobody in them goes
+## hungry, and none of them dwindles, though the country's granaries were fuller while
+## it was growing. What a war does, that shuts such a town off, is not told of here,
+## nor the ten years after one.
 func _check_quiet_towns() -> void:
-	for world_seed: int in [42, 46]:
+	const SPAN := 30 * SimConfig.TICKS_PER_YEAR
+	const AFTERMATH := 10 * SimConfig.TICKS_PER_YEAR
+	for world_seed: int in [42, 43, 46]:
 		SimTestHarness.fresh_world(world_seed)
 		var hungry := 0
+		var before := {}
+		var at_peace := AFTERMATH
+		var spans := 0
 		for i in 450 * SimConfig.TICKS_PER_YEAR:
+			if i % SPAN == 0:
+				before.clear()
+				for s: SettlementState in GameState.world.settlements.values():
+					before[s.id] = s.population
 			SimTestHarness.advance(1)
+			at_peace = at_peace + 1 if GameState.world.wars.is_empty() else 0
+			if at_peace >= SPAN + AFTERMATH and i % SPAN == SPAN - 1:
+				spans += 1
+				for s: SettlementState in GameState.world.settlements.values():
+					check(s.population > float(before[s.id]) * 0.95, "%d: %s (%s) loses nobody to speak of in thirty years of peace: %d of %d, year %d"
+						% [world_seed, s.display_name, Industry.label(s.industry), int(s.population), int(before[s.id]), SimClock.year()])
 			for s: SettlementState in GameState.world.settlements.values():
-				hungry += int(s.is_starving())
+				hungry += int(s.is_starving() and at_peace >= AFTERMATH)
+		check(spans >= 6, "%d: most of the time is peace: %d" % [world_seed, spans])
 		check_eq(hungry, 0, "%d: nobody goes hungry in quiet years, however fast a town fills" % world_seed)
 		for s: SettlementState in GameState.world.settlements.values():
 			check(s.population > 1000.0 and s.population < 15000.0, "%d: %s is a town and no more: %d people"
@@ -188,15 +244,17 @@ func _check_saves() -> void:
 	SimTestHarness.fresh_world(SEEDS[0])
 	var s: SettlementState = GameState.world.settlements.values()[0]
 	s.reach = 0.25
+	s.peak = 1234.5
 	var saved := s.to_dict()
 	check_eq(SettlementState.from_dict(saved).to_dict(), saved, "the ground should survive a save")
-	for key: String in ["terrain", "fertility", "ore_vein", "timber", "capacity", "reach"]:
+	for key: String in ["terrain", "fertility", "ore_vein", "timber", "capacity", "reach", "peak"]:
 		saved.erase(key)
 	var old := SettlementState.from_dict(saved)
 	check_eq(old.fertility, 1.0, "a town saved before places differed yields what it did")
 	check_near(old.land_feeds(), 3000.0, 0.001, "and carries as many people as it did")
 	check_eq(old.terrain_label(), "", "and is not said to stand on ground nobody dealt it")
 	check_eq(old.reach, 1.0, "with its roads open")
+	check_eq(old.peak, old.population, "and has never held more than it does, as far as anybody knows")
 
 
 ## Influence drawn from the world's wealth and numbers should go on moving long

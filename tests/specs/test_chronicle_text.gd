@@ -190,10 +190,10 @@ func _summaries() -> void:
 	check_eq(count.call(), first + second, "without losing the first ones")
 
 
-## A hundred and sixty hard years of seed 42, which holds a fallen monarchy,
+## A hundred and sixty hard years of seed 41, which holds a fallen monarchy,
 ## extinct founders, seizures and quarrels at court — read line by line.
 func _a_history() -> void:
-	SimTestHarness.fresh_world(42)
+	SimTestHarness.fresh_world(41)
 	GodPowerAPI.set_monster_spawn_rate(2.2)
 	SimTestHarness.advance(160 * SimConfig.TICKS_PER_YEAR)
 

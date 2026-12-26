@@ -28,7 +28,8 @@ const STOCK_SPOILAGE := 0.010
 ## and how much of it survives the journey.
 const FOOD_SHARING_FRACTION := 0.35
 ## The same, in all: this much of what can be spared, or this much of what the
-## hungry eat in a season, whichever is more.
+## hungry eat in a season, whichever is more; and the first again for each further
+## town that lives by others' bread, out of what full granaries have no room for.
 const FOOD_RELIEF_SHARE := 0.02
 const FOOD_RELIEF_PER_MOUTH := 0.04
 ## The most any one place is sent, as a share of what it eats in a season: more
@@ -41,7 +42,12 @@ const FOOD_RELIEF_MOST := 0.30
 ## or a place that lives by others' bread would stay for ever the size it began;
 ## and what it keeps is what lets it go on having children, or the farms would
 ## feed the mines until both were gone.
-const FOOD_ENOUGH_TO_LIVE := 0.40
+##
+## Enough is what a town that buys its bread holds its numbers on (STORE_OF_A_BUYER),
+## counted for one that has filled its ground. Any less, and its wagons stop at a
+## smaller town than the one that grew while the country's granaries were full: it
+## dwindles for a century, in peace, to where the last of them still comes.
+const FOOD_ENOUGH_TO_LIVE := STORE_OF_A_BUYER / (BREAK_EVEN_SEASONS * GRANARY_OVER_LAND)
 const FOOD_WANTED_SEASONS := 8.0
 const FOOD_KEPT_BACK := 0.6
 const FOOD_KEPT_SEASONS := 5.0
@@ -108,21 +114,31 @@ const ROOM_TO_GROW := 10.0
 ## third, counts with them for the second as much as with a farming town. Without
 ## that a mining town that lost a tenth would sit at its smaller size for good.
 const STORE_OF_A_BUYER := 4.0
-const ROOM_FOR_A_BUYER := 0.5
+const ROOM_FOR_A_BUYER := 0.75
 const MOST_ROOM_FOR_A_BUYER := 0.5
 const STARVATION_DEATH_RATE := 0.018
-## Land once cleared draws people back. Where the country is full, or old enough
-## that its ground has long been broken (none of it to speak of for two centuries,
-## all from the fourth on), a town that stands below this share of what its ground
-## carries — of as much of it as the country round it has peopled, in a young one —
-## fills again, the faster the emptier it is, by up to this much of itself a
-## season: children raised, and whoever comes for a house with nobody in it. It is
-## mostly how a hardship passes. But nothing here knows how large a town has been:
-## one that never grew to its ground is drawn up by it all the same, and a whole
-## country struck down in its first centuries grows back no faster than it grew.
+## Land once cleared draws people back. A town that stands below a line fills again,
+## the faster the emptier it is, by up to RESETTLING_RATE of itself a season:
+## children raised, and whoever comes for a house with nobody in it. It is mostly how
+## a hardship passes. The line is the higher of two.
+##
+## One is what the town itself once held, or would by now if it had gone on growing
+## with the country (SettlementState.peak): REMEMBERED_SHARE of it, low enough that what a war costs a town in ordinary years is left to the
+## years; or all of it while the country as a whole has been struck down, holding no
+## more than COUNTRY_STRUCK_DOWN of what its towns once held together, which wears
+## off as the country comes up to COUNTRY_STANDS.
+##
+## The other is CLEARED_SHARE of its ground — of as much of it as the country round
+## it has peopled, in a young one; of all of it once the ground has long been broken
+## (none of it to speak of for two centuries, all from the fourth on). The years count
+## for a country that cannot say what it held: one saved, brought low, before anybody
+## counted, or one that has never been let grow.
 const CLEARED_FROM_YEAR := 200.0
 const CLEARED_BY_YEAR := 400.0
 const CLEARED_SHARE := 0.6
+const REMEMBERED_SHARE := 0.7
+const COUNTRY_STANDS := 0.89
+const COUNTRY_STRUCK_DOWN := 0.84
 const RESETTLING_RATE := 0.025
 const MIN_POPULATION := 20
 const MAX_POPULATION := 20000

@@ -61,7 +61,10 @@ static func due(e: HistoryEvent) -> Dictionary:
 				return reign
 		HistoryEvent.EventType.POWER_TRANSFER:
 			if bool(e.payload.get("regime_change", false)):
-				return _reign_ended_by(e, LifeIndex.last_head(e.subject_org_id))
+				# Asked long after, the seat has had others since.
+				for entry: Array in GameState.tenures_of(e.subject_org_id):
+					if (entry[1] as RoleTenure).end_event_id == e.event_id:
+						return _reign_ended_by(e, entry[0])
 		HistoryEvent.EventType.DISSOLVED:
 			var org := GameState.get_organization(e.subject_org_id)
 			if org == null:

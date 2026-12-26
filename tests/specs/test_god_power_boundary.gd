@@ -107,6 +107,7 @@ const FORBIDDEN := [
 	".reach =",
 	".relief =",
 	".grown =",
+	".peak =",
 	# A calamity reaches a place through GodPowerAPI and the record, never by
 	# being put on the list of those running.
 	"active_disasters.append(",

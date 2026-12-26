@@ -11,6 +11,7 @@ const SEED := 42
 func run() -> void:
 	_check_a_quiet_world()
 	_check_monsters()
+	_check_every_town_has_its_season()
 	_check_a_grown_world()
 	_check_the_gauge()
 	_check_it_repeats()
@@ -154,6 +155,44 @@ func _check_monsters() -> void:
 		if e.payload["outcome"] != "fell":
 			check(not beasts.has(e.payload["beast"]), "a beast dies once: %s" % e.payload["beast"])
 			beasts[e.payload["beast"]] = true
+
+
+## Each town is looked at once a year, whichever season that is, so the news of a
+## troubled country is spread over the year; and a calamity called on one town lasts
+## until that town's season has come, whenever it was called.
+func _check_every_town_has_its_season() -> void:
+	SimTestHarness.fresh_world(SEED)
+	GodPowerAPI.set_monster_spawn_rate(2.2)
+	SimTestHarness.advance(1200)
+	var seasons := {}
+	for e in _deeds():
+		(seasons.get_or_add(e.payload["settlement_id"], {}) as Dictionary)[e.tick % SimConfig.TICKS_PER_YEAR] = true
+	check(seasons.size() >= 6, "most towns should have a tale: %d" % seasons.size())
+	var taken := {}
+	for id: String in seasons:
+		check_eq((seasons[id] as Dictionary).size(), 1, "%s has its deeds in one season" % id)
+		taken.merge(seasons[id])
+	check(taken.size() >= 3, "and the towns share the year between them: %s" % [taken.keys()])
+	for definition: StringName in [&"monster_incursion", &"plague", &"drought"]:
+		for called: int in SimConfig.TICKS_PER_YEAR:
+			for s: SettlementState in GameState.world.settlements.values():
+				GameState.world.active_disasters.clear()
+				GodPowerAPI.trigger_disaster(definition, s.id, 1.0)
+				var from := SimClock.current_tick + called
+				GameState.world.active_disasters[0].start_tick = from
+				var met := 0
+				for tick in range(from, from + ContentRegistry.get_disaster(definition).duration_ticks):
+					if not Phase.due(s.id, tick, SimConfig.TICKS_PER_YEAR):
+						continue
+					var sky: Dictionary = Deeds._calamities(tick).get(s.id, _sky())
+					match definition:
+						&"monster_incursion":
+							met += int(float(sky["raid"]) >= Deeds.PRESS_RAID)
+						&"plague":
+							met += int(Deeds._is_sick(s, sky))
+						&"drought":
+							met += int(Deeds._is_parched(s, sky))
+				check(met >= 2, "%s called on %s is met in two of its years at least: %d" % [definition, s.id, met])
 
 
 func _check_it_repeats() -> void:

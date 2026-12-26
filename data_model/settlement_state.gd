@@ -64,6 +64,10 @@ extends Resource
 ## The share of what its people ate this season that its own fields gave, drought
 ## and dial and all. Written by the resource step.
 @export var grown: float = 1.0
+## The most people it has ever had, which is what it fills again towards when it has
+## fallen; while it stands below that, grown at the pace of the towns that have not,
+## up to what its ground carries. Written by the resource step.
+@export var peak: float = 0.0
 
 
 ## What its people eat in a season.
@@ -86,6 +90,11 @@ func granary() -> float:
 func spare_food() -> float:
 	return maxf(0.0, food_stock - minf(food_use() * SimConfig.FOOD_KEPT_SEASONS,
 		granary() * SimConfig.FOOD_KEPT_BACK))
+
+
+## What of a season like the last its granary has no room for.
+func brims_over() -> float:
+	return maxf(0.0, food_stock + (grown - 1.0) * food_use() - granary())
 
 
 ## What it asks of others: how far it is from having enough to live on.
@@ -154,6 +163,7 @@ func to_dict() -> Dictionary:
 		"reach": reach,
 		"relief": relief,
 		"grown": grown,
+		"peak": peak,
 		"landmarks": landmarks.duplicate(true),
 		"beast": beast.duplicate(true),
 		"beasts_seen": beasts_seen,
@@ -188,6 +198,8 @@ static func from_dict(d: Dictionary) -> SettlementState:
 	s.reach = float(d.get("reach", 1.0))
 	s.relief = float(d.get("relief", 0.0))
 	s.grown = float(d.get("grown", 1.0))
+	# Before anybody counted, what it has now is the most anybody knows of.
+	s.peak = float(d.get("peak", s.population))
 	for entry: Variant in d.get("landmarks", []):
 		var copy: Dictionary = (entry as Dictionary).duplicate()
 		copy["tick"] = int(copy.get("tick", 0))

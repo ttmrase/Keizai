@@ -96,8 +96,9 @@ func _raise_a_house_from_service() -> StringName:
 		elif house.parent_org_id != &"" and (strongest == null
 				or house.power_score > strongest.power_score):
 			strongest = house
+	# Above those in service too, for the chart is asked with them on it as well.
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		if house.standing != Organization.Standing.RETAINER:
+		if house != strongest:
 			strongest.power_score = maxf(strongest.power_score, house.power_score + 1.0)
 	# Not from one of its own line, or the two would be each other's forebears.
 	GameState.get_organization(strongest.parent_org_id).child_org_ids.erase(strongest.org_id)

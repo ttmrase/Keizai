@@ -71,20 +71,38 @@ func _check_calamity_lifts_the_temple() -> void:
 ## are about as many as there would have been.
 ##
 ## In a country at peace for those thirty years, struck or not: a war goes
-## differently in every twin, and what it costs is not the calamity's.
+## differently in every twin, and what it costs is not the calamity's. And a country
+## that is one: a town with a single farming valley beside it on its side of a border
+## is not fed by the rest.
 func _check_what_it_costs() -> void:
+	_check_it_is_made_good(45, 500, [&"drought", &"plague"], [0.85, 0.82], [0.96, 0.96])
+	# Half the towns of this one buy their bread. A drought takes a fifth of one, and
+	# the twenty-odd years left to it are too few to raise so many again.
+	_check_it_is_made_good(46, 500, [&"drought"], [0.84, 0.78], [0.93, 0.92])
+
+
+## `least` and `back`: what is left at the worst and thirty years on, at least, as
+## shares of the untouched twin; of the whole world and of the town.
+func _check_it_is_made_good(world_seed: int, year: int, kinds: Array[StringName], least: Array[float],
+		back: Array[float]) -> void:
 	const NOTHING := [&"", false]
-	const AT_PEACE := 43
+	var calls: Array[Array] = [NOTHING]
+	for kind in kinds:
+		calls.append([kind, false])
+		calls.append([kind, true])
 	var people := {}
-	for call: Array in [NOTHING, [&"drought", false], [&"plague", false], [&"drought", true], [&"plague", true]]:
-		SimTestHarness.fresh_world(AT_PEACE)
-		SimTestHarness.advance(400 * SimConfig.TICKS_PER_YEAR)
+	for call in calls:
+		SimTestHarness.fresh_world(world_seed)
+		SimTestHarness.advance(year * SimConfig.TICKS_PER_YEAR)
 		var seen := HistoryLog.buffer.size()
+		# Of two, the one that has filled less of its ground.
 		var mine: SettlementState = null
 		for s: SettlementState in GameState.world.settlements.values():
-			if s.industry == Industry.MINING:
+			if s.industry == Industry.MINING and (mine == null or s.fullness() < mine.fullness()):
 				mine = s
 		check(not mine.feeds_itself(), "the mining town buys its bread")
+		check(GameState.world.settlements.values().all(func(s: SettlementState) -> bool:
+			return s.controlling_org_id == mine.controlling_org_id), "%d: from one country" % world_seed)
 		if call != NOTHING:
 			GodPowerAPI.trigger_disaster(call[0], mine.id if call[1] else &"", 1.0)
 		var counts: Array = []
@@ -95,25 +113,12 @@ func _check_what_it_costs() -> void:
 		var at_war := false
 		for i in range(seen, HistoryLog.buffer.size()):
 			at_war = at_war or HistoryLog.buffer[i].payload.has("war") or HistoryLog.buffer[i].payload.has("war_id")
-		check(not at_war, "%s: the country should be at peace all the while" % [call])
-	for call: Array in people:
-		if call == NOTHING:
-			continue
+		check(not at_war, "%d %s: the country should be at peace all the while" % [world_seed, call])
+	for call in calls.slice(1):
 		var column := int(call[1])
 		var share: Array[float] = []
 		for t in (people[call] as Array).size():
 			share.append(float(people[call][t][column]) / float(people[NOTHING][t][column]))
 		var worst: float = share.min()
-		check(worst < 0.95 and worst > (0.82 if call[1] else 0.85), "%s should take its share: %.3f" % [call, 1.0 - worst])
-		if not call[1]:
-			check_gt(share.back(), 0.96, "%s should be made good in thirty years" % [call])
-			continue
-		# A town that buys its bread can only grow back into the bread there is, and
-		# its untouched twin may itself be dwindling towards that: it closes on its
-		# twin rather than catching it.
-		var gaps: Array[float] = []
-		for t in (people[call] as Array).size():
-			gaps.append(float(people[NOTHING][t][column]) - float(people[call][t][column]))
-		check_gt(share.back(), 0.9, "%s should be nearly made good in thirty years" % [call])
-		check(gaps.back() < 0.75 * float(gaps.max()), "%s: and the town should be closing on its twin: %d behind of %d at the worst" % [
-			call, int(gaps.back()), int(gaps.max())])
+		check(worst < 0.95 and worst > least[column], "%d %s should take its share: %.3f" % [world_seed, call, 1.0 - worst])
+		check_gt(share.back(), back[column], "%d %s should be made good in thirty years" % [world_seed, call])

@@ -1346,6 +1346,11 @@ func step_resources(tick: int) -> void:
 	_redistribute_food()
 	Trade.step(tick, regions)
 	var cleared := _ground_cleared(tick)
+	var remembered := _ground_remembered()
+	# How the towns that have never been larger grew, and those that have been.
+	var grew := 0.0
+	var growing := 0.0
+	var fallen: Array[SettlementState] = []
 	var misrule := {}
 	for polity in organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
 		misrule[polity.org_id] = RegimeShift.misrule_of(polity)
@@ -1416,10 +1421,11 @@ func step_resources(tick: int) -> void:
 		if food_security > EVEN:
 			food_security = minf(1.0, EVEN + (food_security - EVEN) * SimConfig.ROOM_TO_GROW)
 		var birth_rate: float = SimConfig.BASE_BIRTH_RATE * (0.35 + 0.65 * food_security)
-		if fullness < cleared:
+		var line := maxf(cleared, remembered * minf(1.0, s.peak / maxf(1.0, s.capacity)))
+		if fullness < line:
 			# Only on what is left once everybody is fed: a town short of bread would
 			# raise children on the last of its store and starve for ever.
-			birth_rate += SimConfig.RESETTLING_RATE * (1.0 - fullness / cleared) * (1.0 - threat) \
+			birth_rate += SimConfig.RESETTLING_RATE * (1.0 - fullness / line) * (1.0 - threat) \
 				* maxf(0.0, food_security - EVEN) / (1.0 - EVEN)
 		var death_rate: float = SimConfig.BASE_DEATH_RATE \
 			+ SimConfig.STARVATION_DEATH_RATE * starvation_severity \
@@ -1427,6 +1433,12 @@ func step_resources(tick: int) -> void:
 		death_rate *= float(mods.get("mortality", 1.0)) * float(here.get("mortality", 1.0))
 		s.population = clampf(pop * (1.0 + birth_rate - death_rate),
 			SimConfig.MIN_POPULATION, SimConfig.MAX_POPULATION)
+		if s.population >= s.peak:
+			grew += s.population - s.peak
+			growing += s.peak
+			s.peak = s.population
+		else:
+			fallen.append(s)
 
 		var hardship := float(here.get("hardship", 0.0))
 		var relief := float(here.get("relief", 0.0))
@@ -1464,6 +1476,10 @@ func step_resources(tick: int) -> void:
 		total_wealth += s.wealth
 		unrest_weighted += s.unrest * s.population
 
+	# A place struck while its country was filling would have filled with it.
+	for s in fallen:
+		s.peak = maxf(s.peak, minf(s.capacity, s.peak * (1.0 + grew / maxf(1.0, growing))))
+
 	world.global_ore = total_ore
 	world.global_wood = total_wood
 	world.global_food_stock = total_food
@@ -1490,6 +1506,18 @@ func _ground_cleared(tick: int) -> float:
 		/ (SimConfig.CLEARED_BY_YEAR - SimConfig.CLEARED_FROM_YEAR)), 0.0, 1.0)
 
 
+## The share of the most people it ever had below which a town fills again (see
+## SimConfig.REMEMBERED_SHARE).
+func _ground_remembered() -> float:
+	var people := 0.0
+	var held := 0.0
+	for id in world.settlements:
+		people += world.settlements[id].population
+		held += world.settlements[id].peak
+	return clampf(remap(people / maxf(1.0, held), SimConfig.COUNTRY_STANDS, SimConfig.COUNTRY_STRUCK_DOWN,
+		SimConfig.REMEMBERED_SHARE, 1.0), SimConfig.REMEMBERED_SHARE, 1.0)
+
+
 ## Moves food from regions with a surplus to regions running short, keeping some
 ## back for the effort. Only settlements under the same ruler share, and a
 ## ruler's wagons use the same roads as everybody's: what reaches a town, and
@@ -1513,6 +1541,7 @@ func _redistribute_food() -> void:
 		var needy: Array = []
 		var donors: Array = []
 		var mouths := 0.0
+		var buyers := 0
 		for s: SettlementState in members:
 			# Held against what the place can store. A flat number of seasons is
 			# more than a grown town has room for, and then nobody ever gives.
@@ -1521,23 +1550,30 @@ func _redistribute_food() -> void:
 			if wants > 0.0:
 				needy.append([s, wants])
 				mouths += s.food_use() * s.reach
+				buyers += int(not s.feeds_itself())
 			elif spares > 0.0:
 				donors.append([s, spares])
 		if needy.is_empty() or donors.is_empty():
 			continue
 
 		var available := 0.0
+		var left_over := 0.0
 		for d in donors:
 			available += d[1]
+			left_over += minf(d[1], (d[0] as SettlementState).brims_over() * d[0].reach)
 		var wanted := 0.0
 		for n in needy:
 			wanted += n[1]
 		# A realm sends out what its wagons can carry for the mouths that wait, or
 		# a set share of what it can spare, whichever is more. The first keeps a
 		# mining town alive in an ordinary year and is not enough in a bad one;
-		# the second is what a land shrunk by hunger comes to rest on.
+		# the second is what a land shrunk by hunger comes to rest on. Where several
+		# of its towns live on bought bread it sends that share for each that waits, as
+		# far as full granaries have no room for it anyway, or a struck one would go
+		# short for the sake of the others.
 		var moved: float = minf(minf(available, wanted * SimConfig.FOOD_SHARING_FRACTION),
-			maxf(available * SimConfig.FOOD_RELIEF_SHARE, mouths * SimConfig.FOOD_RELIEF_PER_MOUTH))
+			maxf(maxf(available * SimConfig.FOOD_RELIEF_SHARE, mouths * SimConfig.FOOD_RELIEF_PER_MOUTH),
+			minf(left_over, available * SimConfig.FOOD_RELIEF_SHARE * buyers)))
 
 		var sent := 0.0
 		for n in needy:

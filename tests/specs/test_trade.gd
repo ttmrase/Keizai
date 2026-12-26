@@ -18,6 +18,7 @@ func run() -> void:
 	_check_unrest_lets_bread_through()
 	_check_relief_uses_the_roads()
 	_check_relief_is_bounded()
+	_check_nothing_rots_beside_a_hungry_town()
 	_check_once_a_year()
 	_check_ledger()
 	_check_sentence()
@@ -276,6 +277,37 @@ func _check_relief_is_bounded() -> void:
 	GameState._redistribute_food()
 	check_eq(towns[1].relief, 0.0, "a full town is sent nothing")
 	check_eq(towns[0].relief, 0.0, "and nobody is asked")
+
+
+## The more of a country lives on others' bread, the more of what its full granaries
+## have no room for goes out, or a struck town would wait behind its like. What is not
+## left over is not sent for that.
+func _check_nothing_rots_beside_a_hungry_town() -> void:
+	var sent := {}
+	for buyers: int in [1, 3]:
+		for grown: float in [1.0, 1.5]:
+			SimTestHarness.fresh_world(SEED)
+			for id: StringName in GameState.world.settlements.keys().slice(buyers + 1):
+				GameState.world.settlements.erase(id)
+			Trade._roads_of = null
+			var towns := _towns()
+			for s in towns:
+				s.industry = Industry.MINING
+				s.fertility = 1.0
+				s.population = 2000.0
+				s.capacity = 6000.0
+				s.food_stock = 0.0
+			check(not towns[1].feeds_itself(), "a mining town buys its bread")
+			towns[0].industry = Industry.FARMING
+			towns[0].grown = grown
+			towns[0].food_stock = towns[0].granary()
+			check_near(towns[0].brims_over(), towns[0].food_use() * (grown - 1.0), 0.001, "a full granary has room for no more")
+			var share := towns[0].spare_food() * SimConfig.FOOD_RELIEF_SHARE
+			GameState._redistribute_food()
+			sent[[buyers, grown]] = -towns[0].relief / share
+	check_near(sent[[1, 1.5]], sent[[1, 1.0]], 0.001, "one town that waits is sent what it ever was: %s" % sent)
+	check_near(sent[[3, 1.0]], 1.0, 0.001, "and so are three, where nothing is left over: %s" % sent)
+	check(sent[[3, 1.5]] > 1.3 and sent[[3, 1.5]] <= 3.001, "but more where something is: %s" % sent)
 
 
 func _check_once_a_year() -> void:
