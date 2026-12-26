@@ -22,6 +22,12 @@ extends Node
 ## wealth and numbers stood. With it, --size=small|medium|large makes the worlds
 ## that wide, and --harvest= / --monsters= hold a dial there from the first day,
 ## or from the year --from= names.
+##
+## --world asks how the ground, the roads, the monsters and the deeds hold
+## together: a line a century of deeds by kind, who died of them, uprisings, hunger
+## and beasts abroad, and what the finished world looks like. --mode=stock is the
+## life the screenshot world has had: 260 years of monsters, 160 of famine, then
+## plenty.
 
 var _seeds: Array[int] = [11, 12, 13, 14, 15]
 var _years := 1000
@@ -34,6 +40,7 @@ var _dials := {}
 var _from := 0
 var _economy_lines: Array[String] = []
 var _deeds := false
+var _world := false
 var _century_ms: Array[float] = []
 var _century_ticks: Array[int] = []
 
@@ -62,6 +69,8 @@ func _ready() -> void:
 			_dials[arg.split("=")[0].trim_prefix("--")] = float(arg.split("=")[1])
 		elif arg == "--deeds":
 			_deeds = true
+		elif arg == "--world":
+			_world = true
 	ContentRegistry.ensure_loaded()
 	var total_ms := 0
 	var total_ticks := 0
@@ -80,6 +89,8 @@ func _ready() -> void:
 		_report(world_seed, ms, ticks)
 		for line in _economy_lines:
 			print(line)
+		if _world:
+			_report_world()
 		if _centuries:
 			print("  百年ごとの ms/tick: %s" % " ".join(range(_century_ms.size()).map(
 				func(i: int) -> String: return "%.2f" % (_century_ms[i] / maxf(1.0, _century_ticks[i])))))
@@ -105,6 +116,18 @@ func _run(ticks: int) -> void:
 	_economy_lines.clear()
 	_forget_economy()
 	match _mode:
+		"stock":
+			GodPowerAPI.set_monster_spawn_rate(2.2)
+			_advance(mini(ticks, 260 * SimConfig.TICKS_PER_YEAR))
+			GodPowerAPI.set_harvest_modifier(0.55)
+			GodPowerAPI.trigger_disaster(&"drought", &"", 1.3)
+			_advance(clampi(ticks - SimClock.current_tick, 0, 162 * SimConfig.TICKS_PER_YEAR))
+			GodPowerAPI.trigger_disaster(&"plague", &"", 1.0)
+			GodPowerAPI.set_harvest_modifier(1.2)
+			GodPowerAPI.set_ore_supply_rate(2.2)
+			GodPowerAPI.set_monster_spawn_rate(0.9)
+			_advance(maxi(0, ticks - SimClock.current_tick))
+			return
 		"monsters":
 			GodPowerAPI.set_monster_spawn_rate(2.2)
 		"famine":
@@ -147,7 +170,7 @@ func _run(ticks: int) -> void:
 
 ## The same ticks either way; with --centuries the clock is read at each century.
 func _advance(ticks: int) -> void:
-	if _economy:
+	if _economy or _world:
 		for i in ticks:
 			if _from > 0 and SimClock.current_tick == _from * SimConfig.TICKS_PER_YEAR:
 				_turn_dials()
@@ -440,6 +463,10 @@ func _forget_economy() -> void:
 	_counted.clear()
 	_shut.clear()
 	_road_years = 0
+	_beside_plenty.clear()
+	_beast_years.clear()
+	_most_beasts = 0
+	_people.clear()
 
 
 func _note_economy() -> void:
@@ -448,6 +475,10 @@ func _note_economy() -> void:
 	while _hungry.size() <= century:
 		_hungry.append(0)
 		_counted.append(0)
+		_beside_plenty.append(0)
+		_beast_years.append(0)
+	if _world:
+		_note_world(tick, century)
 	var towns := GameState.world.settlements
 	for id: StringName in towns:
 		_hungry[century] += int(towns[id].starving)
@@ -459,7 +490,7 @@ func _note_economy() -> void:
 			if cut != "":
 				_shut[cut] = int(_shut.get(cut, 0)) + 1
 	var year := float(tick) / SimConfig.TICKS_PER_YEAR
-	if year in [50.0, 100.0, 200.0, 300.0, 320.0, 400.0, 500.0, 600.0, 1000.0]:
+	if _economy and year in [50.0, 100.0, 200.0, 300.0, 320.0, 400.0, 500.0, 600.0, 1000.0]:
 		_economy_at(int(year))
 	if tick == _years * SimConfig.TICKS_PER_YEAR:
 		_economy_lines.append("  飢えた町・季の割合（世紀ごと）: %s" % " ".join(range(_hungry.size()).map(
@@ -489,3 +520,68 @@ func _economy_at(year: int) -> void:
 				fed.append("%s/%s %.0f%%" % [id, driver.label, 100.0 * driver.evaluate(
 					WorldStateQuery.get_value(driver.world_var_path)) / driver.weight])
 	_economy_lines.append("    勢力の源の満ち具合: %s" % "、".join(fed))
+
+
+# ----------------------------------------------------- the world as one thing
+
+## Town-seasons gone hungry while another town of the realm had a full granary,
+## and years a beast was abroad at a town, by century.
+var _beside_plenty: Array[int] = []
+var _beast_years: Array[int] = []
+var _most_beasts := 0
+## How many people there were, every fifty years.
+var _people: Array[int] = []
+
+
+func _note_world(tick: int, century: int) -> void:
+	var towns := GameState.world.settlements
+	var full := {}
+	for id: StringName in towns:
+		if towns[id].food_stock >= towns[id].land_feeds():
+			full[towns[id].controlling_org_id] = true
+	for id: StringName in towns:
+		_beside_plenty[century] += int(towns[id].starving and full.has(towns[id].controlling_org_id))
+	if tick % SimConfig.TICKS_PER_YEAR == 0:
+		var abroad := 0
+		for id: StringName in towns:
+			abroad += int(not Deeds.beast_at(towns[id], tick).is_empty())
+		_beast_years[century] += abroad
+		_most_beasts = maxi(_most_beasts, abroad)
+	if tick % (50 * SimConfig.TICKS_PER_YEAR) == 0:
+		_people.append(int(GameState.world.global_population))
+
+
+func _report_world() -> void:
+	var per_century := 100 * SimConfig.TICKS_PER_YEAR
+	var deeds: Array[Dictionary] = []
+	for i in _hungry.size():
+		deeds.append({})
+	for e: HistoryEvent in HistoryLog.buffer:
+		var into: Dictionary = deeds[clampi(int((e.tick - 1) / per_century), 0, deeds.size() - 1)]
+		var keys: Array[String] = []
+		if e.event_type == HistoryEvent.EventType.DEED:
+			keys.append(String(e.payload["kind"]))
+			keys.append("all")
+			if bool(e.payload.get("dead", false)):
+				keys.append("dead")
+		elif e.event_type == HistoryEvent.EventType.INCIDENT and e.payload.get("incident_kind", "") == "uprising":
+			keys.append("uprising")
+		for key in keys:
+			into[key] = int(into.get(key, 0)) + 1
+	for i in deeds.size():
+		var seasons := maxf(1.0, _counted[i])
+		print("  W %d世紀 逸話%d %s 飢%.3f 倉の隣で%.3f 獣%.2f町" % [i + 1, int(deeds[i].get("all", 0)), deeds[i],
+			_hungry[i] / seasons, _beside_plenty[i] / seasons, _beast_years[i] / 100.0])
+	var people: Array[float] = []
+	var wealth: Array[float] = []
+	var landmarks := 0
+	var villages := 0
+	for id: StringName in GameState.world.settlements:
+		var s: SettlementState = GameState.world.settlements[id]
+		people.append(s.population)
+		wealth.append(s.wealth)
+		landmarks += s.landmarks.size()
+		villages += s.villages_lost.size()
+	print("  W 人口（五十年ごと） %s" % " ".join(_people.map(func(n: int) -> String: return str(n))))
+	print("  W 町の人口 %d〜%d 富 %d〜%d 建物%d 失われた村%d 一時に%d町まで獣 閉路%s／%d" % [people.min(), people.max(),
+		wealth.min(), wealth.max(), landmarks, villages, _most_beasts, _shut, _road_years])

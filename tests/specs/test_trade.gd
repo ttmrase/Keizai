@@ -13,6 +13,8 @@ func run() -> void:
 	_check_food_moves()
 	_check_goods_move()
 	_check_what_shuts_a_road()
+	_check_monsters_in_a_grown_world()
+	_check_a_siege()
 	_check_unrest_lets_bread_through()
 	_check_relief_uses_the_roads()
 	_check_relief_is_bounded()
@@ -148,6 +150,7 @@ func _check_what_shuts_a_road() -> void:
 	check(float(Trade.condition(road)["open"]) < slowed + 0.0001, "worst of all on the march")
 	GameState.world.global_monster_threat_level = 0.8
 	check_eq(Trade.condition(road)["cut"], Trade.MONSTERS, "and then stop them")
+	check_eq(Trade.condition(road)["food"], SimConfig.TRADE_FOOD_UNDER_ARMS, "but for a little bread under arms")
 	GameState.world.global_monster_threat_level = 0.0
 	check_eq(Trade.condition(road, {towns[1].id: {"raid": 0.9}})["cut"], Trade.MONSTERS,
 		"as do monsters called down on one end alone")
@@ -167,6 +170,63 @@ func _check_what_shuts_a_road() -> void:
 	check_eq(Trade.cut_off(towns[1].id), Trade.WAR, "and why")
 
 
+## So many people that no number of monsters is a threat to them together: the dial
+## still lies along the roads, and hardest on the longest and the march.
+func _check_monsters_in_a_grown_world() -> void:
+	SimTestHarness.fresh_world(SEED)
+	SimTestHarness.advance(300 * SimConfig.TICKS_PER_YEAR)
+	var shut := {}
+	for rate: float in [1.0, 1.6, 2.2, 3.0]:
+		GodPowerAPI.set_monster_spawn_rate(rate)
+		SimTestHarness.advance(8)
+		check(GameState.world.global_monster_threat_level < 0.3, "the people are not in danger")
+		shut[rate] = Trade.roads().filter(func(road: Dictionary) -> bool:
+			return String(GameState.world.trade_flows[road["key"]]["cut"]) == Trade.MONSTERS).size()
+	check_eq(shut[1.0], 0, "no road is shut in ordinary years: %s" % shut)
+	check_eq(shut[1.6], 0, "nor where they are only many")
+	check_gt(float(shut[2.2]), 0.0, "where they are rampant some are")
+	check_gt(float(shut[3.0]), float(shut[2.2]), "and more the more there are")
+	GodPowerAPI.set_monster_spawn_rate(1.0)
+	SimTestHarness.advance(8)
+	check(GameState.world.trade_flows.values().all(func(flow: Dictionary) -> bool:
+		return flow["cut"] != Trade.MONSTERS), "and the carts go again when they are called off")
+
+
+## A mining town with a front across every road, in a world of four hundred years:
+## the land's seasons alone, so that nobody makes peace meanwhile.
+func _check_a_siege() -> void:
+	SimTestHarness.fresh_world(42)
+	SimTestHarness.advance(400 * SimConfig.TICKS_PER_YEAR)
+	var s: SettlementState = null
+	for town in _towns():
+		if s == null and town.industry == Industry.MINING:
+			s = town
+	check(not s.feeds_itself(), "%s should need others' bread" % s.display_name)
+	var war := WarState.new()
+	war.war_id = &"war_siege"
+	war.side_a = s.controlling_org_id
+	war.side_b = &"org_besiegers"
+	for town in _towns():
+		if town != s:
+			town.controlling_org_id = war.side_b
+	GameState.world.wars.assign([war])
+	var began := SimClock.current_tick
+	var said := 0.0
+	var hungry := 0.0
+	for t in range(1, 200):
+		GameState.step_resources(began + t)
+		if t == 5:
+			said = 1.25 + s.years_of_store()
+			check_eq(Trade.cut_off(s.id), Trade.WAR, "it is cut off")
+			check(Portents.current(began + t, 40).any(func(item: Dictionary) -> bool:
+				return item.get("place", &"") == s.id), "and there is a portent of it")
+		if s.is_starving():
+			hungry = t / 4.0
+			break
+	check(hungry >= 4.0 and hungry <= 10.0, "hunger should come within the length of a war: %.1f years" % hungry)
+	check_near(said, hungry, 1.5, "about when the sheet said it would")
+
+
 func _check_unrest_lets_bread_through() -> void:
 	var sent: Array[float] = []
 	for unrest: float in [0.0, 0.9]:
@@ -178,6 +238,13 @@ func _check_unrest_lets_bread_through() -> void:
 		sent.append(towns[1].food_stock)
 		check_eq(towns[1].local_ore > 0.0, unrest == 0.0, "nobody sells ore to a town in uproar")
 	check(sent[1] > 0.0 and sent[1] < sent[0] * 0.5, "but a little bread gets in: %s" % [sent])
+	# Which the years its store is said to last take into account.
+	var s := _towns()[1]
+	s.grown = 0.9
+	var with_it := s.years_of_store()
+	check_near(Trade.bread_bought(s.id), sent[1], 0.001, "what got in is what was bought")
+	GameState.world.trade_flows.clear()
+	check(with_it > s.years_of_store(), "a store lasts longer for what still comes in")
 
 
 ## A ruler's own wagons go by the same roads.

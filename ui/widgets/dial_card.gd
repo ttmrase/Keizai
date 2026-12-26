@@ -172,7 +172,9 @@ func _world_now() -> String:
 					sent.append(def.display_name)
 			return "いまの実り　×%.2f%s" % [world.global_harvest_modifier,
 				"（%sのさなか）" % "・".join(sent) if not sent.is_empty() else ""]
-	return "いまの脅威　%d%%" % int(world.global_monster_threat_level * 100.0)
+	# The same gauge as the status bar and a town's sheet: what is sent, as well as
+	# what the hunters have not yet held down.
+	return "いまの脅威　%d%%" % int(Wilds.of_the_world(SimClock.current_tick) * 100.0)
 
 
 ## Whoever is fed by this dial right now: those whose power rises with it and

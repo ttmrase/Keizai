@@ -192,8 +192,10 @@ func _a_war_and_its_battles() -> void:
 				"and told so: %s" % ChronicleText._dated_why(g))
 	# A citation is kept plain, and told by name.
 	var general := GameState.get_current_leader(ending.subject_org_id)
-	if general == null:
-		general = GameState.living_people()[0]
+	if general == null or not Greatness.entries_of(general.person_id).is_empty():
+		# Whoever won it may have been cited for it already; somebody who has not been.
+		general = GameState.living_people().filter(func(p: NotableIndividual) -> bool:
+			return Greatness.entries_of(p.person_id).is_empty())[0]
 	var years := int(ending.payload["years"])
 	Greatness._recognise(general, "arms", "試しの将", "敵を破る%d年の戦を勝ちに導いた。" % years,
 		[ending.event_id], SimClock.current_tick)

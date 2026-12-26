@@ -32,7 +32,7 @@ func _check_rows() -> void:
 	check_near(last[Annals.POPULATION], GameState.world.global_population, 0.5, "the population noted")
 	check_near(last[Annals.UNREST], GameState.world.global_unrest, 0.0006, "the unrest noted")
 	check_near(last[Annals.WEALTH], GameState.world.global_wealth, 0.5, "the wealth noted")
-	check_near(last[Annals.THREAT], GameState.world.global_monster_threat_level, 0.0006, "the threat noted")
+	check_near(last[Annals.THREAT], Wilds.of_the_world(int(last[Annals.TICK])), 0.0006, "the threat noted, as every gauge reads it")
 	check_near(last[Annals.FAITH], GameState.world.faith_concentration, 0.0006, "the faith noted")
 	var unrest := rows.map(func(row: Array) -> float: return row[Annals.UNREST])
 	check_gt(unrest.max() - unrest.min(), 0.05, "a troubled world should show in its table")

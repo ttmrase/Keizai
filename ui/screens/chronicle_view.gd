@@ -923,7 +923,7 @@ func _way_back(e: HistoryEvent, colour: Color) -> Control:
 
 
 ## A tap, not the end of a scroll, follows the entry to whoever it names.
-func _on_entry_input(event: InputEvent, entry: Control, subject: StringName) -> void:
+func _on_entry_input(event: InputEvent, entry: Control, subject: Variant) -> void:
 	if Touch.tapped(entry, event):
 		entry.accept_event()
 		reveal_requested.emit(subject)
@@ -1180,9 +1180,13 @@ func _moment(e: HistoryEvent) -> Control:
 	var subject := StringName(e.payload.get("doctrine_id", "")) if e.event_type == HistoryEvent.EventType.DOCTRINE \
 		else StringName(news.get("subject", NewsFeed.subject_of(e)))
 	if subject != &"":
+		# A war is what its line is about, not whoever ruled the country that split.
+		var focus: Variant = subject
+		if e.payload.get("war") is Dictionary:
+			focus = {"tab": "incidents", "event": e.event_id, "war": StringName(String(e.payload["war"].get("war_id", "")))}
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.custom_minimum_size.y = Palette.TOUCH_MIN
-		row.gui_input.connect(_on_entry_input.bind(row, subject))
+		row.gui_input.connect(_on_entry_input.bind(row, focus))
 		var on := Palette.label("›", Palette.FONT_BODY, Palette.TEXT_DIM)
 		on.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(on)

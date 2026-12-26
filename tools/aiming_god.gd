@@ -3,13 +3,17 @@ extends Node
 ## Development probe: how much of a kingmaker is a god who can aim?
 ##
 ##   godot --headless --path . res://tools/AimingGod.tscn -- --seeds=1,2,3 --wars=2 --reps=3 [--might=150] [--free]
-##       [--sizes=small,medium] [--only=wars|uprisings] [--hardship=0.7]
+##       [--sizes=small,medium] [--only=wars|uprisings|deeds] [--hardship=0.7]
 ##
 ## Every war found in the seeds is fought over again from the season it began,
 ## each time with the same dice, under gods who differ only in what they do with
 ## the same might: nothing, calamities on one side's land, on the other's, or on
 ## the whole world. Then the same for uprisings, from a quiet year. Prints how
 ## often the side the god leans to wins, against how often it wins left alone.
+##
+## --only=deeds asks, in worlds of sixty years, one for each seed, whether anybody
+## with a name dies of a deed done under a call on one place: four calamities on
+## every town in turn. It should always say 0.
 ##
 ## --sizes is for the uprisings: the fewer the towns, the more two of them weigh.
 ## --hardship multiplies what a regional calamity adds to unrest, for trying a
@@ -64,9 +68,11 @@ func _ready() -> void:
 	Oracle.use_annals("user://aiming_annals.cfg")
 	Oracle.set_free_mode(_free)
 	EventBus.event_recorded.connect(_on_event)
-	if _only != "uprisings":
+	if _only == "deeds":
+		_measure_deeds()
+	if _only not in ["uprisings", "deeds"]:
 		_measure_wars()
-	if _only != "wars":
+	if _only not in ["wars", "deeds"]:
 		for size in _sizes:
 			_measure_uprisings(size)
 	get_tree().quit(0)
@@ -270,3 +276,32 @@ func _uprisings() -> Array[HistoryEvent]:
 	return HistoryLog.backbone.filter(func(e: HistoryEvent) -> bool:
 		return e.event_type == HistoryEvent.EventType.INCIDENT \
 			and String(e.payload.get("incident_kind", "")) == String(Incidents.KIND_UPRISING))
+
+
+# ---------------------------------------------------------------------- deeds
+
+func _measure_deeds() -> void:
+	var answered := 0
+	var dead := 0
+	var calls := 0
+	for world_seed in _seeds:
+		WorldGenerator.generate(world_seed)
+		SimClock.start(0)
+		SimClock.set_time_scale(0.0)
+		SimClock.advance_n_ticks_instant(60 * SimConfig.TICKS_PER_YEAR)
+		for id: StringName in GameState.world.settlements.keys():
+			var from := HistoryLog.buffer.size()
+			var longest := 0
+			for calamity in RUIN:
+				GodPowerAPI.trigger_disaster(calamity, id, 1.0)
+				longest = maxi(longest, ContentRegistry.get_disaster(calamity).duration_ticks)
+				calls += 1
+			SimClock.advance_n_ticks_instant(longest)
+			for e: HistoryEvent in HistoryLog.buffer.slice(from):
+				# A beast that strays in of itself once the call is over was not called.
+				if e.event_type == HistoryEvent.EventType.DEED and e.payload.get("settlement_id", "") == String(id) \
+						and (e.payload["kind"] != "hunt" or e.payload.has("called")):
+					answered += 1
+					dead += int(bool(e.payload.get("dead", false)))
+	print("\n%d worlds, %d calls on one place: %d deeds in answer, %d of them died of it" % [_seeds.size(), calls,
+		answered, dead])

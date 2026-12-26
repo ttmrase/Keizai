@@ -19,8 +19,13 @@ extends RefCounted
 ##   倉を開く・買い占め     a hungry place / its lord, just or pious — or greedy
 ##   疫病に留まる・町を捨てる  a sick place / its lord, just or pious — or cautious
 ##             or greedy
-##   普請      a rich place with timber or stone to spare / a learned lord / a
-##             bridge, a levee or a tower that stands under a name of its own
+##   普請      a rich or a well-peopled place with timber or stone to spare / a
+##             learned lord / a bridge, a levee or a tower that stands under a name
+##             of its own
+##
+## So a reader who leaves the world alone still meets a bridge with a name every
+## ten or twenty years and, once in a long while, a beast strayed out of the wilds;
+## one who sends monsters meets several tales a decade.
 ##
 ## A deed colours a life and decides nothing larger. It is a ground of rank that
 ## fades in a couple of generations (HouseRank), a lean in the loyalty of those who
@@ -32,7 +37,7 @@ extends RefCounted
 ## their life it would be a way to choose whose. Those who answer it come home; only
 ## what lies on the whole world takes them.
 ##
-## Once a year, from a stream of its own, and nothing is drawn where nothing holds.
+## Once a year, from a stream of its own.
 
 
 # ---------------------------------------------------------- when a deed can be
@@ -42,14 +47,15 @@ extends RefCounted
 
 const STEP_SEASON := 1
 
-## The world's monster threat (0..1) at which a beast comes down on the towns, and
-## that at which it does as it likes where nobody stands up to it.
-const PRESS_THREAT := 0.45
+## Beasts come down on the towns where the world lives in fear of monsters
+## (WorldState.monsters_high); at this threat (0..1) they do as they like where
+## nobody stands up to them.
 const RAMPAGE_THREAT := 0.6
 ## The threat is monsters against people, and a country grown large and well hunted
 ## never sees it rise again, however many are sent. They are sent all the same, and
-## each has to be met by somebody: so the rate they come at counts for itself.
-const PRESS_SPAWN := 1.6
+## each has to be met by somebody: so the rate they come at counts for itself, from
+## where the dial says 多い.
+const PRESS_SPAWN := 1.4
 const RAMPAGE_SPAWN := 2.0
 ## The same for monsters called down on one place, by what they add there (0..1).
 const PRESS_RAID := 0.15
@@ -59,42 +65,49 @@ const CALAMITY_HOLDS := 0.35
 ## Among the richest third of the towns, and not merely the least poor.
 const RICH_SHARE := 1.0 / 3.0
 const RICH_WEALTH := 600.0
+## Or, short of rich, this much of its ground peopled: a town of some standing.
+const WELL_PEOPLED := 0.2
 ## Ore or timber in store for each person living there.
-const SPARE_PER_HEAD := 1.0
-## Or, in a town too large for that whose stores are full (this share of all they can
-## hold), as much coming in as this: what is used is made good at once.
-const FULL_STORES := 0.9
-const FLOWING_SUPPLY := 1.5
+const SPARE_PER_HEAD := 0.1
 
 # ----------------------------------------------------------------- how often
 
 ## A place in a year, while its condition holds. World-wide weather lasts for
 ## generations; a calamity on one place is over in five years, and somebody there
 ## is likelier to be put to it.
-const BEAST_CHANCE := 0.02
+const BEAST_CHANCE := 0.04
+## One that strays out of the wilds where nothing presses at all.
+const STRAY_CHANCE := 0.0035
 const BEAST_CHANCE_HERE := 0.45
 ## While an incursion is on over the whole world, which is four years.
 const BEAST_CHANCE_INCURSION := 0.08
 ## Of the times nobody goes, how often it comes to more than fear.
-const HARM_SHARE := 0.6
+const HARM_SHARE := 0.3
+const HARM_SHARE_RAMPANT := 0.45
 const HUNGER_CHANCE := 0.22
 const HUNGER_CHANCE_HERE := 0.3
 const PLAGUE_CHANCE := 0.14
 const PLAGUE_CHANCE_HERE := 0.3
-const BUILD_CHANCE := 0.05
+const BUILD_CHANCE := 0.4
 ## A beast already known is gone after sooner than a rumour.
-const KNOWN_BEAST := 2.5
+const KNOWN_BEAST := 4.0
 ## Years a place is left alone after a tale of the same sort: a hunger that lasts a
 ## century is one tale in two generations, not one for every lord.
-const REST := {"beast": 12, "hunger": 40, "plague": 15, "build": 60}
-const MAX_LANDMARKS := 4
+const REST := {"beast": 12, "hunger": 40, "plague": 15, "build": 10}
+## What stands at one place under a name of its own. Where there are so many, the
+## oldest is built anew, under the name of whoever does it, once it is this old: or
+## in a thousand years every town would be full, and nobody ever build again.
+const MAX_LANDMARKS := 6
+const WORN_YEARS := 300
 ## A beast not heard of for this long is not the same beast.
-const BEAST_FORGOTTEN_YEARS := 40
+const BEAST_FORGOTTEN_YEARS := 25
 
 # ------------------------------------------------------------------ outcomes
 
 const HUNT_FELL := 0.22
 const HUNT_BOTH := 0.12
+## A beast that strayed out of quiet wilds alone is this much less of a match.
+const LONE_BEAST := 0.4
 ## Those two are deaths. Where the monsters were called down on the place alone it
 ## comes to neither, and as often the beast is driven off alive.
 const HUNT_OLDEST := 55
@@ -128,13 +141,12 @@ static func step(tick: int) -> void:
 	for id: StringName in GameState.world.settlements:
 		var s: SettlementState = GameState.world.settlements[id]
 		var sky: Dictionary = skies.get(id, skies[&""])
-		if _monsters_press(s, sky):
-			_beast(s, sky, tick)
-		if _is_starving(s) or _is_parched(s, sky):
+		_beast(s, sky, tick)
+		if s.is_starving() or _is_parched(s, sky):
 			_hunger(s, sky, tick)
 		if _is_sick(s, sky):
 			_plague(s, sky, tick)
-		if _is_rich(s) and _has_material(s, sky):
+		if _prospers(s) and _has_material(s):
 			_build(s, tick)
 
 
@@ -170,8 +182,7 @@ static func _calamities(tick: int) -> Dictionary:
 
 ## Monsters come down on this place.
 static func _monsters_press(_s: SettlementState, sky: Dictionary) -> bool:
-	return GameState.world.global_monster_threat_level >= PRESS_THREAT \
-		or GameState.world.monster_spawn_rate >= PRESS_SPAWN \
+	return GameState.world.monsters_high() or GameState.world.monster_spawn_rate >= PRESS_SPAWN \
 		or _is_incursion(sky) or float(sky["raid"]) >= PRESS_RAID
 
 
@@ -192,11 +203,6 @@ static func _is_called(sky: Dictionary) -> bool:
 	return (sky["here"] as Dictionary).has(&"monster_incursion")
 
 
-## There is nothing left to eat here.
-static func _is_starving(s: SettlementState) -> bool:
-	return s.starving
-
-
 ## The fields of this one place have dried up, though the realm still feeds it.
 static func _is_parched(_s: SettlementState, sky: Dictionary) -> bool:
 	return (sky["here"] as Dictionary).has(&"drought") and float(sky.get(&"drought", 0.0)) >= CALAMITY_HOLDS
@@ -206,29 +212,18 @@ static func _is_sick(_s: SettlementState, sky: Dictionary) -> bool:
 	return float(sky.get(&"plague", 0.0)) >= CALAMITY_HOLDS
 
 
-## Fewer than a third of the towns are richer. Where many stand at the same
-## height they all count: a rich country builds in more than one place.
-static func _is_rich(s: SettlementState) -> bool:
-	if s.wealth < RICH_WEALTH:
+## Fed, reached by some road, and with money about: well above the ordinary town,
+## among the richest third, or grown into its ground.
+static func _prospers(s: SettlementState) -> bool:
+	if s.wealth < RICH_WEALTH or s.is_starving() or Trade.cut_off(s.id) != "":
 		return false
-	var richer := 0
-	for id: StringName in GameState.world.settlements:
-		if (GameState.world.settlements[id] as SettlementState).wealth > s.wealth + 0.5:
-			richer += 1
-	return float(richer) < float(GameState.world.settlements.size()) * RICH_SHARE
+	return s.fullness() >= WELL_PEOPLED or Industry.is_rich(s) \
+		or float(Industry.wealth_rank(s) - 1) < float(GameState.world.settlements.size()) * RICH_SHARE
 
 
-## There is stone or timber lying about, or more of it coming in than a full store
-## can take.
-static func _has_material(s: SettlementState, sky: Dictionary) -> bool:
-	return maxf(s.local_ore, s.local_wood) >= s.population * SPARE_PER_HEAD \
-		or _is_flowing(s.local_ore, GameState.world.ore_supply_rate, float(sky.get(&"mineral_strike", 0.0))) \
-		or _is_flowing(s.local_wood, GameState.world.wood_supply_rate, float(sky.get(&"blessed_grove", 0.0)))
-
-
-static func _is_flowing(stock: float, rate: float, blessing: float) -> bool:
-	return stock >= SimConfig.MAX_LOCAL_STOCK * FULL_STORES \
-		and (rate >= FLOWING_SUPPLY or blessing >= CALAMITY_HOLDS)
+## There is stone or timber lying about.
+static func _has_material(s: SettlementState) -> bool:
+	return maxf(s.local_ore, s.local_wood) >= s.population * SPARE_PER_HEAD
 
 
 static func _is_rested(s: SettlementState, sort: String, tick: int) -> bool:
@@ -256,9 +251,18 @@ static func beast_at(s: SettlementState, tick: int) -> Dictionary:
 	return s.beast
 
 
-## Whether monsters are more than a story here now, for a sheet that would name the
-## one still abroad.
+## The same, for whoever would name it as a danger now. One that was called down
+## here is a story again once the call is over and nothing else presses.
+static func beast_abroad(s: SettlementState, tick: int) -> Dictionary:
+	var known := beast_at(s, tick)
+	return known if known.is_empty() or are_monsters_about(s, tick) else {}
+
+
+## Whether monsters are more than a story here now.
 static func are_monsters_about(s: SettlementState, tick: int) -> bool:
+	var known := beast_at(s, tick)
+	if not known.is_empty() and not bool(known.get("called", false)):
+		return true
 	var skies := _calamities(tick)
 	return _monsters_press(s, skies.get(s.id, skies[&""]))
 
@@ -273,6 +277,9 @@ static func _beast(s: SettlementState, sky: Dictionary, tick: int) -> void:
 		return
 	var rng := RngService.stream(&"deeds")
 	var chance := (BEAST_CHANCE_INCURSION if _is_incursion(sky) else BEAST_CHANCE) * (KNOWN_BEAST if draws else 1.0)
+	var pressed := _monsters_press(s, sky)
+	if not pressed and not draws:
+		chance = STRAY_CHANCE
 	if called:
 		chance = BEAST_CHANCE_HERE
 	if rng.randf() >= chance:
@@ -281,13 +288,15 @@ static func _beast(s: SettlementState, sky: Dictionary, tick: int) -> void:
 	if hunters.is_empty():
 		# A place that has just been struck is not struck again at once, whoever is
 		# still out there.
-		if _monsters_rampage(s, sky) and _is_rested(s, "beast", tick) \
-				and rng.randf() < HARM_SHARE:
+		if pressed and _is_rested(s, "beast", tick) \
+				and rng.randf() < (HARM_SHARE_RAMPANT if _monsters_rampage(s, sky) else HARM_SHARE):
 			_harm(s, known, sky, tick, rng)
 		return
 	var hunter: NotableIndividual = hunters[rng.randi_range(0, hunters.size() - 1)]
 	var fate := rng.randf()
 	var outcome := "slain"
+	if not pressed:
+		fate /= LONE_BEAST
 	if fate < HUNT_FELL + HUNT_BOTH:
 		outcome = "driven" if called else ("fell" if fate < HUNT_FELL else "both")
 	_hunt(s, hunter, known, outcome, sky, tick)
@@ -373,7 +382,7 @@ static func _hunger(s: SettlementState, sky: Dictionary, tick: int) -> void:
 	if RngService.stream(&"deeds").randf() >= (HUNGER_CHANCE_HERE if here else HUNGER_CHANCE):
 		return
 	var facts := _facts(kind, s, p, tick)
-	facts["trouble"] = "famine" if _is_starving(s) else "drought"
+	facts["trouble"] = "famine" if s.is_starving() else "drought"
 	_record(facts, s, p, _whence({}, sky, &"drought", p.birth_event_id), tick)
 	_felt(s, kind)
 
@@ -414,7 +423,7 @@ static func _is_capital(s: SettlementState) -> bool:
 static func _build(s: SettlementState, tick: int) -> void:
 	var p := _lord_of(s, tick)
 	if p == null or not p.has_tag(&"scholarly") or has_done(p, "build") \
-			or s.landmarks.size() >= MAX_LANDMARKS or not _is_rested(s, "build", tick):
+			or not _has_room_to_build(s, tick) or not _is_rested(s, "build", tick):
 		return
 	if RngService.stream(&"deeds").randf() >= BUILD_CHANCE:
 		return
@@ -429,8 +438,17 @@ static func _build(s: SettlementState, tick: int) -> void:
 	s.wealth *= 1.0 - BUILD_COST
 
 
+static func _has_room_to_build(s: SettlementState, tick: int) -> bool:
+	return s.landmarks.size() < MAX_LANDMARKS \
+		or tick - int(s.landmarks[0]["tick"]) >= WORN_YEARS * SimConfig.TICKS_PER_YEAR
+
+
 ## Something the place has not got yet, and what its people live on wants first.
+## Where there is no more room, another of what has stood longest: GameState.apply
+## takes that away.
 static func _thing_to_build(s: SettlementState, tick: int) -> String:
+	if s.landmarks.size() >= MAX_LANDMARKS:
+		return String(s.landmarks[0]["thing"])
 	var wanted: Array = {Industry.FARMING: ["levee", "bridge", "tower"], Industry.TRADE: ["bridge", "tower", "levee"],
 		Industry.FORESTRY: ["bridge", "levee", "tower"], Industry.MINING: ["tower", "bridge", "levee"],
 		Industry.FRONTIER: ["tower", "levee", "bridge"]}.get(s.industry, ["bridge", "levee", "tower"])

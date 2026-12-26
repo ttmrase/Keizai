@@ -81,6 +81,12 @@ static func generate_branch_axes(parent: Organization, drift_bias: Dictionary,
 	return axes
 
 
+## The wealth of the ordinary town at which the whole country leans to commerce as
+## far as it goes. A world of six hundred quiet years has about three quarters of
+## it, one of a hundred a fifth.
+const WEALTH_OF_A_TRADING_TOWN := 4500.0
+
+
 ## Pulls every organization's ideology toward what the current world rewards.
 ## Called on the drift epoch, not every tick — ideology should move like weather,
 ## not like a dial.
@@ -89,7 +95,7 @@ static func drift_all(tick: int) -> void:
 	var threat := world.global_monster_threat_level
 	var scarcity := 1.0 - clampf(world.global_harvest_modifier, 0.0, 1.0)
 	var unrest := world.global_unrest
-	var trade := clampf(world.global_wealth / 4000.0, 0.0, 1.0)
+	var trade := clampf(world.global_wealth / (WEALTH_OF_A_TRADING_TOWN * maxf(1.0, world.settlements.size())), 0.0, 1.0)
 	var faith := clampf(world.recent_disaster_pressure / 6.0, 0.0, 1.0)
 
 	for org in GameState.active_organizations():

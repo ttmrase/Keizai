@@ -19,6 +19,8 @@ const OLD_AGE := 68
 const UNREST_ALARM := 0.6
 const PRESSURE_FLOOR := 0.45
 const THREAT_ALARM := 0.7
+## Monsters this thick along the roads, whatever they are to the people (see Wilds).
+const WILDS_ALARM := 0.5
 
 
 ## The list, most pressing first. Each item says what it is (`label`, `title`,
@@ -354,6 +356,11 @@ static func _divided_faith(out: Array[Dictionary]) -> void:
 static func _monsters(out: Array[Dictionary]) -> void:
 	var threat := GameState.world.global_monster_threat_level
 	if threat < THREAT_ALARM:
+		var thick := Wilds.thick(GameState.world.tick)
+		if thick >= WILDS_ALARM:
+			out.append(_item("兆し", "魔物が野に溢れている", "獣が町へ下り、長い街道と辺境の道から荷車が消えてゆく",
+				&"claw", Palette.DANGER, 0.2 + 0.25 * thick, "map"))
+			out.back()["overlay"] = "trade"
 		return
 	# Whoever stands to gain most by it.
 	var armed: Organization = null

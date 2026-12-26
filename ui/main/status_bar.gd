@@ -134,8 +134,8 @@ func _refresh() -> void:
 			_realm.text = "%d国分立・%s" % [polities, _realm.text]
 		_realm.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 
-	_set_gauge(0, "魔物", &"claw", w.global_monster_threat_level,
-		Palette.severity(w.global_monster_threat_level))
+	var monsters := Wilds.of_the_world(SimClock.current_tick)
+	_set_gauge(0, "魔物", &"claw", monsters, Palette.severity(monsters))
 	_set_gauge(1, "不満", &"unrest", w.global_unrest, Palette.severity(w.global_unrest))
 	var harvest_norm: float = clampf(w.global_harvest_modifier / 1.5, 0.0, 1.0)
 	_set_gauge(2, "収穫", &"wheat", harvest_norm, Palette.severity(1.0 - harvest_norm))

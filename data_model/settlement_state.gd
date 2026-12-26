@@ -99,10 +99,11 @@ func food_seasons() -> float:
 	return food_stock / food_use()
 
 
-## How many years its store lasts if things stay as they are and nobody sells it
-## any bread; INF where what it grows and is sent is enough.
+## How many years its store lasts if things stay as they are; INF where what it
+## grows, is sent and buys is enough. Behind shut roads nothing is bought, but a
+## little bread still finds its way into a town in uproar (see Trade).
 func years_of_store() -> float:
-	var short := 1.0 - grown - maxf(0.0, relief) / food_use()
+	var short := 1.0 - grown - (maxf(0.0, relief) + Trade.bread_bought(id) / SimConfig.TICKS_PER_YEAR) / food_use()
 	return INF if short <= 0.0 else food_seasons() / short / SimConfig.TICKS_PER_YEAR
 
 

@@ -12,6 +12,7 @@ func run() -> void:
 	_check_a_quiet_world()
 	_check_monsters()
 	_check_a_grown_world()
+	_check_the_gauge()
 	_check_it_repeats()
 	_check_the_person_decides()
 	_check_nobody_goes()
@@ -56,47 +57,79 @@ func _hunt(p: NotableIndividual, outcome: String, i := 0) -> HistoryEvent:
 # -------------------------------------------------------------- the conditions
 
 func _check_a_quiet_world() -> void:
-	SimTestHarness.fresh_world(SEED)
-	SimTestHarness.advance(2400)
-	check_eq(_deeds("hunt").size() + _deeds("harm").size(), 0, "no beast where the monsters were left alone")
-	check_eq(_deeds("stay").size() + _deeds("flee").size(), 0, "nor an answer to a plague that never came")
-	# A town may go hungry by itself; with that, there are still few.
-	check(_deeds().size() <= 18, "a quiet world should see a handful in a century: %d in six" % _deeds().size())
+	var told := 0
+	for world_seed: int in [SEED, 42]:
+		SimTestHarness.fresh_world(world_seed)
+		SimTestHarness.advance(2400)
+		var all := _deeds().size()
+		told += all
+		check(all >= 25 and all <= 60, "a reader who touches nothing should meet a deed every ten or twenty years: %d" % all)
+		check(_deeds("build").size() * 2 > all, "most of them something built: %d" % _deeds("build").size())
+		check(_deeds("hunt").size() <= 18, "and now and then a beast: %d" % _deeds("hunt").size())
+		check_eq(_deeds("harm").size(), 0, "that does no harm where nothing drives it")
+		check_eq(_deeds("stay").size() + _deeds("flee").size(), 0, "nobody answers a plague that never came")
+		var dead := _deeds().filter(func(e: HistoryEvent) -> bool: return bool(e.payload.get("dead", false))).size()
+		check(dead <= 6, "nor does more than one a century die of a deed: %d" % dead)
+	check_gt(float(told), 59.0, "two quiet worlds together see sixty in six hundred years")
 
 
 ## Two hundred quiet years first: by then the people are so many, and so well
-## guarded, that no number of monsters is a threat to them all together, and stores
-## are as full as they can be. The dials and the great calamities have to be
-## answered there as well.
+## guarded, that no number of monsters is a threat to them all together. The dial —
+## from where its card first says 多い — and the great calamities have to be answered
+## there as well.
 func _check_a_grown_world() -> void:
-	for lever: String in ["monster dial", "incursions", "supply dials"]:
+	for lever: String in ["monster dial", "monster dial at 多い", "incursions"]:
 		SimTestHarness.fresh_world(41)
 		SimTestHarness.advance(800)
 		var before := _deeds("hunt").size() + _deeds("harm").size()
-		check_eq(before, 0, "nothing came before it was sent")
-		var s := _town()
-		if lever == "supply dials":
-			s.population = 9000.0
-			s.local_ore = SimConfig.MAX_LOCAL_STOCK
-			s.local_wood = SimConfig.MAX_LOCAL_STOCK
-			check(not Deeds._has_material(s, _sky()), "a great town has a use for all it stores")
-			GodPowerAPI.set_wood_supply_rate(2.4)
-			check(Deeds._has_material(s, _sky()), "until more comes than its stores can take")
-			GodPowerAPI.set_wood_supply_rate(1.0)
-			check(Deeds._has_material(s, _sky().merged({&"mineral_strike": 1.0})), "or a vein is struck there")
-			continue
+		check(before <= 4, "few came before they were sent: %d" % before)
 		if lever == "monster dial":
 			GodPowerAPI.set_monster_spawn_rate(2.2)
+		elif lever == "monster dial at 多い":
+			GodPowerAPI.set_monster_spawn_rate(DialCard.DIALS[3]["bands"][2])
 		for turn in 10:
 			if lever == "incursions":
 				GodPowerAPI.trigger_disaster(&"monster_incursion", &"", 1.0)
 			SimTestHarness.advance(40)
-		check_gt(float(_deeds("hunt").size() + _deeds("harm").size()), 3.0, "%s in a grown world should be answered" % lever)
-		if lever == "monster dial":
-			check(GameState.world.global_monster_threat_level < Deeds.PRESS_THREAT, "small as the threat is")
+		check_gt(float(_deeds("hunt").size() + _deeds("harm").size() - before), 3.0, "%s in a grown world should be answered" % lever)
+		if lever != "incursions":
+			check(not GameState.world.monsters_high(), "small as the threat is")
 			check(Deeds.are_monsters_about(_town(), SimClock.current_tick), "and a sheet may say what is abroad")
 			GodPowerAPI.set_monster_spawn_rate(1.0)
+			_town().beast = {}
 			check(not Deeds.are_monsters_about(_town(), SimClock.current_tick), "and no more when they are called off")
+
+
+## The gauge of the world and that of a place, against what is really out there.
+func _check_the_gauge() -> void:
+	SimTestHarness.fresh_world(41)
+	SimTestHarness.advance(800)
+	var s := _town()
+	var tick := SimClock.current_tick
+	for other: SettlementState in GameState.world.settlements.values():
+		other.beast = {}
+	check(Wilds.of_the_world(tick) < 0.05, "a grown and quiet world reads nothing")
+	for rate: float in [1.4, 1.8, 2.2, 3.0]:
+		GodPowerAPI.set_monster_spawn_rate(rate)
+		check(Deeds.are_monsters_about(s, tick), "at %.1f they are about" % rate)
+		check_near(Wilds.of_the_world(tick), (rate - 1.0) / 2.0, 0.05, "and the gauge says how thick")
+		check_eq(Wilds.at(s, tick), Wilds.of_the_world(tick), "the same as the sheet of a town")
+	# The portent of it: where they are thick, though no threat to the people.
+	for rate: float in [1.8, 2.0]:
+		GodPowerAPI.set_monster_spawn_rate(rate)
+		check(GameState.world.global_monster_threat_level < Portents.THREAT_ALARM, "the people are in no danger")
+		check_eq(Portents.current(tick, 40).any(func(item: Dictionary) -> bool:
+			return item["title"] == "魔物が野に溢れている"), rate == 2.0, "at %.1f" % rate)
+	GodPowerAPI.set_monster_spawn_rate(1.0)
+	s.beast = {"name": "x", "since": tick, "last": tick, "event": "", "fell": [], "called": false}
+	check_gt(Wilds.of_the_world(tick), 0.02, "one beast with a name is something to the world")
+	check(Wilds.at(s, tick) >= Wilds.BEAST and Wilds.at(_town(1), tick) < 0.05, "and more where it is")
+	s.beast["called"] = true
+	check(Wilds.at(s, tick) < 0.05 and Deeds.beast_abroad(s, tick).is_empty(),
+		"one called down there is a story once the call is over")
+	check_near(Wilds.at(s, tick, 0.6), 0.6, 0.05, "and a danger while it lasts")
+	GodPowerAPI.trigger_disaster(&"monster_incursion", &"", 1.0)
+	check_near(Wilds.of_the_world(tick), Wilds.INCURSION, 0.05, "a great incursion is on the gauge from its first day")
 
 
 func _check_monsters() -> void:
@@ -187,8 +220,11 @@ func _check_nobody_goes() -> void:
 				guild.dynasty_seat_settlement_id = &""
 			GodPowerAPI.trigger_disaster(&"monster_incursion", _town().id, 1.0)
 			SimTestHarness.advance(16)
-			hunts += _deeds("hunt").size()
-			harms += _deeds("harm").size()
+			# Those called down here: one may have strayed in elsewhere.
+			var called := _deeds().filter(func(e: HistoryEvent) -> bool: return e.payload.has("called"))
+			for e: HistoryEvent in called:
+				hunts += int(e.payload["kind"] == "hunt")
+				harms += int(e.payload["kind"] == "harm")
 		check(hunts > 0 if martial else hunts == 0, "hunters where there are some: %s %d" % [martial, hunts])
 		check(harms > 0 if not martial else harms == 0, "and harm where there are none: %s %d" % [martial, harms])
 
@@ -358,7 +394,7 @@ func _check_landmarks() -> void:
 	var p := _lord(&"scholarly")
 	s.wealth = 9000.0
 	s.local_wood = s.population * 2.0
-	check(Deeds._is_rich(s) and Deeds._has_material(s, _sky()), "a rich town with timber can build")
+	check(Deeds._prospers(s) and Deeds._has_material(s), "a rich town with timber can build")
 	var tick := SimClock.current_tick
 	for year in 400:
 		if s.landmarks.is_empty():
@@ -383,12 +419,26 @@ func _check_landmarks() -> void:
 	for year in 400:
 		Deeds._build(s, tick)
 	check(s.landmarks.is_empty(), "a lord of another nature never builds")
+	# Where six stand already the oldest is built anew, once it is old enough.
+	p.personality_tags = [&"scholarly"] as Array[StringName]
+	for i in Deeds.MAX_LANDMARKS:
+		s.landmarks.append({"name": "橋%d" % i, "thing": "tower" if i == 0 else "bridge", "tick": tick + i, "person": "", "house": "", "event": ""})
+	var worn := tick + Deeds.WORN_YEARS * SimConfig.TICKS_PER_YEAR
+	for year in 100:
+		Deeds._build(s, worn - 4)
+	check_eq(s.landmarks[0]["name"], "橋0", "what is not worn out is left standing")
+	for year in 100:
+		Deeds._build(s, worn)
+	check_eq(s.landmarks.size(), Deeds.MAX_LANDMARKS, "a town has no more than so many")
+	check_eq(s.landmarks[0]["name"], "橋1", "the oldest is gone")
+	check_eq([s.landmarks.back()["thing"], s.landmarks.back()["person"]], ["tower", String(p.person_id)],
+		"and another like it stands under the name of whoever built it")
 	# A town no richer than most, or without timber, has nothing to build with.
 	s.wealth = 0.0
-	check(not Deeds._is_rich(s), "a poor town is not rich")
+	check(not Deeds._prospers(s), "a poor town does not prosper")
 	s.local_wood = 0.0
 	s.local_ore = 0.0
-	check(not Deeds._has_material(s, _sky()), "nor has an empty yard timber")
+	check(not Deeds._has_material(s), "nor has an empty yard timber")
 
 
 # ------------------------------------------------------------------ the words

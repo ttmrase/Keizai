@@ -41,7 +41,7 @@ const FOOD_RELIEF_MOST := 0.30
 ## or a place that lives by others' bread would stay for ever the size it began;
 ## and what it keeps is what lets it go on having children, or the farms would
 ## feed the mines until both were gone.
-const FOOD_ENOUGH_TO_LIVE := 0.32
+const FOOD_ENOUGH_TO_LIVE := 0.40
 const FOOD_WANTED_SEASONS := 8.0
 const FOOD_KEPT_BACK := 0.6
 const FOOD_KEPT_SEASONS := 5.0
@@ -62,7 +62,8 @@ const MAX_WEALTH := 20000.0
 ## 4.72 seasons of what they eat, at which births and deaths come out even. Past
 ## that more bread does not bring more children, so this is what bounds a town,
 ## and a town comes to rest at its capacity while it is fed.
-const LAND_FEEDS_PER_HEAD := 4.72 * FOOD_CONSUMPTION_PER_CAPITA
+const LAND_FEEDS_PER_HEAD := BREAK_EVEN_SEASONS * FOOD_CONSUMPTION_PER_CAPITA
+const BREAK_EVEN_SEASONS := 4.72
 ## A granary holds this many times that: what a place has against bad years.
 const GRANARY_OVER_LAND := 1.6
 ## Every place in a world made before places differed had room for 3000 of food.
@@ -78,18 +79,51 @@ const TRADE_TOLL := 0.6
 const TRADE_UNREST_CLOSES := 0.6
 const TRADE_FOOD_UNDER_UNREST := 0.25
 ## Monsters keep the carts at home above this, on a road as long as this.
-const TRADE_MONSTERS_CLOSE := 0.6
+const TRADE_MONSTERS_CLOSE := 0.55
 const TRADE_LONG_ROAD := 0.4
+## Where they shut a road, the share of a load of bread that still comes through
+## under arms: too little to feed a town, enough that a mining one does not die out.
+const TRADE_FOOD_UNDER_ARMS := 0.25
 const TRADE_VALUE_OF_FOOD := 0.05
 ## What each end earns of the worth of what passed, and the most one road brings.
 const TRADE_PROFIT := 1.0
 const TRADE_MOST_PROFIT := 100.0
 const TRADE_SMOOTHING := 0.2
+## What the fields of a town yield while a front lies across every road to it:
+## those outside the walls go half tended.
+const SIEGE_HARVEST := 0.87
 
 # --- Population ---
 const BASE_BIRTH_RATE := 0.0075
 const BASE_DEATH_RATE := 0.0055
+## So many seasons of food in store and people have all the children they would.
+const FOOD_FOR_EVERY_CHILD := 8.0
+## Past what keeps births and deaths even, children come this much faster with each
+## season more in store: a town short a tenth of its people by a plague has them
+## again in a generation, not in two centuries.
+const ROOM_TO_GROW := 10.0
+## A town that lives by others' bread is never as well stocked as one with fields.
+## With this many seasons in store and a road open its people hold their numbers —
+## one season less, and that counts for nothing — and room to grow, up to the
+## third, counts with them for the second as much as with a farming town. Without
+## that a mining town that lost a tenth would sit at its smaller size for good.
+const STORE_OF_A_BUYER := 4.0
+const ROOM_FOR_A_BUYER := 0.5
+const MOST_ROOM_FOR_A_BUYER := 0.5
 const STARVATION_DEATH_RATE := 0.018
+## Land once cleared draws people back. Where the country is full, or old enough
+## that its ground has long been broken (none of it to speak of for two centuries,
+## all from the fourth on), a town that stands below this share of what its ground
+## carries — of as much of it as the country round it has peopled, in a young one —
+## fills again, the faster the emptier it is, by up to this much of itself a
+## season: children raised, and whoever comes for a house with nobody in it. It is
+## mostly how a hardship passes. But nothing here knows how large a town has been:
+## one that never grew to its ground is drawn up by it all the same, and a whole
+## country struck down in its first centuries grows back no faster than it grew.
+const CLEARED_FROM_YEAR := 200.0
+const CLEARED_BY_YEAR := 400.0
+const CLEARED_SHARE := 0.6
+const RESETTLING_RATE := 0.025
 const MIN_POPULATION := 20
 const MAX_POPULATION := 20000
 
@@ -116,7 +150,7 @@ const HARDSHIP_CEILING := 0.55
 const MONSTER_BASE_GROWTH := 0.012
 const MONSTER_CARRYING_CAPACITY := 1200.0
 const MONSTER_CULL_PER_POWER := 0.25   # how effectively hunter power suppresses monsters
-const MONSTER_RAID_DAMAGE := 0.0042    # extra per-tick mortality at maximum threat
+const MONSTER_RAID_DAMAGE := 0.0018    # extra per-tick mortality at maximum threat
 ## Monsters seep back into the world even after being wiped out. Growth alone is
 ## multiplicative, so without this a single effective purge would end the threat
 ## permanently — and with it every institution that exists to answer it.

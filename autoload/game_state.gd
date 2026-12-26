@@ -1093,6 +1093,8 @@ func _apply_deed(e: HistoryEvent) -> void:
 	if p.has("landmark"):
 		s.landmarks.append({"name": what, "thing": String(p.get("thing", "")), "tick": e.tick,
 			"person": String(e.subject_person_id), "house": String(e.subject_org_id), "event": String(e.event_id)})
+		while s.landmarks.size() > Deeds.MAX_LANDMARKS:
+			s.landmarks.pop_front()
 	if p.has("village"):
 		s.villages_lost.append(String(p["village"]))
 	if p.has("beast"):
@@ -1219,6 +1221,7 @@ func step_resources(tick: int) -> void:
 	# there, which is not a country so much as eight unrelated villages.
 	_redistribute_food()
 	Trade.step(tick, regions)
+	var cleared := _ground_cleared(tick)
 	for id in world.settlements:
 		var s: SettlementState = world.settlements[id]
 		var pop := s.population
@@ -1235,9 +1238,14 @@ func step_resources(tick: int) -> void:
 			* float(mods.get("wood", 1.0)) * Industry.yield_modifier(s.industry, "wood") \
 			* s.timber \
 			* float(here.get("wood", 1.0))
-		var food_gain: float = SimConfig.FOOD_YIELD_PER_CAPITA * pop * world.global_harvest_modifier \
-			* Industry.yield_modifier(s.industry, "food") * s.fertility * float(here.get("harvest", 1.0))
+		var ordinary: float = SimConfig.FOOD_YIELD_PER_CAPITA * pop * world.global_harvest_modifier \
+			* Industry.yield_modifier(s.industry, "food") * s.fertility
+		if not world.wars.is_empty() and Trade.cut_off(id) == Trade.WAR:
+			ordinary *= SimConfig.SIEGE_HARVEST
+		var food_gain := ordinary * float(here.get("harvest", 1.0))
 		var food_use: float = SimConfig.FOOD_CONSUMPTION_PER_CAPITA * pop
+		# How hungry it would be this season but for what was called down on it.
+		var own_hunger := clampf((food_use - ordinary - s.food_stock) / maxf(1.0, food_use), 0.0, 1.0)
 
 		s.grown = food_gain / maxf(1.0, food_use)
 
@@ -1259,8 +1267,33 @@ func step_resources(tick: int) -> void:
 				- s.wealth * (SimConfig.WEALTH_DECAY + s.wealth * SimConfig.WEALTH_LUXURY),
 			0.0, SimConfig.MAX_WEALTH)
 
-		var food_security := clampf(minf(s.food_stock, s.land_feeds()) / maxf(1.0, food_use * 8.0), 0.0, 1.0)
+		var food_security := clampf(minf(s.food_stock, s.land_feeds())
+			/ maxf(1.0, food_use * SimConfig.FOOD_FOR_EVERY_CHILD), 0.0, 1.0)
+		const EVEN := SimConfig.BREAK_EVEN_SEASONS / SimConfig.FOOD_FOR_EVERY_CHILD
+		var fullness := s.fullness()
+		if s.grown >= 1.0:
+			# Whom their own fields feed have children by the room there is, however
+			# empty a bad year has left the granary.
+			food_security = maxf(food_security, minf(1.0, EVEN / maxf(0.01, fullness)))
+		else:
+			if food_gain + s.relief >= food_use:
+				# And whom the realm's wagons feed at least do not dwindle.
+				food_security = maxf(food_security, EVEN)
+			if fullness < 1.0 and s.reach > 0.0 and not s.feeds_itself():
+				# A town that buys its bread is never well stocked, and buys the more
+				# the less it has. While that keeps enough in store, its people too have
+				# children by the room there is, though more warily.
+				var stocked := clampf(s.food_stock / maxf(1.0, food_use) - SimConfig.STORE_OF_A_BUYER + 1.0, 0.0, 1.0)
+				var room := minf(1.0 / maxf(0.01, fullness) - 1.0, SimConfig.MOST_ROOM_FOR_A_BUYER)
+				food_security = maxf(food_security, stocked * EVEN * (1.0 + SimConfig.ROOM_FOR_A_BUYER * s.reach * room))
+		if food_security > EVEN:
+			food_security = minf(1.0, EVEN + (food_security - EVEN) * SimConfig.ROOM_TO_GROW)
 		var birth_rate: float = SimConfig.BASE_BIRTH_RATE * (0.35 + 0.65 * food_security)
+		if fullness < cleared:
+			# Only on what is left once everybody is fed: a town short of bread would
+			# raise children on the last of its store and starve for ever.
+			birth_rate += SimConfig.RESETTLING_RATE * (1.0 - fullness / cleared) * (1.0 - threat) \
+				* maxf(0.0, food_security - EVEN) / (1.0 - EVEN)
 		var death_rate: float = SimConfig.BASE_DEATH_RATE \
 			+ SimConfig.STARVATION_DEATH_RATE * starvation_severity \
 			+ SimConfig.MONSTER_RAID_DAMAGE * threat
@@ -1275,10 +1308,15 @@ func step_resources(tick: int) -> void:
 			+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s) \
 			- relief
 		# A calamity laid on one place brings it to the brink of rising and no
-		# further. Past that only its own hunger, fear and quarrels take it, or a
-		# god could choose which house the crowd pulls down.
-		if hardship > 0.0 and troubles < SimConfig.HARDSHIP_CEILING:
-			troubles = minf(troubles + hardship, SimConfig.HARDSHIP_CEILING)
+		# further, the hunger and the fear it brings counted in. Past that only what
+		# the place would suffer anyway takes it, or a god could choose which house
+		# the crowd pulls down.
+		if hardship > 0.0:
+			var its_own: float = SimConfig.UNREST_FROM_STARVATION * own_hunger \
+				+ SimConfig.UNREST_FROM_MONSTERS * world.global_monster_threat_level \
+				+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s) \
+				- relief
+			troubles = maxf(its_own, minf(troubles + hardship, SimConfig.HARDSHIP_CEILING))
 		var unrest_target: float = clampf(troubles, 0.0, 1.0)
 		# Quicker only the way the calamity or the blessing pulls: a drought does
 		# not hurry a rising town back to calm.
@@ -1305,6 +1343,20 @@ func step_resources(tick: int) -> void:
 	_step_monsters(mods)
 	_expire_disasters(tick)
 	world.recent_disaster_pressure = maxf(0.0, world.recent_disaster_pressure * 0.9965)
+
+
+## The share of its ground below which a town fills again (see
+## SimConfig.CLEARED_SHARE): by how full the country is now, or by how old it is,
+## whichever is more.
+func _ground_cleared(tick: int) -> float:
+	var year := float(tick) / SimConfig.TICKS_PER_YEAR
+	var people := 0.0
+	var room := 1.0
+	for id in world.settlements:
+		people += world.settlements[id].population
+		room += world.settlements[id].capacity
+	return SimConfig.CLEARED_SHARE * clampf(maxf(people / room, (year - SimConfig.CLEARED_FROM_YEAR)
+		/ (SimConfig.CLEARED_BY_YEAR - SimConfig.CLEARED_FROM_YEAR)), 0.0, 1.0)
 
 
 ## Moves food from regions with a surplus to regions running short, keeping some

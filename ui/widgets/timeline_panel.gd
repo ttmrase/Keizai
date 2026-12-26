@@ -135,7 +135,7 @@ func _on_series(index: int) -> void:
 func _sync_cards() -> void:
 	var world := GameState.world
 	var present := {&"population": world.global_population, &"unrest": world.global_unrest,
-		&"wealth": world.global_wealth, &"threat": world.global_monster_threat_level,
+		&"wealth": world.global_wealth, &"threat": Wilds.of_the_world(SimClock.current_tick),
 		&"faith": world.faith_concentration, &"trade": world.trade_volume}
 	var counts := Timeline.noble_counts()
 	present[&"noble"] = counts.back().y if not counts.is_empty() else 0

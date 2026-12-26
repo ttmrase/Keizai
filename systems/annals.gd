@@ -13,6 +13,10 @@ extends RefCounted
 ##
 ## A world saved before the table existed starts it from the season it is next
 ## played, and what came before stays unknown: it is not made up afterwards.
+##
+## The monsters are noted as every gauge reads them (Wilds.of_the_world). A row
+## written before the gauges agreed holds only what threatened the people as a
+## whole, which a grown country kept at nothing; it is left as it was written.
 
 ## The columns of a row in WorldState.annals.
 enum { TICK, POPULATION, UNREST, WEALTH, THREAT, FAITH, TRADE, COLUMNS }
@@ -35,7 +39,7 @@ static func step(tick: int) -> void:
 
 static func _record(world: WorldState, tick: int) -> void:
 	world.annals.append([tick, roundf(world.global_population), snappedf(world.global_unrest, 0.001),
-		roundf(world.global_wealth), snappedf(world.global_monster_threat_level, 0.001),
+		roundf(world.global_wealth), snappedf(Wilds.of_the_world(tick), 0.001),
 		snappedf(world.faith_concentration, 0.001), snappedf(world.trade_volume, 0.1)])
 	if world.annals.size() > MAX_ROWS:
 		_thin(world)

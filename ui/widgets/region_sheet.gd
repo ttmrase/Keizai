@@ -514,7 +514,7 @@ static func _threat_at(s: SettlementState) -> float:
 		if def != null:
 			raid = maxf(raid, float(def.effects_upon_one().get("raid", 0.0))
 				* def.intensity_at(inst.progress(SimClock.current_tick)) * inst.magnitude)
-	return clampf(GameState.world.global_monster_threat_level + raid, 0.0, 1.0)
+	return Wilds.at(s, SimClock.current_tick, raid)
 
 
 func _sync_meters(s: SettlementState) -> void:

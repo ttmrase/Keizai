@@ -13,6 +13,10 @@ func run() -> void:
 	_check_places_differ()
 	_check_ground_bounds_people()
 	_check_hunger_answers_the_dial()
+	_check_hunger_ebbs()
+	_check_a_hardship_passes()
+	_check_quiet_towns()
+	_check_monsters_do_not_freeze_a_world()
 	_check_saves()
 	_check_drivers_vary()
 	finish()
@@ -107,6 +111,77 @@ func _check_hunger_answers_the_dial() -> void:
 	check_gt(hungry[0.75], 0.05, "a moderate cut should be felt somewhere: %s" % hungry)
 	check(hungry[0.75] < 0.8, "but not everywhere: %s" % hungry)
 	check_gt(hungry[0.35], 0.8, "and a hard one everywhere: %s" % hungry)
+
+
+## A lean century is worst at its start: the towns that cannot live on such a
+## harvest shrink to what they are sent, and hunger ebbs. It must not be kept up by
+## people raising children on the last of the store.
+func _check_hunger_ebbs() -> void:
+	for world_seed: int in [41, 45]:
+		SimTestHarness.fresh_world(world_seed)
+		SimTestHarness.advance(YEARS * SimConfig.TICKS_PER_YEAR)
+		GodPowerAPI.set_harvest_modifier(0.75)
+		var hungry: Array[float] = []
+		for century in 2:
+			var seasons := 0
+			for i in 100 * SimConfig.TICKS_PER_YEAR:
+				SimTestHarness.advance(1)
+				for s: SettlementState in GameState.world.settlements.values():
+					seasons += int(s.is_starving())
+			hungry.append(float(seasons) / (100.0 * SimConfig.TICKS_PER_YEAR * GameState.world.settlements.size()))
+		check(hungry[0] > 0.2 and hungry[0] < 0.75, "%d: a lean century is felt: %s" % [world_seed, hungry])
+		check(hungry[1] < hungry[0] * 0.75, "%d: and the next one less: %s" % [world_seed, hungry])
+
+
+## A town emptied to a fiftieth of what its ground carries. In sixty years of food
+## and peace an old country's has half of that again, and a young one's half as much
+## of its ground as the country has of all of it.
+func _check_a_hardship_passes() -> void:
+	for year: int in [200, 400]:
+		SimTestHarness.fresh_world(SEEDS[0])
+		SimTestHarness.advance(year * SimConfig.TICKS_PER_YEAR)
+		var struck := GameState.world.settlements.values().slice(0, 3)
+		for s: SettlementState in struck:
+			s.population = s.capacity * 0.02
+			s.food_stock = s.food_use() * 8.0
+		SimTestHarness.advance(60 * SimConfig.TICKS_PER_YEAR)
+		var room := 0.0
+		for s: SettlementState in GameState.world.settlements.values():
+			room += s.capacity
+		var wanted := 0.5 if year == 400 else 0.5 * GameState.world.global_population / room
+		for s: SettlementState in struck:
+			check(s.fullness() >= wanted, "%s, struck in year %d, should have climbed back: %.2f of %.2f"
+				% [s.display_name, year, s.fullness(), wanted])
+
+
+## Untouched worlds with towns that buy their bread and never fill their ground.
+func _check_quiet_towns() -> void:
+	for world_seed: int in [42, 46]:
+		SimTestHarness.fresh_world(world_seed)
+		var hungry := 0
+		for i in 450 * SimConfig.TICKS_PER_YEAR:
+			SimTestHarness.advance(1)
+			for s: SettlementState in GameState.world.settlements.values():
+				hungry += int(s.is_starving())
+		check_eq(hungry, 0, "%d: nobody goes hungry in quiet years, however fast a town fills" % world_seed)
+		for s: SettlementState in GameState.world.settlements.values():
+			check(s.population > 1000.0 and s.population < 15000.0, "%d: %s is a town and no more: %d people"
+				% [world_seed, s.display_name, int(s.population)])
+
+
+## The dial hurts; it does not wear a world down to nothing.
+func _check_monsters_do_not_freeze_a_world() -> void:
+	var people := {}
+	for rate: float in [1.0, 2.2]:
+		SimTestHarness.fresh_world(SEEDS[1])
+		GodPowerAPI.set_monster_spawn_rate(rate)
+		var counts: Array[float] = []
+		for century in 2:
+			SimTestHarness.advance(100 * SimConfig.TICKS_PER_YEAR)
+			counts.append(GameState.world.global_population)
+		people[rate] = counts
+	check_gt(people[2.2][1], people[2.2][0] * 1.1, "a world under monsters should still grow: %s" % people)
+	check(people[2.2][1] < people[1.0][1] * 0.75, "but be much the smaller for them: %s" % people)
 
 
 func _check_saves() -> void:

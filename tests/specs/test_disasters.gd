@@ -7,6 +7,7 @@ func run() -> void:
 	_check_drought_applies_and_expires()
 	_check_disaster_is_chronicled()
 	_check_calamity_lifts_the_temple()
+	_check_what_it_costs()
 	finish()
 
 
@@ -63,3 +64,36 @@ func _check_calamity_lifts_the_temple() -> void:
 
 	check_gt(troubled - quiet, 3.0,
 		"repeated calamity should raise the temple faction's influence")
+
+
+## A calamity over the whole of a grown world, or on its mining town, which lives on
+## bread it buys: it takes one in twenty to one in six, and thirty years on there
+## are about as many as there would have been.
+func _check_what_it_costs() -> void:
+	const NOTHING := [&"", false]
+	var people := {}
+	for call: Array in [NOTHING, [&"drought", false], [&"plague", false], [&"drought", true], [&"plague", true]]:
+		SimTestHarness.fresh_world(41)
+		SimTestHarness.advance(400 * SimConfig.TICKS_PER_YEAR)
+		var mine: SettlementState = null
+		for s: SettlementState in GameState.world.settlements.values():
+			if s.industry == Industry.MINING:
+				mine = s
+		check(not mine.feeds_itself(), "the mining town buys its bread")
+		if call != NOTHING:
+			GodPowerAPI.trigger_disaster(call[0], mine.id if call[1] else &"", 1.0)
+		var counts: Array = []
+		for t in 30 * SimConfig.TICKS_PER_YEAR:
+			SimTestHarness.advance(1)
+			counts.append([GameState.world.global_population, mine.population])
+		people[call] = counts
+	for call: Array in people:
+		if call == NOTHING:
+			continue
+		var column := int(call[1])
+		var share: Array[float] = []
+		for t in (people[call] as Array).size():
+			share.append(float(people[call][t][column]) / float(people[NOTHING][t][column]))
+		var worst: float = share.min()
+		check(worst < 0.95 and worst > (0.82 if call[1] else 0.85), "%s should take its share: %.3f" % [call, 1.0 - worst])
+		check_gt(share.back(), 0.96, "%s should be made good in thirty years" % [call])

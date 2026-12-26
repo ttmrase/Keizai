@@ -278,11 +278,12 @@ func _each_under_its_own() -> void:
 	check_eq(states.size(), 2, "the country should be in two")
 	var rulers: Array[NotableIndividual] = []
 	for i in 2:
-		if GameState.get_current_leader(states[i].org_id) == null:
-			# The half that broke away has yet to choose somebody.
-			var chosen := _somebody()
-			HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが立った。" % chosen.full_name,
-				{"title": states[i].leadership_title}, states[i].org_id, chosen.person_id)
+		# Somebody new in each, so that nothing built or killed before is in their reign: a
+		# card names only the first two of what was built.
+		var chosen := _somebody()
+		HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが立った。" % chosen.full_name,
+			{"title": states[i].leadership_title, "previous_leader_id": String(states[i].leader_person_id)},
+			states[i].org_id, chosen.person_id)
 		rulers.append(GameState.get_current_leader(states[i].org_id))
 		check(rulers[i] != null and states[i].governs_settlement_ids.size() >= 2, "each with a ruler and land")
 		SimClock.current_tick += 2

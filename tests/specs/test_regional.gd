@@ -194,20 +194,37 @@ func _check_brink() -> void:
 		var id := _world()
 		if how != "untouched":
 			GodPowerAPI.trigger_disaster(&"drought", id, 3.0)
+		GodPowerAPI.set_harvest_modifier(0.0 if how == "struck and starving" else 1.0)
 		for t in 40:
 			# Its people have a fear of their own already, well short of the line.
 			GameState.world.global_monster_threat_level = 0.6
 			# The realm feeds its own, so hunger here is hunger everywhere.
 			for other in GameState.world.settlements:
 				_at(other).food_stock = 0.0 if how == "struck and starving" else 5000.0
-			if how == "struck and starving":
-				GameState.world.global_harvest_modifier = 0.0
 			GameState.step_resources(SimClock.current_tick + 1)
 		reached[how] = _at(id).unrest
 	check(float(reached["struck"]) > float(reached["untouched"]) + 0.05,
 		"a tense place should be brought nearer the line: %s" % reached)
 	check(float(reached["struck"]) < Incidents.UPRISING_UNREST, "but not over it while it is fed: %s" % reached)
 	check_gt(float(reached["struck and starving"]), Incidents.UPRISING_UNREST, "hunger does take it over")
+	# But not the hunger that was called down: in lean years, with every granary
+	# empty, a town whose last fields are dried up is hungry on the god's account.
+	var lean := {}
+	for struck: bool in [false, true]:
+		var id := _world()
+		GodPowerAPI.set_harvest_modifier(0.6)
+		if struck:
+			GodPowerAPI.trigger_disaster(&"drought", id, 1.0)
+			GodPowerAPI.trigger_disaster(&"monster_incursion", id, 1.0)
+		var worst := 0.0
+		for t in 60:
+			for other in GameState.world.settlements:
+				_at(other).food_stock = 0.0
+			GameState.step_resources(SimClock.current_tick + 1 + t)
+			worst = maxf(worst, _at(id).unrest)
+		lean[struck] = worst
+	check(float(lean[true]) >= float(lean[false]), "a drought makes a lean year no better: %s" % lean)
+	check(float(lean[true]) < Incidents.UPRISING_UNREST, "nor brings anybody to rise by the hunger it makes: %s" % lean)
 
 
 func _check_pressure_is_a_share() -> void:

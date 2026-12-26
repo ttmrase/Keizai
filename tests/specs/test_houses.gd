@@ -109,6 +109,9 @@ func _check_marriage_joins_houses() -> void:
 		couples += 1
 		if p.house_org_id == spouse.house_org_id:
 			continue
+		# A foundling has no house for a bride to join, and each stays as they were.
+		if p.house_org_id == &"" or spouse.house_org_id == &"":
+			continue
 		# The exception, and the reason houses with no sons survive: somebody who
 		# already heads a house does not leave it to marry. When both of them do,
 		# neither gives theirs up and the two families are joined without either

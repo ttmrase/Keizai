@@ -12,8 +12,8 @@ extends RefCounted
 ## A road is only as good as what it runs through. Between two states at war
 ## nothing passes; where the people are up in arms only bread gets through; and
 ## the more monsters there are, the less arrives, until on the march nobody sets
-## out at all. Then the town at the far end lives on what it grows, and a mining
-## town grows little.
+## out but a little bread under arms. Then the town at the far end lives on what it
+## grows, and a mining town grows little.
 ##
 ## Nobody chooses a route. What moves is numbers, not events: the year's traffic
 ## is cached on WorldState (`trade_flows`, `trade_volume`) and written only here.
@@ -115,6 +115,10 @@ static func roads_of(settlement_id: StringName) -> Array[Dictionary]:
 ## gets along it, `food` the same for bread, and `cut` why it is shut, or "".
 ## `raids` is what a calamity laid on a place adds to the monsters there.
 static func condition(road: Dictionary, raids: Dictionary = {}) -> Dictionary:
+	return _stands(road, raids, Wilds.thick(GameState.world.tick))
+
+
+static func _stands(road: Dictionary, raids: Dictionary, monsters: float) -> Dictionary:
 	var world := GameState.world
 	var a: SettlementState = world.settlements[road["a"]]
 	var b: SettlementState = world.settlements[road["b"]]
@@ -126,9 +130,9 @@ static func condition(road: Dictionary, raids: Dictionary = {}) -> Dictionary:
 		open = SimConfig.TRADE_TOLL
 	var raid := maxf(float((raids.get(a.id, {}) as Dictionary).get("raid", 0.0)),
 		float((raids.get(b.id, {}) as Dictionary).get("raid", 0.0)))
-	var risk := clampf(world.global_monster_threat_level + raid, 0.0, 1.0) * _exposure(road, a, b)
+	var risk := clampf(monsters + raid, 0.0, 1.0) * _exposure(road, a, b)
 	if risk >= SimConfig.TRADE_MONSTERS_CLOSE:
-		return {"open": 0.0, "food": 0.0, "cut": MONSTERS}
+		return {"open": 0.0, "food": SimConfig.TRADE_FOOD_UNDER_ARMS, "cut": MONSTERS}
 	open *= 1.0 - risk
 	if maxf(a.unrest, b.unrest) >= SimConfig.TRADE_UNREST_CLOSES:
 		# Bread still finds a way in, or a rising town could never be fed calm.
@@ -153,10 +157,11 @@ static func step(tick: int, raids: Dictionary = {}) -> void:
 		world.settlements[id].reach = 0.0
 	var flows := {}
 	var total := 0.0
+	var monsters := Wilds.thick(tick)
 	for road in roads():
 		var a: SettlementState = world.settlements[road["a"]]
 		var b: SettlementState = world.settlements[road["b"]]
-		var state := condition(road, raids)
+		var state := _stands(road, raids, monsters)
 		var open := float(state["open"])
 		a.reach = maxf(a.reach, float(state["food"]))
 		b.reach = maxf(b.reach, float(state["food"]))
@@ -241,6 +246,16 @@ static func ledger(settlement_id: StringName) -> Array[Dictionary]:
 				entry["in"][good] = -leaving * (SimConfig.FOOD_TRANSPORT_EFFICIENCY if good == "food" else 1.0)
 		out.append(entry)
 	return out
+
+
+## The bread that came to a town by road in the last year counted, less what went.
+static func bread_bought(settlement_id: StringName) -> float:
+	var total := 0.0
+	for road in roads_of(settlement_id):
+		var leaving := float(GameState.world.trade_flows.get(road["key"], {}).get("food", 0.0)) \
+			* (1.0 if road["a"] == settlement_id else -1.0)
+		total -= leaving if leaving > 0.0 else leaving * SimConfig.FOOD_TRANSPORT_EFFICIENCY
+	return maxf(0.0, total)
 
 
 ## The traffic through one town, in the worth of what passed.

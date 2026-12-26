@@ -1224,6 +1224,9 @@ static func _say_marriage(t: Telling, m: Dictionary) -> String:
 	if theirs == m["mine"]:
 		var tie := ChronicleText.kin(spouse, t.p)
 		words["tie"] = tie + "の" if tie == "いとこ" else "同じ家の"
+		if GameState.get_organization(t.p.birth_house_org_id) == null:
+			# Born to nobody's house, so nothing has yet said which this is.
+			words["tie"] = _org(t, theirs) + "の"
 		return _fill(_pick(t, ["{tie}{spouse}を{a}に[迎えた|迎え]", "{tie}{spouse}と夫婦に[なった|なり]",
 			"{tie}{spouse}と[結ばれた|結ばれ]"], "marriage", tick), words)
 	if GameState.get_organization(theirs) == null:
