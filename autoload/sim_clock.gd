@@ -33,6 +33,9 @@ const SPEED_STEPS: Array[float] = [0.0, 1.0, 2.0, 4.0]
 ## past this; what is still owed waits for the next frame, and input is read in
 ## between.
 const FRAME_BUDGET_USEC := 12000
+## The season of each ten in which the houses' feelings and everybody's ideals move.
+const RELATIONS_AT := 3
+const DRIFT_AT := 7
 ## A century: the longest a seek runs before saying that nothing happened.
 const SEEK_MAX_TICKS := 100 * SimConfig.TICKS_PER_YEAR
 
@@ -115,37 +118,43 @@ func _advance_one_tick() -> void:
 	current_tick += 1
 	GameState.step_resources(current_tick)
 	Demography.step(current_tick)
-	# The seats beside each head of state, once a year, before the standings
+	# The seats beside each head of state, each once a year, before the standings
 	# they feed are read.
 	Offices.step(current_tick)
-	if current_tick % SimConfig.POWER_RECALC_EPOCH_TICKS == 0:
-		PowerCalculator.recalculate_all(current_tick)
-		# Standing decides the rest, in the order the answers depend on each
-		# other: what each family's name is worth, which guild matters where,
-		# who stands behind whom and how that divides the chamber, whether the
-		# chamber is now strong enough to overturn the regime, and what form of
-		# government the whole arrangement adds up to afterwards.
-		Religion.refresh_all(current_tick)
-		HouseRank.refresh_all(current_tick)
-		# Before the land is reassigned, not after: a county whose family has died
-		# out is first claim of the households that were serving there, and only
-		# what nobody claims falls to whichever great house is nearest. The other
-		# order funnels every vacancy to the strongest survivor until one family
-		# holds the entire country and the nobility is a single name.
-		Retainers.refresh_all(current_tick)
-		RegionalStanding.refresh_all(current_tick)
-		SocialTies.refresh_all(current_tick)
-		RegimeShift.consider_all(current_tick)
-		PolityFormEvaluator.refresh_all(current_tick)
+	# Standing decides the rest, in the order the answers depend on each other: what
+	# each family's name is worth, which guild matters where, who stands behind whom
+	# and how that divides the chamber, whether the chamber is now strong enough to
+	# overturn the regime, and what form of government the whole arrangement adds up
+	# to afterwards. Each house, town and state goes through all of it once in ten
+	# seasons, in a season of its own (see Phase): the country as a whole is always
+	# partly reckoned, and never all at once.
+	PowerCalculator.recalculate_all(current_tick, true)
+	Religion.refresh_all(current_tick, true)
+	HouseRank.refresh_all(current_tick, true)
+	# Before the land is reassigned, not after: a county whose family has died
+	# out is first claim of the households that were serving there, and only
+	# what nobody claims falls to whichever great house is nearest. The other
+	# order funnels every vacancy to the strongest survivor until one family
+	# holds the entire country and the nobility is a single name.
+	Retainers.refresh_all(current_tick, true)
+	RegionalStanding.refresh_all(current_tick, true)
+	SocialTies.refresh_all(current_tick, true)
+	RegimeShift.consider_all(current_tick, true)
+	PolityFormEvaluator.refresh_all(current_tick, true)
+	# How the great families feel about each other and which way everybody's ideals
+	# are drifting are read off the whole country in one pass, and neither writes a
+	# line; so they are still done together, in seasons apart.
+	if current_tick % SimConfig.POWER_RECALC_EPOCH_TICKS == RELATIONS_AT:
 		HouseRelations.refresh_all(current_tick)
-		# Precedence is granted last, once the standings it responds to are
-		# current: the crown answers this season's friends and enemies, not the
-		# ones it had before the chamber moved.
-		Honours.consider_all(current_tick)
-		HouseCharacter.refresh_all(current_tick)
-		EventBus.power_recalculated.emit(current_tick)
-	if current_tick % SimConfig.IDEOLOGY_DRIFT_EPOCH_TICKS == 0:
+	if current_tick % SimConfig.IDEOLOGY_DRIFT_EPOCH_TICKS == DRIFT_AT:
 		PoliticalSystemGenerator.drift_all(current_tick)
+	# Precedence is granted last, once the standings it responds to are
+	# current: the crown answers this season's friends and enemies, not the
+	# ones it had before the chamber moved.
+	Honours.consider_all(current_tick)
+	HouseCharacter.refresh_all(current_tick, true)
+	if current_tick % SimConfig.POWER_RECALC_EPOCH_TICKS == 0:
+		EventBus.power_recalculated.emit(current_tick)
 	# Ruptures are considered after everything that could have caused one has been
 	# read for this season, and before the rules that react to the world it leaves.
 	Incidents.consider_all(current_tick)
@@ -153,13 +162,16 @@ func _advance_one_tick() -> void:
 	CivilWar.step(current_tick)
 	# Quarrels at court move a season on, and once a year a new one may start.
 	Intrigue.step(current_tick)
-	# Once a year, thinkers write, states take up creeds or let them go.
+	# Each in its own season of the year, thinkers write, states take up creeds or
+	# let them go.
 	Doctrines.step(current_tick)
 	# And somebody answers the weather, or nobody does.
 	Deeds.step(current_tick)
-	# And once a year, history weighs who is to be remembered.
+	# And history weighs who is to be remembered.
 	Greatness.step(current_tick)
 	HousePartition.step(current_tick)
+	# Whoever lost its last member this season, by whatever cause, ends with it.
+	PowerCalculator.end_the_empty(current_tick)
 	RulesEngine.evaluate_tick(current_tick)
 	# Last of all, and deciding nothing: how the world stands is noted down.
 	Annals.step(current_tick)

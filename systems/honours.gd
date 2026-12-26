@@ -21,13 +21,15 @@ extends RefCounted
 
 # --- the crown's gift ---
 ## How often the crown troubles itself about the order of precedence.
-const CROWN_INTERVAL := 140
+const CROWN_INTERVAL := 100
 ## Roughly one tier's worth of standing.
 const HONOUR_STEP := 0.5
 ## What a favour is still worth a reign later, per epoch.
 const HONOUR_DECAY := 0.0011
-## Relations warm enough to be worth rewarding, and cold enough to punish.
-const REWARD_RELATION := 0.25
+## Relations warm enough to be worth rewarding, and cold enough to punish. Every
+## house envies the crown a little, so one that is merely not against it is a
+## friend: at a quarter, where the bar once stood, no crown ever had any.
+const REWARD_RELATION := -0.05
 const STRIP_RELATION := -0.35
 ## An honour is not repeated on the same family straight away.
 const HOUSE_COOLDOWN := 400
@@ -47,16 +49,12 @@ const SAMENESS_LOYALTY := 0.10
 
 static func consider_all(tick: int) -> void:
 	_decay(tick)
-	if tick % CROWN_INTERVAL == 0:
-		_crown_honours(tick)
-	if tick % SERVICE_INTERVAL == 0:
-		_liege_honours(tick)
+	_crown_honours(tick, true)
+	_liege_honours(tick)
 
 
 static func _decay(tick: int) -> void:
-	if tick % SimConfig.POWER_RECALC_EPOCH_TICKS != 0:
-		return
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+	for house in GameState.houses_due(tick):
 		if not is_zero_approx(house.honour):
 			house.honour = move_toward(house.honour, 0.0, HONOUR_DECAY)
 
@@ -67,7 +65,7 @@ static func _decay(tick: int) -> void:
 ## is raised, or the one that has opposed it longest is put down. Which of the
 ## two depends on what the crown has more of — friends worth confirming, or
 ## enemies worth answering.
-static func _crown_honours(tick: int) -> void:
+static func _crown_honours(tick: int, due_only := false) -> void:
 	# Every crown in the world, each over its own nobility: a country divided
 	# between two kings has two courts, and neither stops granting.
 	var royals := HouseRank.royal_house_ids()
@@ -75,6 +73,8 @@ static func _crown_honours(tick: int) -> void:
 	var ids := royals.keys()
 	ids.sort_custom(func(x, y): return String(x) < String(y))
 	for royal_id in ids:
+		if due_only and not Phase.due(royal_id, tick, CROWN_INTERVAL):
+			continue
 		_crown_honours_for(GameState.get_organization(royal_id),
 			StringName(royals[royal_id]) if divided else &"", tick)
 
@@ -102,14 +102,18 @@ static func _crown_honours_for(royal: Organization, realm_id: StringName, tick: 
 			worst = standing
 			target = house
 
-	# A crown with enemies answers them first; a crown at peace rewards.
-	if target != null:
+	# A crown with enemies answers them first; a crown at peace rewards, and so does
+	# one that has just put a house down and has to be seen to have friends.
+	var answered := int(royal.last_fired_tick.get(&"put_down", -999999)) \
+		> int(royal.last_fired_tick.get(&"raised_up", -999999))
+	if target != null and not (answered and favourite != null):
 		_strip(royal, target, tick)
 	elif favourite != null:
 		_elevate(royal, favourite, tick)
 
 
 static func _elevate(royal: Organization, house: Organization, tick: int) -> void:
+	royal.last_fired_tick[&"raised_up"] = tick
 	house.last_fired_tick[&"honour"] = tick
 	house.honour = clampf(house.honour + HONOUR_STEP, -HONOUR_CEILING, HONOUR_CEILING)
 	HistoryLog.emit_event(
@@ -123,6 +127,7 @@ static func _elevate(royal: Organization, house: Organization, tick: int) -> voi
 
 
 static func _strip(royal: Organization, house: Organization, tick: int) -> void:
+	royal.last_fired_tick[&"put_down"] = tick
 	house.last_fired_tick[&"honour"] = tick
 	house.honour = clampf(house.honour - HONOUR_STEP, -HONOUR_CEILING, HONOUR_CEILING)
 	HistoryLog.emit_event(
@@ -141,8 +146,9 @@ static func _strip(royal: Organization, house: Organization, tick: int) -> void:
 ## A great house knighting its own. Nobody outside can forbid it, which is the
 ## point: the check on it is not permission but worth.
 static func _liege_honours(tick: int) -> void:
-	for liege in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		if liege.standing != Organization.Standing.NOBLE:
+	for liege in GameState.houses_due(tick):
+		if not Phase.due(liege.org_id, tick, SERVICE_INTERVAL) \
+				or liege.standing != Organization.Standing.NOBLE:
 			continue
 		if tick - int(liege.last_fired_tick.get(&"knighting", -999999)) < SERVICE_INTERVAL * 2:
 			continue

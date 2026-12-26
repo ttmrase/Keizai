@@ -103,13 +103,16 @@ func _terms() -> void:
 	Oracle.offers = [ProphecyBook._make(ProphecyBook.LONGEVITY, String(someone.person_id), "", 999.0, tick, 13, 50, "", "")]
 	check(not Oracle.declare(0, false, ProphecyBook.Term.SLOW), "a term that is not offered should be refused")
 	check(Oracle.declare(0), "and the one that is should be taken")
-	# A regime overturned yesterday cannot be overturned within a short term.
+	# A regime overturned the other day cannot be overturned within a short term,
+	# however short its own rest.
 	var realm := HouseRank.dominant_realm()
 	var before: int = realm.last_fired_tick.get(&"regime_shift", -999999)
-	realm.last_fired_tick[&"regime_shift"] = tick - RegimeShift.COOLDOWN_TICKS + 20 * SimConfig.TICKS_PER_YEAR
+	realm.last_fired_tick[&"regime_shift"] = tick - RegimeShift.COOLDOWN_TICKS \
+		+ RegimeShift.COOLDOWN_SPREAD + 20 * SimConfig.TICKS_PER_YEAR
 	var regime := ProphecyBook._make(ProphecyBook.REGIME, "", "", 0.0, tick, 50, 50, "", "")
 	check(not ProphecyBook.terms(regime, tick).has(ProphecyBook.Term.QUICK), "a term mostly barred is no term")
-	realm.last_fired_tick[&"regime_shift"] = before
+	# Whatever this world has been through, nothing has been overturned lately.
+	realm.last_fired_tick[&"regime_shift"] = -999999
 	check(ProphecyBook.terms(regime, tick).has(ProphecyBook.Term.QUICK), "and is one when it is open")
 	# An offer whose event came while it lay on the table is no offer: the next
 	# of its kind is barred for longer than its years.

@@ -110,10 +110,8 @@ func _check_creed_moves_a_country() -> void:
 	check_eq(polity.doctrine_id, d.doctrine_id, "adopting makes it the country's creed")
 	check_eq(d.adopted_by().size(), 1, "and the doctrine knows who holds it")
 	var before := Doctrines.distance(d, polity.ideology)
-	var base := SimClock.current_tick - SimClock.current_tick % SimConfig.TICKS_PER_YEAR \
-		+ Doctrines.STEP_SEASON
-	for year in 10:
-		Doctrines.step(base + (year + 1) * SimConfig.TICKS_PER_YEAR)
+	for season in 10 * SimConfig.TICKS_PER_YEAR:
+		Doctrines.step(SimClock.current_tick + season + 1)
 	var after := Doctrines.distance(d, polity.ideology)
 	check(polity.doctrine_id == d.doctrine_id, "the creed is still held")
 	check(after < before - 0.03, "a creed pulls the country toward it (%.3f -> %.3f)" % [before, after])

@@ -502,10 +502,7 @@ static func dissolution(org: Organization, facts: Dictionary, tick: int) -> Stri
 static func house_end_facts(org: Organization, tick: int) -> Dictionary:
 	if org.kind != Organization.OrgKind.HOUSE:
 		return {}
-	var last: NotableIndividual = null
-	for p in GameState.house_members(org.org_id, false):
-		if not p.is_alive() and (last == null or p.death_tick > last.death_tick):
-			last = p
+	var last := GameState.last_dead_of(org.org_id)
 	var out := {"founding_house": HouseNaming.founded_uji(org),
 		"once_ruled": _ever_ruled(org.org_id)}
 	# Counted at intervals, so the last death can be a couple of years back; one
@@ -515,14 +512,34 @@ static func house_end_facts(org: Organization, tick: int) -> Dictionary:
 	return out
 
 
-static func _ever_ruled(house_id: StringName) -> bool:
-	for e in HistoryLog.backbone:
+## Every record that put somebody at the head of a state, read on from where it
+## was last read: a history is long and this is asked at every family's end.
+static func _accessions() -> Array[HistoryEvent]:
+	if _accessions_of != GameState.world or _accessions_read > HistoryLog.backbone.size():
+		_accession_events = []
+		_accessions_read = 0
+		_accessions_of = GameState.world
+	for i in range(_accessions_read, HistoryLog.backbone.size()):
+		var e := HistoryLog.backbone[i]
 		if e.event_type != HistoryEvent.EventType.SUCCESSION \
 				and e.event_type != HistoryEvent.EventType.FOUNDING:
 			continue
 		var org := GameState.get_organization(e.subject_org_id)
+		if org != null and org.kind == Organization.OrgKind.POLITICAL_SYSTEM:
+			_accession_events.append(e)
+	_accessions_read = HistoryLog.backbone.size()
+	return _accession_events
+
+
+static var _accession_events: Array[HistoryEvent] = []
+static var _accessions_read := 0
+static var _accessions_of: WorldState = null
+
+
+static func _ever_ruled(house_id: StringName) -> bool:
+	for e in _accessions():
 		var head := GameState.get_person(e.subject_person_id)
-		if org == null or head == null or org.kind != Organization.OrgKind.POLITICAL_SYSTEM:
+		if head == null:
 			continue
 		var house := StringName(e.payload.get("house", ""))
 		if house == &"":
@@ -660,6 +677,13 @@ static func rank_change(house: Organization, previous: int, tick: int) -> String
 		"{was}であった{house}は、{by}、{now}に落ちた。"], words, tick, house.org_id)
 
 
+## A family that has laid down a crown, taking its place among the titled again.
+static func titled_after_the_crown(house: Organization, tick: int) -> String:
+	return _tell(["王冠を離れた{house}は、諸家に戻って{now}に列せられた。",
+		"もはや王家ではない{house}に、{now}の位が与えられた。"], {"house": house.formal_name(),
+			"now": HouseRank.tier_name(house.rank_tier, house.standing)}, tick, house.org_id)
+
+
 ## One of the three weightiest grounds a family's rank rests on, as the start of
 ## a sentence. Size and age are said only when there is nothing better to say.
 static func _what_raised(house: Organization, grounds: Array, tick: int) -> String:
@@ -717,7 +741,7 @@ static func _what_lowered(house: Organization, grounds: Array, previous: int) ->
 	# Its own standing still earns the old rank: somebody else has gone past it.
 	var standing := HouseRank.standing_from(grounds) \
 		+ HouseRank.TITLE_WEIGHT * float(previous - house.rank_tier)
-	if HouseRank._tier_for(standing, previous) >= previous:
+	if standing >= HouseRank._bar(previous) - HouseRank.FALL_MARGIN:
 		return "他家の伸びに席を譲り"
 	for g: Dictionary in grounds:
 		if float(g["value"]) > -0.15:
@@ -792,6 +816,11 @@ static func seizure(house: Organization, liege: Organization, seized: StringName
 	var lost := _last_lost(house.org_id, seized)
 	if lost >= 0:
 		text += "%d年ぶりに取り戻した領である。" % maxi(1, _years_between(lost, tick))
+	var backers := Retainers.backers_of(house, liege)
+	if not backers.is_empty():
+		var names := "と".join(backers.slice(0, 2).map(func(b: Organization) -> String: return b.formal_name()))
+		text += _tell(["{who}がこれに力を貸した。", "後ろには{who}がいた。", "{who}もその側に立った。"],
+			{"who": names + ("ら" if backers.size() > 2 else "")}, tick, house.org_id, "backers")
 	if ruined:
 		text += _tell(["領を失った{old}は、かえって{house}に仕える身となった。",
 			"{old}は貴族の座を失い、{house}の家中に下った。",
@@ -1002,6 +1031,11 @@ static func appointment(polity: Organization, key: String, person: NotableIndivi
 		"{polity}の{office}は{before}から{house}に移り、{who}が就いた。",
 		"{who}が{polity}の{office}となった。それまでは{before}の職であった。",
 		"{polity}は{office}に{who}を迎えた。"], words, tick, person.person_id)
+
+
+## Why somebody else sits in a seat that is this family's by right.
+static func sits_in_for(house: Organization) -> String:
+	return "これを家職とする%sに、いま務めを継げる者がいないためである。" % house.formal_name()
 
 
 static func _regency(polity: Organization, words: Dictionary, why: String, tick: int) -> String:
@@ -1236,8 +1270,21 @@ static func led_by(org: Organization) -> String:
 
 
 ## An armed body walking into the capital. On what ground is what the sentence is.
-static func capital_taken(army: Organization, place: String) -> String:
-	return "%sが%sを制圧した。門は内から開かれ、誰も血を流さずに国の主が替わった。" % [led_by(army), place]
+## The gates do not decide it where the country will not follow (`divided`).
+static func capital_taken(army: Organization, place: String, divided: bool) -> String:
+	return "%sが%sを制圧した。%s" % [led_by(army), place, "門は内から開かれたが、国のすべてが従いはしなかった。"
+		if divided else "門は内から開かれ、誰も血を流さずに国の主が替わった。"]
+
+
+## The country on its feet: against a state that falls to it, one that still has
+## somebody to stand by it, or with nobody (`voice`) to say what is to come after.
+static func risen(realm: Organization, place: String, voice: bool, divided: bool) -> String:
+	var words := "%sの威令はもはやどこにも届かない。"
+	if not voice:
+		words = "だが声を束ねる者はなく、%sはなお立っている。"
+	elif divided:
+		words = "それでも%sに従う地方は残り、国は二つに裂けた。"
+	return "%sを筆頭に、国じゅうが立ち上がった。%s" % [place, words % realm.formal_name()]
 
 
 ## A state that ends and the one that takes its place.

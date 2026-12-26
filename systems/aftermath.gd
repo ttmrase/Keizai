@@ -198,6 +198,7 @@ static func _shelter(person: NotableIndividual, from_house: Organization,
 static func _cast_down(person: NotableIndividual, from_house: Organization,
 		tick: int) -> StringName:
 	var before := person.full_name
+	GameState.note_left(person.house_org_id)
 	person.house_org_id = &""
 	_take_the_household(person, null)
 	HistoryLog.emit_event(
@@ -363,6 +364,7 @@ static func _take_the_household(person: NotableIndividual, into: Organization) -
 	if theirs != null and theirs.leader_person_id == spouse.person_id:
 		return
 	if into == null:
+		GameState.note_left(spouse.house_org_id)
 		spouse.house_org_id = &""
 		return
 	HouseNaming.adopt_into_house(spouse, into.org_id)

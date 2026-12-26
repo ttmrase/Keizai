@@ -30,15 +30,19 @@ extends RefCounted
 
 # --- whether a country splits ---
 ## The share of the country (by people) that must stand with the old order.
-const SPLIT_SHARE := 0.27
+const SPLIT_SHARE := 0.2
 ## Less, when the change was taken by force: a seizure makes enemies.
-const FORCED_SPLIT_SHARE := 0.20
+const FORCED_SPLIT_SHARE := 0.12
+## What being the state one has always obeyed is worth to it, everywhere.
+const HABIT := 0.22
+## A family's backing of the challenger below which it would not fight for it.
+const LUKEWARM := 0.5
 ## Each side needs at least this many regions to be a side at all.
 const MIN_SIDE_REGIONS := 2
 ## No country splits twice in this long, and no new war starts this soon after
 ## the last one ended anywhere.
-const POLITY_COOLDOWN := 800
-const WORLD_COOLDOWN := 320
+const POLITY_COOLDOWN := 160
+const WORLD_COOLDOWN := 80
 ## A knife in the right place within this long makes the next change forced.
 const ASSASSINATION_MEMORY := 40
 
@@ -66,10 +70,10 @@ const DEFECTION_CHANCE := 0.18
 
 # --- renewal ---
 ## How long two states that were one stay at peace before they may fight again.
-const TRUCE_TICKS := 240
-const RENEWAL_RATIO := 1.8
+const TRUCE_TICKS := 160
+const RENEWAL_RATIO := 1.5
 const RENEWAL_HOSTILITY := -0.25
-const RENEWAL_CHANCE := 0.04
+const RENEWAL_CHANCE := 0.08
 
 # --- aftermath ---
 const ATTAINDER_HONOUR := 0.8
@@ -210,15 +214,17 @@ static func battle_name(settlement_id: StringName) -> String:
 ## nothing, if the old order has too few friends left to fight for it.
 static func try_split(polity: Organization, claimant: Dictionary, basis: int,
 		structure: int, axis_shift: Dictionary, tick: int) -> bool:
-	if polity == null or not polity.is_active() or polity.ideology == null:
+	if not would_split(polity, claimant, tick):
 		return false
-	if not _may_start_war(polity, tick):
-		return false
-	var plan := plan_split(polity, claimant, tick)
-	if not bool(plan.get("splits", false)):
-		return false
-	split_country(polity, claimant, plan, basis, structure, axis_shift, tick)
+	split_country(polity, claimant, plan_split(polity, claimant, tick), basis, structure, axis_shift, tick)
 	return true
+
+
+## Whether an overturn now would divide the country, for whoever has to say what
+## is happening before it has.
+static func would_split(polity: Organization, claimant: Dictionary, tick: int) -> bool:
+	return polity != null and polity.is_active() and polity.ideology != null \
+		and _may_start_war(polity, tick) and bool(plan_split(polity, claimant, tick).get("splits", false))
 
 
 static func _may_start_war(polity: Organization, tick: int) -> bool:
@@ -243,19 +249,34 @@ static func plan_split(polity: Organization, claimant: Dictionary, tick: int) ->
 	var ground := String(claimant.get("ground", ""))
 	var ruler_house := ruling_house_of(polity)
 	var claimant_houses := _claimant_houses(winner)
+	var rival := _house_behind(winner)
 
 	var loyal: Array[StringName] = []
 	var rebel: Array[StringName] = []
 	var loyal_people := 0.0
 	var all_people := 0.0
+	var scores := {}
 	for settlement_id in polity.governs_settlement_ids:
 		var s: SettlementState = GameState.world.settlements.get(settlement_id)
 		if s == null:
 			continue
 		var score := _loyalty_of_region(s, polity, winner, ruler_house, claimant_houses,
-			forced, ground)
+			forced, ground, rival)
 		all_people += s.population
-		if score > 0.0:
+		# Whoever walked into a town has it, whatever the town thinks.
+		scores[settlement_id] = score if settlement_id != claimant.get("holds", &"") else -INF
+	# Of the towns that care least for the old order, enough to make a side go with
+	# the challenger if nothing but habit holds them, or if they are its own ground.
+	# Towns that care more than that are not made to rebel, however few are left.
+	var coolest := scores.keys()
+	coolest.sort_custom(func(x: StringName, y: StringName) -> bool:
+		return scores[x] < scores[y] if scores[x] != scores[y] else String(x) < String(y))
+	for settlement_id: StringName in scores:
+		var s: SettlementState = GameState.world.settlements[settlement_id]
+		var score: float = scores[settlement_id]
+		var drawn: bool = coolest.find(settlement_id) < MIN_SIDE_REGIONS \
+			and (score <= HABIT or _is_ground_of(s, winner, claimant_houses))
+		if score > 0.0 and not drawn:
 			loyal.append(settlement_id)
 			loyal_people += s.population
 		else:
@@ -273,16 +294,23 @@ static func plan_split(polity: Organization, claimant: Dictionary, tick: int) ->
 	}
 
 
+## Whether a town is the challenger's own: its lord stands behind the challenger, or
+## it speaks for them, or prays as they do.
+static func _is_ground_of(s: SettlementState, winner: Organization, claimant_houses: Dictionary) -> bool:
+	return float(claimant_houses.get(s.ruling_house_id, 0.0)) > 0.0 or s.faction_lean_id == winner.org_id \
+		or (winner.kind == Organization.OrgKind.RELIGION and s.religion_id == winner.org_id)
+
+
 ## Positive: this region stands by the old order. Read from what the world
 ## already knows — whose family holds it and how that family stands with the
 ## ruler's and with the challenger, what the region prays to and whom it speaks
 ## for, how angry it is, and how much the old order is still worth.
 static func _loyalty_of_region(s: SettlementState, polity: Organization, winner: Organization,
 		ruler_house: Organization, claimant_houses: Dictionary, forced: bool,
-		ground: String) -> float:
-	var score := (polity.legitimacy - 0.45) * 0.8
+		ground: String, rival: Organization) -> float:
+	var score := HABIT + (polity.legitimacy - 0.45) * 0.4
 	if forced:
-		score += 0.3
+		score += 0.4
 	var lord := GameState.get_organization(s.ruling_house_id)
 	if lord != null and lord.is_active():
 		if ruler_house != null:
@@ -290,6 +318,10 @@ static func _loyalty_of_region(s: SettlementState, polity: Organization, winner:
 				score += 1.2
 			else:
 				score += HouseRelations.relation(lord.org_id, ruler_house.org_id) * 0.7
+				if rival != null and rival.org_id != lord.org_id:
+					# It is a choice between two houses, and most of the great have
+					# little love for either.
+					score -= HouseRelations.relation(lord.org_id, rival.org_id) * 0.7
 				if lord.uji_id != &"" and lord.uji_id == ruler_house.uji_id:
 					score += 0.3
 				# A lord who has not forgiven the crown's house will not die for it.
@@ -319,10 +351,21 @@ static func _loyalty_of_region(s: SettlementState, polity: Organization, winner:
 				score -= 0.25
 	if ruler_house != null and ruler_house.faith_id != &"" and s.religion_id == ruler_house.faith_id:
 		score += 0.15
-	score -= (s.unrest - 0.3) * 0.9
+	score -= (s.unrest - 0.3) * 0.35
 	if ground == "民衆":
-		score -= s.unrest * 0.4
+		score -= s.unrest * 0.15
 	return score
+
+
+## The family a challenger's cause is: its own, its owner's, or its head's.
+static func _house_behind(winner: Organization) -> Organization:
+	if winner.kind == Organization.OrgKind.HOUSE:
+		return winner
+	var house := GameState.get_organization(winner.patron_house_id)
+	if house == null:
+		var head := GameState.get_current_leader(winner.org_id)
+		house = GameState.get_organization(head.house_org_id) if head != null else null
+	return house
 
 
 ## Families that stand behind the challenger, and how firmly (house id -> 0..1.2).
@@ -338,8 +381,10 @@ static func _claimant_houses(winner: Organization) -> Dictionary:
 	for backer_id in winner.support_base:
 		var backer := GameState.get_organization(backer_id)
 		if backer != null and backer.kind == Organization.OrgKind.HOUSE:
-			out[backer_id] = maxf(float(out.get(backer_id, 0.0)),
-				float(winner.support_base[backer_id]) * 0.9)
+			# Nearly every family thinks something of nearly every body: to go to
+			# war for one takes more than that.
+			out[backer_id] = maxf(float(out.get(backer_id, 0.0)), 0.9 * maxf(0.0,
+				float(winner.support_base[backer_id]) - LUKEWARM) / (1.0 - LUKEWARM))
 	return out
 
 
@@ -392,9 +437,9 @@ static func split_country(polity: Organization, claimant: Dictionary, plan: Dict
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.SCHISM,
 		tick,
-		"%s%sに、国の半ばが従わなかった。%sは、%sを旗頭に%sを称した。" % [
+		"%s%sに、国の%sが従わなかった。%sは、%sを旗頭に%sを称した。" % [
 			"%sを戴く" % ChronicleText.ruler(polity, ruler) if ruler != null else "", polity.formal_name(),
-			_region_list(rebel), ChronicleText.claimant(winner, ground), breakaway.display_name],
+			_how_much(1.0 - float(plan.get("share", 0.5))), _region_list(rebel), ChronicleText.claimant(winner, ground), breakaway.display_name],
 		{
 			"organization": breakaway.to_dict(),
 			"schism_kind": "civil_war",
@@ -451,6 +496,10 @@ static func split_country(polity: Organization, claimant: Dictionary, plan: Dict
 		Doctrines._adopt(breakaway, banner, tick, "旗揚げした%sは" % breakaway.display_name)
 
 
+static func _how_much(share: float) -> String:
+	return "一部" if share < 0.35 else ("半ば" if share < 0.65 else "大半")
+
+
 static func _region_list(ids: Array) -> String:
 	var names: Array[String] = []
 	for id in ids:
@@ -467,11 +516,11 @@ static func _region_list(ids: Array) -> String:
 static func step(tick: int) -> void:
 	if tick % SimConfig.POWER_RECALC_EPOCH_TICKS == 0:
 		_decay_fortunes()
-	if tick % SimConfig.TICKS_PER_YEAR != 1:
-		return
+	# Each war has a season for its campaigns, its own (see Phase).
 	for war in GameState.world.wars.duplicate():
-		_campaign_year(war, tick)
-	if GameState.world.wars.is_empty():
+		if Phase.due(war.war_id, tick, SimConfig.TICKS_PER_YEAR):
+			_campaign_year(war, tick)
+	if tick % SimConfig.TICKS_PER_YEAR == 1 and GameState.world.wars.is_empty():
 		_consider_renewal(tick)
 
 

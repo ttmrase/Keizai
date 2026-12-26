@@ -36,6 +36,13 @@ const REVOLT_LOYALTY := 0.22
 ## making.
 const REVOLT_STRENGTH_RATIO := 0.85
 const REVOLT_COOLDOWN := 320
+## A line that has only just left its master has nobody to do it with: it needs
+## this long on its own, or servants of its own.
+const REVOLT_AGE := 15 * SimConfig.TICKS_PER_YEAR
+## What a family has lost, by whatever way, it does not get back by force, by
+## service or by blood while those who remember losing it are alive. Only a war
+## gives it back sooner.
+const GENERATION := 30 * SimConfig.TICKS_PER_YEAR
 
 # --- inheritance ---
 ## Share of a noble house's living blood that must descend from one retainer
@@ -51,29 +58,45 @@ const INFILTRATION_LOYALTY := 0.45
 const DESCENT_INTERVAL := 40
 
 
-static func refresh_all(tick: int) -> void:
-	var retainers := _retainer_houses()
-	if retainers.is_empty():
-		return
-	_raise_holders_for_unheld_land(retainers, tick)
+## Every household in service, or with `due_only` those whose season it is (see
+## Phase), and every county whose lord is gone: land does not wait, while a great
+## house's servants find new masters one by one over the next two years.
+static func refresh_all(tick: int, due_only := false) -> void:
+	_raise_holders_for_unheld_land(tick)
 	# Whoever did not rise over their old master's ground has to find a new one.
 	# Done after the claims are settled, so a household with a county coming to it
 	# is not transferred away the season before it arrives.
-	for house in _retainer_houses():
+	var turn: Array[Organization] = []
+	for house in Phase.houses(tick, due_only):
+		if house.standing == Organization.Standing.RETAINER:
+			turn.append(house)
+	var moved := {}
+	for house in turn:
 		var liege := GameState.get_organization(house.liege_house_id)
-		if liege == null or not liege.is_active():
+		if (liege == null or not liege.is_active()) and not _estate_is_open(house.liege_house_id):
 			Aftermath.settle_masterless(house, tick)
-	retainers = _retainer_houses()
-	_keep_a_nobility(tick)
-	for house in retainers:
-		_settle_loyalty(house)
-
-	var descent := {} if tick % DESCENT_INTERVAL != 0 else _descent_from_retainers()
-	for house in retainers:
-		if _try_revolt(house, tick):
+			moved[house.org_id] = true
+	# How many great houses a country needs is the country's own question.
+	var realm := HouseRank.dominant_realm()
+	if not due_only or realm == null or Phase.due(realm.org_id, tick):
+		_keep_a_nobility(tick)
+	for house in turn:
+		if house.standing == Organization.Standing.RETAINER:
+			_settle_loyalty(house)
+	for house in turn:
+		# Nobody turns on a master in the season they come to him.
+		if house.standing != Organization.Standing.RETAINER or moved.has(house.org_id) or _try_revolt(house, tick):
 			continue
-		if not descent.is_empty():
-			_try_inheritance(house, descent, tick)
+		if not due_only or Phase.due(house.org_id, tick, DESCENT_INTERVAL):
+			_try_inheritance(house, tick)
+
+
+## Whether land a family held is still waiting for whoever comes after it.
+static func _estate_is_open(house_id: StringName) -> bool:
+	for id in GameState.world.settlements:
+		if GameState.world.settlements[id].ruling_house_id == house_id:
+			return true
+	return false
 
 
 ## Land that no noble family holds gets one, raised out of the households that
@@ -87,8 +110,9 @@ static func refresh_all(tick: int) -> void:
 ## county — since a retainer cannot take one until it has stopped being a
 ## retainer. Somebody has to hold the ground, and whoever does is thereafter
 ## noble, which is how the rank worked before anyone wrote it down.
-static func _raise_holders_for_unheld_land(retainers: Array[Organization], tick: int) -> void:
+static func _raise_holders_for_unheld_land(tick: int) -> void:
 	var risings: Array = []
+	var retainers: Array[Organization] = []
 	var promised := {}
 	for id in GameState.world.settlements:
 		var s: SettlementState = GameState.world.settlements[id]
@@ -97,7 +121,9 @@ static func _raise_holders_for_unheld_land(retainers: Array[Organization], tick:
 		# whatever rank they have fallen to.
 		if holder != null and holder.is_active():
 			continue
-		var claimant := _best_claimant_for(s, retainers, promised)
+		if retainers.is_empty():
+			retainers = _retainer_houses()
+		var claimant := _best_claimant_for(s, retainers, promised, tick)
 		if claimant == null:
 			continue
 		promised[claimant.org_id] = true
@@ -140,6 +166,8 @@ static func _keep_a_nobility(tick: int) -> void:
 		return
 
 	var candidates := _retainer_houses()
+	if candidates.is_empty():
+		return
 	# Families that fell out of service entirely are still families, and a realm
 	# short of great houses is in no position to be particular.
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
@@ -166,11 +194,11 @@ static func _keep_a_nobility(tick: int) -> void:
 ## the greatest household left take every vacancy promotes the whole rank out of
 ## existence within a few centuries.
 static func _best_claimant_for(settlement: SettlementState, retainers: Array[Organization],
-		promised: Dictionary) -> Organization:
+		promised: Dictionary, tick: int) -> Organization:
 	var best: Organization = null
 	var best_claim := -INF
 	for house in retainers:
-		if promised.has(house.org_id) or house.member_count <= 0:
+		if promised.has(house.org_id) or house.member_count <= 0 or lost_lately(house, settlement.id, tick):
 			continue
 		var served_here := house.liege_house_id == settlement.ruling_house_id
 		var seated_here := house.dynasty_seat_settlement_id == settlement.id
@@ -181,6 +209,16 @@ static func _best_claimant_for(settlement: SettlementState, retainers: Array[Org
 			best_claim = claim
 			best = house
 	return best
+
+
+## Where a house keeps when it lost a county (last_fired_tick).
+static func lost_key(settlement_id: StringName) -> StringName:
+	return StringName("lost:%s" % settlement_id)
+
+
+## Whether a county is one this house lost within living memory.
+static func lost_lately(house: Organization, settlement_id: StringName, tick: int) -> bool:
+	return tick - int(house.last_fired_tick.get(lost_key(settlement_id), -999999)) < GENERATION
 
 
 static func _retainer_houses() -> Array[Organization]:
@@ -251,9 +289,17 @@ static func _try_revolt(house: Organization, tick: int) -> bool:
 		return false
 	if house.power_score < liege.power_score * REVOLT_STRENGTH_RATIO:
 		return false
+	if tick - house.founding_tick < REVOLT_AGE and retainers_of(house.org_id).is_empty():
+		return false
+	var seized := &""
+	for id in liege.held_settlement_ids:
+		if not lost_lately(house, id, tick):
+			seized = id
+			break
+	if seized == &"":
+		return false
 
 	house.last_fired_tick[&"revolt"] = tick
-	var seized: StringName = liege.held_settlement_ids[0]
 	# Whether this was the last of it. A house stripped of one county among
 	# several has been humiliated; a house stripped of its only one has been
 	# ended as a great family, and goes into the service of the servants who
@@ -278,67 +324,65 @@ static func _try_revolt(house: Organization, tick: int) -> bool:
 	return true
 
 
+## Who stood behind a house that turned on its liege: the families in its own
+## service, then others in the same service who thought as little of the master,
+## then a great family that has married into it and has no love for him.
+static func backers_of(house: Organization, liege: Organization) -> Array[Organization]:
+	var out := retainers_of(house.org_id)
+	for other in retainers_of(liege.org_id):
+		if other.org_id != house.org_id and other.loyalty <= REVOLT_LOYALTY * 1.5:
+			out.append(other)
+	for other in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if other.is_noble() and other.org_id != liege.org_id \
+				and HouseRelations.relation(other.org_id, liege.org_id) < -0.2 \
+				and _married_into(house, other):
+			out.append(other)
+	return out
+
+
 # --------------------------------------------------------------- inheritance
 
-## For each noble house, how much of its living blood came out of each retainer
-## family. One sweep, so the check below is a lookup.
-static func _descent_from_retainers() -> Dictionary:
-	var out := {}
-	for p in GameState.living_people():
-		if p.house_org_id == &"":
-			continue
-		var house := GameState.get_organization(p.house_org_id)
-		if house == null or house.standing != Organization.Standing.NOBLE:
-			continue
-		var totals: Dictionary = out.get(p.house_org_id, {})
-		totals["__all"] = int(totals.get("__all", 0)) + 1
-		for origin in _retainer_origins(p):
-			totals[origin] = int(totals.get(origin, 0)) + 1
-		out[p.house_org_id] = totals
-	return out
+## Whether enough of a noble house has the blood of one family in service. Asked no
+## further than it takes to know.
+static func _is_mostly_of(liege: Organization, servant: StringName) -> bool:
+	var living := GameState.house_members(liege.org_id)
+	if living.size() < 3:
+		return false
+	var others := 0
+	for p in living:
+		others += int(not _has_blood_of(p, servant))
+		if float(living.size() - others) / float(living.size()) < INFILTRATION_SHARE:
+			return false
+	return true
 
 
-## The retainer families a person is descended from, within living memory. Only
-## the nearer generations count: everyone is descended from everyone eventually,
-## and a claim four centuries old is not a claim.
-static func _retainer_origins(person: NotableIndividual) -> Array[StringName]:
-	var out: Array[StringName] = []
-	var frontier: Array = [[person.person_id, 0]]
-	var seen := {}
-	while not frontier.is_empty():
-		var entry: Array = frontier.pop_front()
-		var id: StringName = entry[0]
-		var depth: int = entry[1]
-		if id == &"" or depth > 3 or seen.has(id):
-			continue
-		seen[id] = true
-		var p := GameState.get_person(id)
-		if p == null:
-			continue
-		if depth > 0:
-			var origin := GameState.get_organization(p.house_org_id)
-			if origin != null and origin.standing == Organization.Standing.RETAINER \
-					and not out.has(origin.org_id):
-				out.append(origin.org_id)
-		frontier.append([p.father_id, depth + 1])
-		frontier.append([p.mother_id, depth + 1])
-	return out
+## Whether somebody is descended from a family, within living memory. Only the
+## nearer generations count: everyone is descended from everyone eventually, and a
+## claim four centuries old is not a claim.
+static func _has_blood_of(person: NotableIndividual, house_id: StringName, generations := 3) -> bool:
+	if generations == 0:
+		return false
+	for id: StringName in [person.father_id, person.mother_id]:
+		var parent := GameState.get_person(id)
+		if parent != null and (parent.house_org_id == house_id \
+				or _has_blood_of(parent, house_id, generations - 1)):
+			return true
+	return false
 
 
 ## A noble house that is mostly its retainers' blood, and whose retainers no
 ## longer feel much about it, changes hands without a sword being drawn.
-static func _try_inheritance(house: Organization, descent: Dictionary, tick: int) -> bool:
+static func _try_inheritance(house: Organization, tick: int) -> bool:
 	if house.loyalty > INFILTRATION_LOYALTY:
 		return false
 	var liege := GameState.get_organization(house.liege_house_id)
-	if liege == null or not liege.is_active():
+	if liege == null or not liege.is_active() or not liege.is_noble():
 		return false
-	var totals: Dictionary = descent.get(liege.org_id, {})
-	var living := int(totals.get("__all", 0))
-	if living < 3:
+	if not _is_mostly_of(liege, house.org_id):
 		return false
-	if float(totals.get(house.org_id, 0)) / float(living) < INFILTRATION_SHARE:
-		return false
+	for id in liege.held_settlement_ids:
+		if lost_lately(house, id, tick):
+			return false
 
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.POWER_TRANSFER,

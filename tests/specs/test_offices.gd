@@ -19,12 +19,13 @@ func run() -> void:
 	finish()
 
 
-## A tick just after the yearly appointments and with no rank change since.
+## The same world with every seat in it just looked at. Each has its own season of
+## the year, and a family may fall or a holder die between one and the next, so
+## the year is run through for the seats alone while everything else stands still.
 func _advance_to_settled(at_least: int) -> void:
-	var target := at_least
-	while target % SimConfig.TICKS_PER_YEAR != 3 or (target - 1) % 10 == 0 or target % 10 == 0:
-		target += 1
-	SimTestHarness.advance(target - SimClock.current_tick)
+	SimTestHarness.advance(at_least - SimClock.current_tick)
+	for i in SimConfig.TICKS_PER_YEAR:
+		Offices.step(SimClock.current_tick + i + 1)
 
 
 func _check_seats_and_holders() -> void:
@@ -50,7 +51,9 @@ func _check_seats_and_holders() -> void:
 					continue
 				check(StringName(realm_of.get(house.org_id, &"")) == polity.org_id,
 					"%s's %s comes from a family of that state" % [polity.display_name, key])
-				check(HouseRank.precedence(house) >= Offices.min_rank_of(String(key), polity) - 0.001,
+				# A seat that is a family's by right stays with it below the rank.
+				check(Offices._has_right(polity, String(key), house)
+					or HouseRank.precedence(house) >= Offices.min_rank_of(String(key), polity) - 0.001,
 					"%s (%.1f) is not of the rank to hold %s (needs %.1f)" % [house.display_name,
 						HouseRank.precedence(house), key, Offices.min_rank_of(String(key), polity)])
 				var held := 0

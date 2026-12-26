@@ -10,8 +10,6 @@ extends Node
 
 func evaluate_tick(tick: int) -> void:
 	_fill_empty_seats(tick)
-	if tick % SimConfig.RULES_MIN_CHECK_INTERVAL != 0:
-		return
 	_evaluate_pressures(tick)
 
 
@@ -23,15 +21,13 @@ func _fill_empty_seats(tick: int) -> void:
 			Organization.OrgKind.GUILD, Organization.OrgKind.FACTION,
 			Organization.OrgKind.RELIGION]:
 		for org in GameState.organizations_of_kind(kind):
+			var leader := GameState.get_person(org.leader_person_id)
+			if leader != null and leader.is_alive():
+				continue
 			if _is_leaderless_by_nature(org):
 				continue
-			if org.leader_person_id == &"":
-				SuccessionResolver.resolve(org, tick)
-			else:
-				var leader := GameState.get_person(org.leader_person_id)
-				if leader == null or not leader.is_alive():
-					org.leader_person_id = &""
-					SuccessionResolver.resolve(org, tick)
+			org.leader_person_id = &""
+			SuccessionResolver.resolve(org, tick)
 
 
 ## Some bodies have no seat. The oldest faith in the world has no priesthood —
@@ -46,11 +42,16 @@ func _evaluate_pressures(tick: int) -> void:
 	var rng := RngService.stream(&"rules")
 	# Snapshot: firing a rule creates organizations, and a newborn branch should
 	# not be evaluated in the same pass that created it.
-	var orgs := GameState.active_organizations()
-	var by_kind := _pressures_by_kind()
+	# Each is asked in a season of its own (see Phase), or every split would be a spring's.
+	var orgs := GameState.active_organizations().filter(func(org: Organization) -> bool:
+		return Phase.due(org.org_id, tick, SimConfig.RULES_MIN_CHECK_INTERVAL))
+	if orgs.is_empty():
+		return
+	if _by_kind.is_empty():
+		_by_kind = _pressures_by_kind()
 	_archetypes = _count_archetypes()
-	for org in orgs:
-		for rule: TriggerRule in by_kind.get(org.kind, []):
+	for org: Organization in orgs:
+		for rule: TriggerRule in _by_kind.get(org.kind, []):
 			if not _applies(rule, org):
 				continue
 			if tick - int(org.last_fired_tick.get(rule.rule_id, -999999)) < rule.cooldown_ticks:
@@ -71,6 +72,9 @@ func _evaluate_pressures(tick: int) -> void:
 ## The rules that press on each kind of body, in rule order, so that a guild is
 ## not put to every rule about houses. Successions are left out: those are
 ## handled by _fill_empty_seats.
+var _by_kind := {}
+
+
 func _pressures_by_kind() -> Dictionary:
 	var out := {}
 	for rule in ContentRegistry.rules():

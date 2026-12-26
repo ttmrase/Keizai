@@ -120,7 +120,8 @@ func _check_a_retainer_house_can_rise() -> void:
 	retainer.loyalty = 0.0
 	retainer.power_score = 90.0
 	liege.power_score = 10.0
-	Retainers.refresh_all(SimClock.current_tick)
+	# Once it has stood long enough for anybody to follow it.
+	Retainers.refresh_all(Retainers.REVOLT_AGE)
 
 	check_eq(retainer.standing, Organization.Standing.NOBLE,
 		"a retainer house with the strength and the grievance should take the rank")

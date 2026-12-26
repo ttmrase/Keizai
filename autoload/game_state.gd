@@ -99,12 +99,7 @@ func organizations_of_kind(kind: Organization.OrgKind, only_active := true) -> A
 		# kind only changes when an organization is founded or dissolved, so it
 		# is kept, and handed out as a copy so nobody can reorder it for others.
 		_settle_kind_index()
-		var active: Array[Organization] = []
-		for o in _kind_index.get(kind, []):
-			# Something marked dissolved without the record (a test) drops out here.
-			if o.is_active():
-				active.append(o)
-		return active
+		return (_kind_index[kind] as Array[Organization]).duplicate()
 	var out: Array[Organization] = []
 	for id in organizations:
 		var o: Organization = organizations[id]
@@ -116,42 +111,56 @@ func organizations_of_kind(kind: Organization.OrgKind, only_active := true) -> A
 var _kind_index: Dictionary = {}
 ## Every active organization, in the order of `organizations`.
 var _active_index: Array[Organization] = []
+var _body_index: Array[Organization] = []
+var _house_turns: Array = []
 var _kind_index_size := -1
 var _kind_index_dissolutions := -1
 var _kind_index_world: WorldState = null
 
 
-## Bumped whenever an organization stops being active, so the index is rebuilt.
-var _dissolutions := 0
-
-
 func _settle_kind_index() -> void:
-	if _kind_index_size == organizations.size() and _kind_index_dissolutions == _dissolutions \
+	if _kind_index_size == organizations.size() and _kind_index_dissolutions == Organization.endings \
 			and _kind_index_world == world:
 		return
 	_kind_index_size = organizations.size()
-	_kind_index_dissolutions = _dissolutions
+	_kind_index_dissolutions = Organization.endings
 	_kind_index_world = world
 	_kind_index = {}
+	for kind: Organization.OrgKind in Organization.OrgKind.values():
+		_kind_index[kind] = [] as Array[Organization]
 	_active_index = []
+	_body_index = []
+	_house_turns = []
+	for i in SimConfig.POWER_RECALC_EPOCH_TICKS:
+		_house_turns.append([] as Array[Organization])
 	for id in organizations:
 		var o: Organization = organizations[id]
 		if not o.is_active():
 			continue
 		_active_index.append(o)
-		if not _kind_index.has(o.kind):
-			_kind_index[o.kind] = [] as Array[Organization]
 		(_kind_index[o.kind] as Array[Organization]).append(o)
+		if o.kind == Organization.OrgKind.HOUSE:
+			(_house_turns[hash(o.org_id) % _house_turns.size()] as Array[Organization]).append(o)
+		else:
+			_body_index.append(o)
+
+
+## The houses whose season it is (see Phase), in the order of `organizations`.
+## They are most of who there is, and every system asks every season.
+func houses_due(tick: int) -> Array[Organization]:
+	_settle_kind_index()
+	return (_house_turns[posmod(-tick, _house_turns.size())] as Array[Organization]).duplicate()
 
 
 func active_organizations() -> Array[Organization]:
 	_settle_kind_index()
-	var out: Array[Organization] = []
-	for o in _active_index:
-		# As in organizations_of_kind: dissolved without the record drops out here.
-		if o.is_active():
-			out.append(o)
-	return out
+	return _active_index.duplicate()
+
+
+## Everybody active that is not a family: states, guilds, factions and faiths.
+func active_bodies() -> Array[Organization]:
+	_settle_kind_index()
+	return _body_index.duplicate()
 
 
 func root_of_kind(kind: Organization.OrgKind) -> Organization:
@@ -199,14 +208,18 @@ var _living_stale := false
 ## Everyone who ever led a body, and everyone who ever held a great office.
 var _with_roles: Array[NotableIndividual] = []
 var _with_office: Array[NotableIndividual] = []
+## The same by the house they are of; whoever has left one is still in its list.
+var _role_holders: Dictionary[StringName, Array] = {}
 ## org_id -> [[person, tenure], ...]
 var _tenures: Dictionary[StringName, Array] = {}
-## house_id -> its people among the living. Rebuilt when somebody moves house.
+## house_id -> its people among the living, kept up as they are born and move.
 var _members_index: Dictionary[StringName, Array] = {}
 var _members_stale := true
 
 
 func forget_indexes() -> void:
+	_thinned_unknown = true
+	_appointments += 1
 	_people_world = null
 	_people_indexed = -1
 	_members_stale = true
@@ -227,6 +240,8 @@ func _settle_people() -> void:
 	_living = []
 	_living_stale = false
 	_with_roles = []
+	_role_holders = {}
+	_last_dead = {}
 	_with_office = []
 	_tenures = {}
 	_members_stale = true
@@ -241,8 +256,13 @@ func _index_person(p: NotableIndividual) -> void:
 		_living.append(p)
 		if not _members_stale and p.house_org_id != &"":
 			_add_member(p)
+	else:
+		var before: NotableIndividual = _last_dead.get(p.house_org_id)
+		if before == null or p.death_tick > before.death_tick:
+			_last_dead[p.house_org_id] = p
 	if not p.role_history.is_empty():
 		_with_roles.append(p)
+		(_role_holders.get_or_add(p.house_org_id, []) as Array).append(p)
 		for t in p.role_history:
 			if not _tenures.has(t.org_id):
 				_tenures[t.org_id] = []
@@ -263,6 +283,7 @@ func _index_tenure(p: NotableIndividual, t: RoleTenure) -> void:
 		return
 	if p.role_history.size() == 1:
 		_insert_in_order(_with_roles, p)
+		_note_role_holder(p)
 	if not _tenures.has(t.org_id):
 		_tenures[t.org_id] = []
 	var held: Array = _tenures[t.org_id]
@@ -275,10 +296,10 @@ func _index_tenure(p: NotableIndividual, t: RoleTenure) -> void:
 
 ## New office-holders are nearly always among the latest born, so the walk back
 ## from the end is a short one.
-func _insert_in_order(list: Array[NotableIndividual], p: NotableIndividual) -> void:
+func _insert_in_order(list: Array, p: NotableIndividual) -> void:
 	var place: int = _ordinals[p.person_id]
 	var at := list.size()
-	while at > 0 and _ordinals[list[at - 1].person_id] > place:
+	while at > 0 and _ordinals[(list[at - 1] as NotableIndividual).person_id] > place:
 		at -= 1
 	list.insert(at, p)
 
@@ -314,11 +335,44 @@ func people_with_roles() -> Array[NotableIndividual]:
 	return _with_roles.duplicate()
 
 
+## The last of a house to have died, or null.
+func last_dead_of(house_id: StringName) -> NotableIndividual:
+	_settle_people()
+	return _last_dead.get(house_id)
+
+
+var _last_dead: Dictionary[StringName, NotableIndividual] = {}
+
+
+## Those of them who are of one house, or were when they died.
+func role_holders_of(house_id: StringName) -> Array[NotableIndividual]:
+	_settle_people()
+	var out: Array[NotableIndividual] = []
+	for p: NotableIndividual in _role_holders.get(house_id, []):
+		if p.house_org_id == house_id:
+			out.append(p)
+	return out
+
+
+func _note_role_holder(p: NotableIndividual) -> void:
+	var list: Array = _role_holders.get_or_add(p.house_org_id, [])
+	if _ordinals.has(p.person_id) and not list.has(p):
+		_insert_in_order(list, p)
+
+
 ## Everyone who ever held a great office, living or dead, in the order of
 ## `people`. A copy, and it too grows with the age of the world.
 func people_with_office() -> Array[NotableIndividual]:
 	_settle_people()
 	return _with_office.duplicate()
+
+
+## Moves whenever anybody is given a great office, or the lists are made anew.
+func appointments_made() -> int:
+	return _appointments
+
+
+var _appointments := 0
 
 
 ## Every time this seat was held: [person, RoleTenure], by the order of `people`
@@ -346,10 +400,51 @@ func house_members(house_id: StringName, only_living := true) -> Array[NotableIn
 		for p in _living:
 			if p.house_org_id != &"":
 				_add_member(p)
-	for p: NotableIndividual in _members_index.get(house_id, []):
+	var listed: Array = _members_index.get(house_id, [])
+	for p: NotableIndividual in listed:
 		if p.house_org_id == house_id and p.is_alive():
 			out.append(p)
+	# The dead and the departed are left in the list until there are many of them.
+	if listed.size() > 2 * out.size() + 8:
+		_members_index[house_id] = out.duplicate()
 	return out
+
+
+## The houses somebody has died in or left since this was last asked, by id: the
+## only ones that can have been emptied. All of them after a load, when nobody
+## knows any more what the last season left undone. Asking empties the list: only
+## PowerCalculator.end_the_empty does.
+func take_thinned() -> Array[StringName]:
+	var out: Array[StringName] = []
+	if _thinned_unknown:
+		for house in organizations_of_kind(Organization.OrgKind.HOUSE):
+			out.append(house.org_id)
+	else:
+		out.assign(_thinned.keys())
+		out.sort_custom(func(x: StringName, y: StringName) -> bool: return String(x) < String(y))
+	_thinned = {}
+	_thinned_unknown = false
+	return out
+
+
+## Somebody has died in this house or left it.
+func note_left(house_id: StringName) -> void:
+	if house_id != &"":
+		_thinned[house_id] = true
+
+
+var _thinned: Dictionary[StringName, bool] = {}
+var _thinned_unknown := true
+
+
+## Whether anybody of a house is still alive.
+func has_living_members(house_id: StringName) -> bool:
+	if _members_stale or not _people_settled():
+		return not house_members(house_id).is_empty()
+	for p: NotableIndividual in _members_index.get(house_id, []):
+		if p.house_org_id == house_id and p.is_alive():
+			return true
+	return false
 
 
 ## The dead as well as the living, for the screens that read a family's whole
@@ -375,9 +470,18 @@ var _all_members_key: Array = []
 var _house_moves := 0
 
 
-func note_house_move() -> void:
+func note_house_move(person: NotableIndividual) -> void:
 	_house_moves += 1
-	_members_stale = true
+	if _people_settled() and not person.role_history.is_empty():
+		_note_role_holder(person)
+	# Written in among the rest, at the place their birth gives them. Several people
+	# move every year, and the whole country was counted again for each.
+	if _members_stale or not _people_settled() or not _ordinals.has(person.person_id):
+		_members_stale = true
+		return
+	var among: Array = _members_index.get_or_add(person.house_org_id, [])
+	if not among.has(person):
+		_insert_in_order(among, person)
 
 
 ## Every seat in the world currently held by somebody of this family — the guild
@@ -567,6 +671,12 @@ func _apply_death(e: HistoryEvent) -> void:
 	p.death_tick = e.tick
 	p.death_event_id = e.event_id
 	_living_stale = true
+	note_left(p.house_org_id)
+	if _people_settled():
+		var before: NotableIndividual = _last_dead.get(p.house_org_id)
+		if before == null or p.death_tick > before.death_tick or (p.death_tick == before.death_tick
+				and _ordinals[p.person_id] < _ordinals[before.person_id]):
+			_last_dead[p.house_org_id] = p
 	# Every seat, not the first one found: a monarch usually also heads their own
 	# house, and closing only one leaves the other open forever — which reads, in
 	# the roll of that body's leaders, as somebody still in office two centuries
@@ -671,6 +781,10 @@ func _apply_escheat(taker: Organization, e: HistoryEvent) -> void:
 ## nowhere else; whatever it cost the family it displaced is settled here too.
 func _apply_house_rising(risen: Organization, e: HistoryEvent) -> void:
 	var source: Organization = organizations.get(StringName(e.payload.get("from_house_id", "")))
+	if risen.standing != Organization.Standing.NOBLE:
+		# The two ladders are not one: a baronet made noble is a baron, no more.
+		risen.rank_tier = 0
+		risen.last_fired_tick[HouseRank.RANKED] = e.tick
 	risen.standing = Organization.Standing.NOBLE
 	risen.liege_house_id = &""
 	risen.loyalty = 1.0
@@ -684,6 +798,7 @@ func _apply_house_rising(risen: Organization, e: HistoryEvent) -> void:
 			risen.held_settlement_ids.append(seized)
 		if source != null:
 			source.held_settlement_ids.erase(seized)
+			_note_lost_land(source, seized, e.tick)
 		if risen.dynasty_seat_settlement_id == &"":
 			risen.dynasty_seat_settlement_id = seized
 
@@ -701,6 +816,7 @@ func _apply_house_rising(risen: Organization, e: HistoryEvent) -> void:
 				lost.ruling_house_id = risen.org_id
 			if not risen.held_settlement_ids.has(settlement_id):
 				risen.held_settlement_ids.append(settlement_id)
+			_note_lost_land(source, settlement_id, e.tick)
 		source.held_settlement_ids.clear()
 
 	# Everyone who served the risen house now serves it as a noble house.
@@ -708,6 +824,13 @@ func _apply_house_rising(risen: Organization, e: HistoryEvent) -> void:
 		var other: Organization = organizations[id]
 		if other.liege_house_id == risen.org_id and other.org_id != risen.org_id:
 			other.loyalty = maxf(other.loyalty, 0.5)
+
+
+## When a family last lost any land, and when it lost this: what it may be raised
+## to and what it may take back wait on both (see HouseRank and Retainers).
+func _note_lost_land(house: Organization, settlement_id: StringName, tick: int) -> void:
+	house.last_fired_tick[HouseRank.LOST_LAND] = tick
+	house.last_fired_tick[Retainers.lost_key(settlement_id)] = tick
 
 
 ## A regime is overturned. What a country rests on and who decides in it are
@@ -760,7 +883,6 @@ func _apply_dissolution(e: HistoryEvent) -> void:
 	if org == null or not org.is_active():
 		return
 	org.dissolved_tick = e.tick
-	_dissolutions += 1
 	org.power_score = 0.0
 	org.power_drivers.clear()
 	# A state that ends ends its offices with it; who held them stays recorded.
@@ -868,6 +990,7 @@ func _apply_office(e: HistoryEvent) -> void:
 			polity.office_lines[key] = line
 			person.office_history.append({"office": key, "polity": String(polity.org_id),
 				"house": house, "start": e.tick, "end": -1})
+			_appointments += 1
 			if person.office_history.size() == 1 and _people_settled():
 				_insert_in_order(_with_office, person)
 		"vacate":
@@ -1141,6 +1264,7 @@ func _apply_war_transfer(to_org: Organization, e: HistoryEvent) -> void:
 				s.ruling_house_id = to_org.org_id
 			if source != null:
 				source.held_settlement_ids.erase(settlement_id)
+				_note_lost_land(source, settlement_id, e.tick)
 			if not to_org.held_settlement_ids.has(settlement_id):
 				to_org.held_settlement_ids.append(settlement_id)
 		if source != null and bool(e.payload.get("demote_source", false)) \
@@ -1222,6 +1346,9 @@ func step_resources(tick: int) -> void:
 	_redistribute_food()
 	Trade.step(tick, regions)
 	var cleared := _ground_cleared(tick)
+	var misrule := {}
+	for polity in organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		misrule[polity.org_id] = RegimeShift.misrule_of(polity)
 	for id in world.settlements:
 		var s: SettlementState = world.settlements[id]
 		var pop := s.population
@@ -1305,8 +1432,9 @@ func step_resources(tick: int) -> void:
 		var relief := float(here.get("relief", 0.0))
 		var troubles: float = SimConfig.UNREST_FROM_STARVATION * starvation_severity \
 			+ SimConfig.UNREST_FROM_MONSTERS * threat \
-			+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s) \
-			- relief
+			+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s)
+		troubles += (1.0 - minf(troubles, 1.0)) * float(misrule.get(s.controlling_org_id, 0.0))
+		troubles -= relief
 		# A calamity laid on one place brings it to the brink of rising and no
 		# further, the hunger and the fear it brings counted in. Past that only what
 		# the place would suffer anyway takes it, or a god could choose which house
@@ -1314,8 +1442,11 @@ func step_resources(tick: int) -> void:
 		if hardship > 0.0:
 			var its_own: float = SimConfig.UNREST_FROM_STARVATION * own_hunger \
 				+ SimConfig.UNREST_FROM_MONSTERS * world.global_monster_threat_level \
-				+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s) \
-				- relief
+				+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s)
+			# Bad rule is its own as well: left out, a calamity would calm a badly
+			# ruled town.
+			its_own += (1.0 - minf(its_own, 1.0)) * float(misrule.get(s.controlling_org_id, 0.0))
+			its_own -= relief
 			troubles = maxf(its_own, minf(troubles + hardship, SimConfig.HARDSHIP_CEILING))
 		var unrest_target: float = clampf(troubles, 0.0, 1.0)
 		# Quicker only the way the calamity or the blessing pulls: a drought does

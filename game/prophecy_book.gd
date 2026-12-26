@@ -348,16 +348,9 @@ static func _offer_branch(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 static func _offer_incident(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	var possible: Array[Dictionary] = []
 	var horizon := tick + 40 * Y - 8 * Y
-	var last_any := Incidents._last_any()
 	for entry in Incidents.pressures():
 		var kind: StringName = entry["kind"]
-		var last_kind := Incidents._last_of(kind)
-		var earliest := tick
-		if last_any >= 0:
-			earliest = maxi(earliest, last_any + Incidents.GLOBAL_COOLDOWN)
-		if last_kind >= 0:
-			earliest = maxi(earliest, last_kind + Incidents.KIND_COOLDOWN)
-		if earliest > horizon or not _could_break_out(kind):
+		if Incidents.open_again(kind) > horizon or not _could_break_out(kind):
 			continue
 		possible.append(entry)
 	if possible.is_empty():
@@ -484,10 +477,7 @@ static func _barred_years(p: Dictionary, tick: int) -> int:
 		REGIME, FALL:
 			return _settled_years(tick)
 		INCIDENT:
-			var kind := StringName(p["target"])
-			var open := maxi(Incidents._last_any() + Incidents.GLOBAL_COOLDOWN,
-				Incidents._last_of(kind) + Incidents.KIND_COOLDOWN)
-			return maxi(0, int(ceil(float(open - tick) / float(Y))))
+			return maxi(0, int(ceil(float(Incidents.open_again(StringName(p["target"])) - tick) / float(Y))))
 	return 0
 
 
@@ -910,8 +900,7 @@ static func _settled_years(tick: int) -> int:
 	var realm := HouseRank.dominant_realm()
 	if realm == null:
 		return 0
-	var last := int(realm.last_fired_tick.get(&"regime_shift", -999999))
-	return maxi(0, int(ceil(float(last + RegimeShift.COOLDOWN_TICKS - tick) / float(Y))))
+	return maxi(0, int(ceil(float(RegimeShift.open_again(realm) - tick) / float(Y))))
 
 
 ## The strongest claim on the country against what the regime can still set
@@ -941,7 +930,7 @@ static func _overturn_closeness(whole_state: bool, tick: int) -> float:
 static func _ascent_closeness(house: Organization, goal: int) -> float:
 	if house == null or not house.is_active():
 		return -1.0
-	var asked := HouseRank.TIER_THRESHOLDS[HouseRank.TIER_NAMES.size() - 1 - goal] + HouseRank.TIER_MARGIN
+	var asked := HouseRank.TIER_THRESHOLDS[HouseRank.TIER_NAMES.size() - 1 - goal] + HouseRank.RISE_MARGIN
 	var mine := HouseRank.standing_from(HouseRank.grounds_of(house))
 	var above: Array[float] = []
 	for other in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):

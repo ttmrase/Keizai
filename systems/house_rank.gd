@@ -43,12 +43,39 @@ const LAND_SATURATION := 3.0
 ## Years after which a house counts as fully established.
 const AGE_SATURATION := 300.0
 
-## Rank moves at most one tier per epoch, so a bad season cannot turn a duke into
-## a squire between one chronicle entry and the next.
+## Rank moves one step at a time, and a step once taken stands this long: a title
+## is what a family is called for a generation, not how its last season went.
 const MAX_TIER_STEP := 1
+const HOLD_TICKS := 10 * SimConfig.TICKS_PER_YEAR
+## And a title is grown into: a family is not raised again until a generation has
+## borne the last, a short one or a long one by a measure of each title's own, so
+## that a baron's great-grandson may be a duke and no two climb in step.
+const RISE_AFTER := 25 * SimConfig.TICKS_PER_YEAR
+const RISE_AFTER_SPREAD := 35 * SimConfig.TICKS_PER_YEAR
+## Nor for one good season: its standing has to have asked for more this long, and
+## by more than a little.
+const PROVEN_FOR := 10 * SimConfig.TICKS_PER_YEAR
+const RISE_MARGIN := 0.2
+## A family that has lost ground is not raised for as long again.
+const HOLD_AFTER_LOSS := 10 * SimConfig.TICKS_PER_YEAR
+## How far a family must fall short of its rank before it loses it, and how far it
+## must have outgrown another to be given that other's place where all are taken.
+const FALL_MARGIN := 0.25
+const DISPLACE_MARGIN := 0.35
+
+## Kept in last_fired_tick: when a family's rank last moved, when it last lost a
+## county, when it was last seen wearing a crown, and since when its standing has
+## been above its title.
+const RANKED := &"rank"
+const LOST_LAND := &"lost_land"
+const CROWNED := &"crowned"
+const OUTGROWN := &"outgrown"
 
 
-static func refresh_all(tick: int) -> void:
+## Every family's place, or with `due_only` those whose season it is (see Phase).
+static func refresh_all(tick: int, due_only := false) -> void:
+	_rank_service_houses(tick, due_only)
+
 	# The peerage is the nobility's own order of precedence. A retainer family
 	# stands outside it entirely — that is what being a retainer means — and
 	# ranking them alongside would give the world thirty-two dukes.
@@ -59,7 +86,9 @@ static func refresh_all(tick: int) -> void:
 	# hold no county title at all, and the duke's place they vacate goes to
 	# somebody else — one of the things a dynasty actually loses on the way up.
 	var royals := royal_house_ids()
-	var houses: Array[Organization] = []
+	var peers: Array[Organization] = []
+	var turn: Array[Organization] = []
+	var settled := not _is_a_crown_waiting()
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 		if royals.has(house.org_id):
 			# Held no title means holds no title. Leaving the old tier standing in
@@ -67,51 +96,146 @@ static func refresh_all(tick: int) -> void:
 			# country with room for two, and takes his place out of the quota
 			# without taking him out of the count.
 			house.rank_tier = 0
-			continue
-		if house.standing == Organization.Standing.NOBLE:
-			houses.append(house)
-	if houses.is_empty():
+			house.last_fired_tick[CROWNED] = tick
+		elif house.standing == Organization.Standing.NOBLE:
+			peers.append(house)
+			# Whoever has laid down a crown is not left a season without a name.
+			if Phase.is_due(house, tick, due_only) or (settled and _is_seated_afresh(house, tick)):
+				turn.append(house)
+	if turn.is_empty():
 		return
-
-	_rank_service_houses(tick)
 
 	# What each family's standing rests on, counted ground by ground. The
 	# context is built fresh: appointments made this season count this season.
 	var ctx := context(true)
-	var standings: Array = []
-	for house in houses:
-		standings.append([standing_from(grounds_of(house, ctx)), house])
+	for house in peers:
+		# A family newly among them, or out of a save that never kept this, is read
+		# before anybody is weighed against it.
+		if turn.has(house) or is_zero_approx(house.dignity):
+			house.dignity = standing_from(grounds_of(house, ctx))
 	# Order matters: a peerage is comparative. Ties break on org id so a replay of
 	# the same world produces the same order of precedence.
-	standings.sort_custom(func(a, b):
-		return a[0] > b[0] if not is_equal_approx(a[0], b[0]) else String(a[1].org_id) < String(b[1].org_id))
-
-	for position in standings.size():
-		var standing: float = standings[position][0]
-		var house: Organization = standings[position][1]
-		var previous := house.rank_tier
-		# Earned by standing, but capped by precedence: there is room for one
-		# duke in a country, not eight. Without the quota every family that owns
-		# three counties is a duke and the peerage stops meaning anything.
-		var quota := _quota_tier(position)
-		var target: int = mini(_tier_for(standing, previous), quota)
-		# Damping slows how fast standing moves a house up or down the order. It
-		# does not protect a house from the quota: precedence is comparative, and
-		# a family that has been displaced to seventh cannot be a marquess while
-		# it climbs down. Applied after the damping rather than before it, or the
-		# country carries four marquesses for as long as the descent takes.
-		house.rank_tier = mini(
-			clampi(target, previous - MAX_TIER_STEP, previous + MAX_TIER_STEP), quota)
-		if house.rank_tier != previous and house.founding_tick < tick:
-			_chronicle(house, previous, tick)
+	turn.sort_custom(_outranks)
+	for house in turn:
+		_settle_rank(house, peers, tick)
 
 
-## How high the n-th house in order of precedence may stand.
+static func _outranks(a: Organization, b: Organization) -> bool:
+	return a.dignity > b.dignity if not is_equal_approx(a.dignity, b.dignity) \
+		else String(a.org_id) < String(b.org_id)
+
+
+## A family rises when its standing asks for it and there is a place: an empty
+## one, or one whose holder it has plainly outgrown. It falls when its standing no
+## longer carries what it is called. Either way one step, and not again for
+## HOLD_TICKS.
+static func _settle_rank(house: Organization, peers: Array[Organization], tick: int) -> void:
+	var tier := house.rank_tier
+	if _is_seated_afresh(house, tick):
+		_seat(house, peers, tick)
+		return
+	if tier == TIER_NAMES.size() - 1 or house.dignity < _bar(tier + 1) + RISE_MARGIN:
+		house.last_fired_tick.erase(OUTGROWN)
+	elif not house.last_fired_tick.has(OUTGROWN):
+		house.last_fired_tick[OUTGROWN] = tick
+	if not _may_move(house, tick):
+		return
+	if _room_at(tier, peers, house) < 0 and _lowest_at(tier, peers) == house:
+		_move(house, tier - MAX_TIER_STEP, tick)
+	elif tier > 0 and house.dignity < _bar(tier) - FALL_MARGIN:
+		_move(house, tier - MAX_TIER_STEP, tick)
+	elif house.last_fired_tick.has(OUTGROWN) and tick >= may_rise_from(house) \
+			and tick - int(house.last_fired_tick[OUTGROWN]) >= PROVEN_FOR \
+			and tick - int(house.last_fired_tick.get(LOST_LAND, -999999)) >= HOLD_AFTER_LOSS:
+		if _room_at(tier + 1, peers, house) <= 0:
+			var other := _lowest_at(tier + 1, peers)
+			if other == null or other.rank_tier != tier + 1 or not _may_move(other, tick) \
+					or house.dignity < other.dignity + DISPLACE_MARGIN:
+				return
+			_move(other, tier, tick)
+		_move(house, tier + MAX_TIER_STEP, tick)
+
+
+static func _may_move(house: Organization, tick: int) -> bool:
+	return tick - int(house.last_fired_tick.get(RANKED, -999999)) >= HOLD_TICKS
+
+
+## The first season in which a family could be given a higher title than the one it
+## bears.
+static func may_rise_from(house: Organization) -> int:
+	var last := int(house.last_fired_tick.get(RANKED, -999999))
+	return last + RISE_AFTER + hash("%s:%d" % [house.org_id, last]) % RISE_AFTER_SPREAD
+
+
+## Whether a throne that goes by blood stands empty: whose house it left is not
+## settled until somebody sits on it.
+static func _is_a_crown_waiting() -> bool:
+	for realm in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		if realm.ideology != null and GameState.get_current_leader(realm.org_id) == null \
+				and realm.ideology.legitimacy_basis == PoliticalSystemAxes.LegitimacyBasis.HEREDITARY:
+			return true
+	return false
+
+
+## The families of the first day, and one that has just laid down a crown, are
+## given the rank they stand at rather than made to climb to it from the bottom.
+static func _is_seated_afresh(house: Organization, tick: int) -> bool:
+	return tick == 0 or int(house.last_fired_tick.get(CROWNED, -999999)) \
+		> int(house.last_fired_tick.get(RANKED, -999999))
+
+
+static func _seat(house: Organization, peers: Array[Organization], tick: int) -> void:
+	var tier := 0
+	for wanted in range(1, TIER_NAMES.size()):
+		if house.dignity >= _bar(wanted) and _room_at(wanted, peers, house) > 0:
+			tier = wanted
+	house.rank_tier = 0
+	_move(house, tier, tick, true)
+
+
+static func _move(house: Organization, tier: int, tick: int, seated := false) -> void:
+	var previous := house.rank_tier
+	house.rank_tier = tier
+	house.last_fired_tick[RANKED] = tick
+	house.last_fired_tick.erase(OUTGROWN)
+	if tier != previous and house.founding_tick < tick:
+		_chronicle(house, previous, tick, ChronicleText.titled_after_the_crown(house, tick) if seated else "")
+
+
+static func _bar(tier: int) -> float:
+	return TIER_THRESHOLDS[TIER_NAMES.size() - 1 - tier]
+
+
+## How high the n-th house in order of precedence may stand: there is room for one
+## duke in a country, not eight. Without it every family that owns three counties
+## is a duke and the peerage stops meaning anything.
 const TIER_QUOTA: Array[int] = [4, 3, 3, 2, 2, 2, 1, 1]
 
 
-static func _quota_tier(position: int) -> int:
-	return TIER_QUOTA[position] if position < TIER_QUOTA.size() else 0
+## Places left at a rank or above it, not counting this house. Below zero when even
+## without it there are too many.
+static func _room_at(tier: int, peers: Array[Organization], but: Organization) -> int:
+	if tier <= 0:
+		return peers.size()
+	var room := 0
+	for cap in TIER_QUOTA:
+		room += int(cap >= tier)
+	for peer in peers:
+		if peer != but and peer.rank_tier >= tier:
+			room -= 1
+	return room if but.rank_tier < tier else room - 1
+
+
+## The least of those who stand at a rank or above it.
+static func _lowest_at(tier: int, peers: Array[Organization]) -> Organization:
+	var lowest: Organization = null
+	for peer in peers:
+		if peer.rank_tier < tier:
+			continue
+		if lowest == null or peer.rank_tier < lowest.rank_tier \
+				or (peer.rank_tier == lowest.rank_tier and _outranks(lowest, peer)):
+			lowest = peer
+	return lowest
 
 
 # --------------------------------------------------------- the grounds of rank
@@ -180,26 +304,37 @@ static func context(fresh := false) -> Dictionary:
 				and polity.ideology.legitimacy_basis == PoliticalSystemAxes.LegitimacyBasis.HEREDITARY:
 			for id in Offices.in_law_houses(GameState.get_current_leader(polity.org_id)):
 				in_laws[id] = true
-	var history := {}
-	for p in GameState.people_with_office():
-		for record in p.office_history:
-			var house_id := StringName(record.get("house", ""))
-			var list: Array = history.get(house_id, [])
-			list.append(record)
-			history[house_id] = list
 	_ctx = {
 		"tick": tick,
 		"strongest": strongest,
 		"crowned": _crowned_houses(),
 		"officed": _houses_holding_office(),
 		"current": current,
-		"history": history,
+		"history": _terms_by_house(),
 		"heirs": heirs,
 		"in_laws": in_laws,
 	}
 	_ctx_tick = tick
 	_ctx_world = GameState.world
 	return _ctx
+
+
+## house id -> the records of every great office its people have held. Added up
+## again only when somebody has been given one: this is everybody who ever held an
+## office, and it is asked nearly every season.
+static func _terms_by_house() -> Dictionary:
+	var signature := [GameState.world, GameState.appointments_made()]
+	if signature != _terms_signature:
+		_terms_signature = signature
+		_terms = {}
+		for p in GameState.people_with_office():
+			for record: Dictionary in p.office_history:
+				(_terms.get_or_add(StringName(record.get("house", "")), []) as Array).append(record)
+	return _terms
+
+
+static var _terms_signature: Array = []
+static var _terms: Dictionary = {}
 
 
 static func standing_from(grounds: Array) -> float:
@@ -375,14 +510,17 @@ static func _inflation_target() -> float:
 	return maxf(0.0, total / float(count) - SERVICE_REFERENCE) * INFLATION_SHIFT
 
 
-static func _rank_service_houses(tick: int) -> void:
-	GameState.world.service_rank_inflation = move_toward(
-		GameState.world.service_rank_inflation, _inflation_target(), INFLATION_ADJUST)
+static func _rank_service_houses(tick: int, due_only: bool) -> void:
+	if not due_only or tick % SimConfig.POWER_RECALC_EPOCH_TICKS == 0:
+		GameState.world.service_rank_inflation = move_toward(
+			GameState.world.service_rank_inflation, _inflation_target(), INFLATION_ADJUST)
 	var inflation := GameState.world.service_rank_inflation
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+	for house in Phase.houses(tick, due_only):
 		if house.standing != Organization.Standing.RETAINER:
 			continue
 		house.favour = move_toward(house.favour, 0.0, FAVOUR_DECAY)
+		if not _may_move(house, tick):
+			continue
 		var previous := house.rank_tier
 		var tier := 0
 		for i in SERVICE_THRESHOLDS.size():
@@ -393,25 +531,9 @@ static func _rank_service_houses(tick: int) -> void:
 			bar += SERVICE_MARGIN if i + 1 > previous else -SERVICE_MARGIN
 			if house.favour >= bar:
 				tier = i + 1
-		house.rank_tier = clampi(tier, previous - MAX_TIER_STEP, previous + MAX_TIER_STEP)
-		if house.rank_tier != previous and house.founding_tick < tick:
-			_chronicle(house, previous, tick)
-
-
-## Hysteresis: a house has to clear the threshold by a margin to rise, and fall
-## below it by the same margin to sink. Without it a family hovering on a
-## boundary is promoted and demoted every epoch, and the chronicle fills with it.
-const TIER_MARGIN := 0.09
-
-
-static func _tier_for(standing: float, current: int) -> int:
-	for i in TIER_THRESHOLDS.size():
-		var tier: int = TIER_NAMES.size() - 1 - i
-		var bar: float = TIER_THRESHOLDS[i]
-		bar += TIER_MARGIN if tier > current else -TIER_MARGIN
-		if standing >= bar:
-			return tier
-	return 0
+		tier = clampi(tier, previous - MAX_TIER_STEP, previous + MAX_TIER_STEP)
+		if tier != previous:
+			_move(house, tier, tick)
 
 
 ## Houses whose blood currently sits on a throne.
@@ -435,11 +557,11 @@ static func _houses_holding_office() -> Dictionary:
 	return out
 
 
-static func _chronicle(house: Organization, previous: int, tick: int) -> void:
+static func _chronicle(house: Organization, previous: int, tick: int, text := "") -> void:
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.IDEOLOGY_SHIFT,
 		tick,
-		ChronicleText.rank_change(house, previous, tick),
+		text if text != "" else ChronicleText.rank_change(house, previous, tick),
 		{"from_tier": previous, "to_tier": house.rank_tier, "transient": true},
 		house.org_id,
 		house.leader_person_id,

@@ -49,7 +49,11 @@ func _check_one_root(context: String) -> void:
 ## Starts a war in a fresh world by dividing its state down the middle.
 func _start_war(world_seed: int) -> WarState:
 	SimTestHarness.fresh_world(world_seed)
-	SimTestHarness.advance(400)
+	# Long enough for its bodies to have a standing, and short of the first war a
+	# world comes to by itself.
+	SimTestHarness.advance(100)
+	check_eq(GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM).size(), 1,
+		"seed %d: one state to divide" % world_seed)
 	var polity := HouseRank.dominant_realm()
 	var claimant_org: Organization = null
 	for faction in GameState.organizations_of_kind(Organization.OrgKind.FACTION):
@@ -83,7 +87,7 @@ func _resolution_of(war_id: StringName) -> HistoryEvent:
 ## A regime with nobody left behind it falls whole, exactly as before.
 func _check_no_split_without_friends() -> void:
 	SimTestHarness.fresh_world(6101)
-	SimTestHarness.advance(400)
+	SimTestHarness.advance(100)
 	var polity := HouseRank.dominant_realm()
 	polity.legitimacy = 0.0
 	for id in GameState.world.settlements:

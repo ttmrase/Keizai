@@ -25,8 +25,6 @@ extends RefCounted
 ## The god has no hand in it. A failing harvest that has the crown's legitimacy
 ## sliding opens the court to quarrels; that is as close as the god comes.
 
-## One look a year for new quarrels; the ones under way move every season.
-const CONSIDER_SEASON := 3
 ## The least grudge that moves a family to act on it.
 const MOTIVE := 0.2
 ## Yearly chance, at a full grudge and an ordinary opening, that a family moves.
@@ -180,8 +178,12 @@ static func outlook(state: Dictionary) -> Dictionary:
 
 static func step(tick: int) -> void:
 	_advance(tick)
-	if tick % SimConfig.TICKS_PER_YEAR == CONSIDER_SEASON:
-		_consider(tick)
+	# One look a year for new quarrels, each court in a season of its own; the ones
+	# under way move every season.
+	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		if Phase.due(polity.org_id, tick, SimConfig.TICKS_PER_YEAR):
+			_consider(tick)
+			return
 
 
 ## Moves every quarrel under way on by a season.
@@ -253,6 +255,8 @@ static func _consider(tick: int) -> void:
 	# By name: StringNames compare by where they happen to live in memory.
 	realms.sort_custom(func(x, y) -> bool: return String(x) < String(y))
 	for realm_id in realms:
+		if not Phase.due(realm_id, tick, SimConfig.TICKS_PER_YEAR):
+			continue
 		if busy.has(String(realm_id)) or GameState.world.intrigues.size() >= MOST_AT_ONCE:
 			continue
 		var polity := GameState.get_organization(realm_id)

@@ -55,7 +55,13 @@ const STANDING_LABELS := {
 @export var founding_tick: int = 0
 @export var branch_depth: int = 0
 @export var child_org_ids: Array[StringName] = []
-@export var dissolved_tick: int = -1
+@export var dissolved_tick: int = -1:
+	set(value):
+		dissolved_tick = value
+		endings += 1
+## Moves whenever any organization ends, so that whoever keeps a list of the living
+## ones knows to make it again without asking each of them every time.
+static var endings := 0
 
 # --- Leadership and membership ---
 @export var leader_person_id: StringName = &""
@@ -92,6 +98,10 @@ const STANDING_LABELS := {
 ## (公爵). Derived from land, standing and the crown each epoch; how much it is
 ## worth depends entirely on who is asking. See HouseRank.
 @export var rank_tier: int = 0
+## HOUSE: the standing that rank was last read against (see HouseRank.grounds_of),
+## kept because families are ranked one at a time and each is weighed against the
+## others as they last stood. Cached.
+@export var dignity: float = 0.0
 ## GUILD/FACTION: which houses and guilds actually stand behind this body, and
 ## how firmly (org_id -> 0..1). This is what makes a faction more than a mood.
 @export var support_base: Dictionary[StringName, float] = {}
@@ -254,6 +264,8 @@ func to_dict() -> Dictionary:
 		d["polity_form_id"] = String(polity_form_id)
 	if rank_tier != 0:
 		d["rank_tier"] = rank_tier
+	if not is_zero_approx(dignity):
+		d["dignity"] = dignity
 	if not support_base.is_empty():
 		d["support_base"] = _name_keyed_to_strings(support_base)
 	if not faction_seats.is_empty():
@@ -348,6 +360,7 @@ static func from_dict(d: Dictionary) -> Organization:
 	o.held_settlement_ids = _strings_to_names(d.get("held_settlement_ids", []))
 	o.polity_form_id = StringName(d.get("polity_form_id", ""))
 	o.rank_tier = int(d.get("rank_tier", 0))
+	o.dignity = float(d.get("dignity", 0.0))
 	var support: Dictionary[StringName, float] = {}
 	for k in d.get("support_base", {}):
 		support[StringName(k)] = float(d["support_base"][k])

@@ -74,6 +74,12 @@ const MIN_RANK := {
 ## them, and how much better that candidate must be.
 const RESHUFFLE_YEARS := 15
 const RESHUFFLE_MARGIN := 1.6
+## A seat that is a family's by right stays theirs through a poor season, a lost
+## county or a generation with nobody grown to send: others only sit in it
+## meanwhile, and so while a war has put its land on the other side of a line.
+## The right ends when the family does, or is brought down at court, or when none of
+## it has sat there for this long.
+const RIGHT_LAPSES := 25 * SimConfig.TICKS_PER_YEAR
 ## A regent is wanted for a child, or an old ruler, or one whose wife's or
 ## mother's family is too strong to leave outside the council.
 const OLD_RULER := 72
@@ -188,48 +194,56 @@ static func in_law_houses(ruler: NotableIndividual) -> Array[StringName]:
 
 # ======================================================================= step
 
+## Every seat is looked at once a year, each in a season of its own, so that a
+## country does not change all its officers in one: the regency in the spring of
+## one state may be the treasury in the spring of another (see Phase).
 static func step(tick: int) -> void:
-	if tick % SimConfig.TICKS_PER_YEAR != 2:
-		return
 	_refresh_uji_chiefs(tick)
-	var realm_of := _realms()
 	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
-		_refresh(polity, realm_of, tick)
+		if polity.ideology == null:
+			continue
+		var turn: Array[String] = []
+		for key in seats_for(polity):
+			if Phase.due(StringName("%s|%s" % [polity.org_id, key]), tick, SimConfig.TICKS_PER_YEAR):
+				turn.append(key)
+		var whole := Phase.due(polity.org_id, tick, SimConfig.TICKS_PER_YEAR)
+		if turn.is_empty() and not whole:
+			continue
+		_refresh(polity, turn, whole, tick)
 
 
-## house id -> the state its cause lies with, for every family at once.
-static func _realms() -> Dictionary:
-	var out := {}
+## Every family whose cause lies with a state and that has a name to send, by id.
+static func _court_of(polity: Organization) -> Array[Organization]:
+	var out: Array[Organization] = []
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		out[house.org_id] = CivilWar.realm_of_house(house)
+		if house.standing != Organization.Standing.COMMONER and CivilWar.realm_of_house(house) == polity.org_id:
+			out.append(house)
+	out.sort_custom(func(x: Organization, y: Organization): return String(x.org_id) < String(y.org_id))
 	return out
 
 
-static func _refresh(polity: Organization, realm_of: Dictionary, tick: int) -> void:
-	if polity.ideology == null:
-		return
+## `turn` is which seats are looked at now; `whole` is whether the rest of the court
+## is: seats the state no longer keeps, a war's command, the houses next in line.
+static func _refresh(polity: Organization, turn: Array[String], whole: bool, tick: int) -> void:
 	var seats := seats_for(polity)
 	# A seat the state no longer keeps is abolished; who held it stays recorded.
-	for key in polity.offices.keys():
+	for key in polity.offices.keys() if whole else []:
 		if not seats.has(String(key)) and not WAR_SEATS.has(String(key)):
 			_vacate(polity, String(key), "abolished", tick)
-	for key in polity.hereditary_offices.keys():
+	for key in polity.hereditary_offices.keys() if whole else []:
 		if not seats.has(String(key)):
 			_emit(polity, "hereditary", String(key), &"", tick,
 				{"house": ""}, "%sの%sは廃され、家職も失われた。" % [polity.formal_name(),
 					ChronicleText.office(String(key), polity)])
 
-	var houses: Array[Organization] = []
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		if house.standing != Organization.Standing.COMMONER \
-				and StringName(realm_of.get(house.org_id, &"")) == polity.org_id:
-			houses.append(house)
-	houses.sort_custom(func(x: Organization, y: Organization): return String(x.org_id) < String(y.org_id))
 	var ruler := GameState.get_current_leader(polity.org_id)
 	var ruler_house := GameState.get_organization(ruler.house_org_id) if ruler != null else null
+	# Who might be sent is only asked when somebody is wanted.
+	var houses: Array[Organization] = []
 
 	var regency := _regency_wanted(polity, ruler, ruler_house)
-	for key in seats:
+	for key in turn:
+		_mind_the_right(polity, key, tick)
 		if key == "regent" and not bool(regency.get("wanted", false)):
 			if polity.offices.has("regent"):
 				_vacate(polity, "regent", "ended", tick)
@@ -240,13 +254,19 @@ static func _refresh(polity: Organization, realm_of: Dictionary, tick: int) -> v
 		var best := {}
 		if holder != null and holder.is_alive():
 			var fit := holder_house != null and holder_house.is_active() \
-				and StringName(realm_of.get(holder_house.org_id, &"")) == polity.org_id \
-				and HouseRank.precedence(holder_house) >= min_rank_of(key, polity)
+				and CivilWar.realm_of_house(holder_house) == polity.org_id \
+				and (HouseRank.precedence(holder_house) >= min_rank_of(key, polity)
+					or _has_right(polity, key, holder_house))
 			if fit:
+				# Nobody is weighed against a family in its own seat.
+				if _has_right(polity, key, holder_house):
+					continue
 				var years := int((tick - int(entry.get("since", tick))) / SimConfig.TICKS_PER_YEAR)
 				# A holder inside their first years is not weighed against anybody.
 				if years < RESHUFFLE_YEARS:
 					continue
+				if houses.is_empty():
+					houses = _court_of(polity)
 				best = _best(polity, key, houses, ruler, ruler_house, regency)
 				var mine := _score(polity, key, holder_house, ruler, ruler_house, regency)
 				if best.is_empty() or float(best["score"]) <= mine * RESHUFFLE_MARGIN + 0.2 \
@@ -257,11 +277,17 @@ static func _refresh(polity: Organization, realm_of: Dictionary, tick: int) -> v
 			else:
 				_vacate(polity, key, "unfit", tick)
 		if best.is_empty():
+			if houses.is_empty():
+				houses = _court_of(polity)
 			best = _best(polity, key, houses, ruler, ruler_house, regency)
 		if not best.is_empty():
 			_appoint(polity, key, best["person"], best["house"], tick,
 				{"why": regency["why"]} if key == "regent" else {})
 
+	if not whole:
+		return
+	if houses.is_empty():
+		houses = _court_of(polity)
 	# A commander who falls in a war is replaced while it lasts.
 	var war := CivilWar.war_of(polity.org_id)
 	if war != null:
@@ -277,6 +303,28 @@ static func _refresh(polity: Organization, realm_of: Dictionary, tick: int) -> v
 	elif not polity.heir_houses.is_empty():
 		_emit(polity, "heirs", "", &"", tick, {"houses": []},
 			"%sは血統によらぬ国となり、跡目家の定めも絶えた。" % polity.formal_name())
+
+
+static func _has_right(polity: Organization, key: String, house: Organization) -> bool:
+	return StringName(polity.hereditary_offices.get(key, "")) == house.org_id
+
+
+## Whether a family still has the right to a seat that is called its own.
+static func _mind_the_right(polity: Organization, key: String, tick: int) -> void:
+	if not polity.hereditary_offices.has(key):
+		return
+	var house := GameState.get_organization(StringName(polity.hereditary_offices[key]))
+	var away := StringName("out_of_%s" % key)
+	if StringName(polity.offices.get(key, {}).get("house", "")) == polity.hereditary_offices[key]:
+		polity.last_fired_tick.erase(away)
+	elif not polity.last_fired_tick.has(away):
+		polity.last_fired_tick[away] = tick
+	if house != null and house.is_active() \
+			and tick - int(polity.last_fired_tick.get(away, tick)) < RIGHT_LAPSES:
+		return
+	polity.last_fired_tick.erase(away)
+	_emit(polity, "hereditary", key, &"", tick, {"house": ""},
+		ChronicleText.hereditary_lost(polity, key, house, tick), house.org_id if house != null else &"")
 
 
 static func _regency_wanted(polity: Organization, ruler: NotableIndividual,
@@ -339,7 +387,7 @@ static func _score(polity: Organization, key: String, house: Organization,
 	if house == null or not house.is_active():
 		return -INF
 	var rank := HouseRank.precedence(house)
-	if rank < min_rank_of(key, polity):
+	if rank < min_rank_of(key, polity) and not _has_right(polity, key, house):
 		return -INF
 	var axes := polity.ideology
 	var structure := axes.decision_structure
@@ -390,7 +438,7 @@ static func _score(polity: Organization, key: String, house: Organization,
 	var line: Array = polity.office_lines.get(key, [])
 	if not line.is_empty() and StringName(line.back()) == house.org_id:
 		score += 0.35
-	if StringName(polity.hereditary_offices.get(key, "")) == house.org_id:
+	if _has_right(polity, key, house):
 		score += 2.0
 	# A family just put down at court is not soon given a seat there again.
 	score -= 2.0 * float(parts["disgrace"])
@@ -537,6 +585,10 @@ static func _appoint(polity: Organization, key: String, person: NotableIndividua
 	payload.merge(extra)
 	var line: Array = polity.office_lines.get(key, [])
 	var text := ChronicleText.appointment(polity, key, person, house, extra, tick)
+	if polity.hereditary_offices.has(key) and not _has_right(polity, key, house):
+		var owner := GameState.get_organization(StringName(polity.hereditary_offices[key]))
+		if owner != null and _sent_by(owner, polity) == null:
+			text += ChronicleText.sits_in_for(owner)
 	_emit(polity, "appoint", key, person.person_id, tick, payload, text, house.org_id)
 	# Three of one family in a row and the seat is theirs by right.
 	line = polity.office_lines.get(key, [])
@@ -551,11 +603,6 @@ static func _appoint(polity: Organization, key: String, person: NotableIndividua
 			_emit(polity, "hereditary", key, &"", tick, {"house": String(house.org_id)},
 				"%sの%sは三代続いて%sから出、%s。" % [polity.formal_name(), label,
 					house.formal_name(), what], house.org_id)
-	elif polity.hereditary_offices.has(key) \
-			and StringName(polity.hereditary_offices[key]) != house.org_id:
-		var lost := GameState.get_organization(StringName(polity.hereditary_offices[key]))
-		_emit(polity, "hereditary", key, &"", tick, {"house": ""},
-			ChronicleText.hereditary_lost(polity, key, lost, tick), lost.org_id if lost != null else &"")
 
 
 static func _vacate(polity: Organization, key: String, reason: String, tick: int,
@@ -676,6 +723,8 @@ static func heir_claimant(polity: Organization, tick: int) -> NotableIndividual:
 ## the living house of that 氏 nearest the founding line.
 static func _refresh_uji_chiefs(tick: int) -> void:
 	for uji_id in HouseNaming.all_uji():
+		if not Phase.due(uji_id, tick, SimConfig.TICKS_PER_YEAR):
+			continue
 		var founder := GameState.get_organization(uji_id)
 		var chief: Organization = founder if founder != null and founder.is_active() else null
 		if chief == null:
@@ -718,17 +767,11 @@ static func is_uji_chief(house: Organization) -> bool:
 ## nobility by arms, birth and the ruler's trust; a strategist from any family,
 ## by learning and arms.
 static func appoint_war_command(war: WarState, tick: int) -> void:
-	var realm_of := _realms()
 	for polity_id in [war.side_a, war.side_b]:
 		var polity := GameState.get_organization(polity_id)
 		if polity == null or polity.ideology == null:
 			continue
-		var houses: Array[Organization] = []
-		for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-			if house.standing != Organization.Standing.COMMONER \
-					and StringName(realm_of.get(house.org_id, &"")) == polity.org_id:
-				houses.append(house)
-		houses.sort_custom(func(x: Organization, y: Organization): return String(x.org_id) < String(y.org_id))
+		var houses := _court_of(polity)
 		var ruler := GameState.get_current_leader(polity.org_id)
 		var ruler_house := GameState.get_organization(ruler.house_org_id) if ruler != null else null
 		for key in WAR_SEATS:

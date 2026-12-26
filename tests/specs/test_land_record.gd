@@ -21,6 +21,10 @@ func _at(id: StringName) -> SettlementState:
 
 ## Who really held each place, season by season: place -> [[house, since], ...].
 var _real := {}
+## place -> how many times the written record says it was given away; and how many
+## places the unwritten one could not tell.
+var _given_at := {}
+var _untold := 0
 
 
 func _note() -> void:
@@ -33,6 +37,13 @@ func _note() -> void:
 ## Follows who really holds each place through six centuries, and holds the
 ## record's account against it: with every change of lord written down, and with
 ## the escheats taken out, as a save from before they were has it.
+##
+## Such a save was made when the land of the dead was given away at the reckoning,
+## every two and a half years; today it goes the season after the house ends. What
+## is worked out is therefore held to the houses and their order, and to the date
+## within one reckoning. A place where a house was raised between the end and the
+## old reckoning cannot be told on today's calendar at all: there may be one such
+## in a world, and it is counted rather than read.
 func _check_lords(world_seed: int, eventful: bool) -> void:
 	SimTestHarness.fresh_world(world_seed)
 	_real = {}
@@ -59,6 +70,7 @@ func _check_lords(world_seed: int, eventful: bool) -> void:
 	HistoryLog.buffer = HistoryLog.buffer.filter(without)
 	HistoryLog.backbone = HistoryLog.backbone.filter(without)
 	check_eq(_check_told(world + ", as an old save has it", false), given, "%s: and as many worked out where none is written" % world)
+	check(_untold <= 1, "%s: all but one place at most can be worked out, not %d" % [world, _untold])
 	HistoryLog.buffer = whole[0]
 	HistoryLog.backbone = whole[1]
 	var changes := 0
@@ -71,17 +83,35 @@ static func _is_escheat(e: HistoryEvent) -> bool:
 	return bool(e.payload.get("escheat", false))
 
 
+## The same houses in the same order, each within one reckoning of the day it was.
+static func _is_the_same_by_the_old_reckoning(told: Array, real: Array) -> bool:
+	if told.size() != real.size():
+		return false
+	for i in told.size():
+		if told[i][0] != real[i][0] or absi(int(told[i][1]) - int(real[i][1])) >= SimConfig.POWER_RECALC_EPOCH_TICKS:
+			return false
+	return true
+
+
 ## The account of every place against what was seen; how many of its lords had it
 ## of a house that ended.
 func _check_told(world: String, written: bool) -> int:
 	var given := 0
+	_untold = 0
 	for id: StringName in GameState.world.settlements:
 		var where := "%s, %s" % [world, _at(id).display_name]
 		var lords := LandRecord.lords_of(id)
 		check_eq(lords[0]["how"], "founding", "%s: from the first day" % where)
 		# One replaced within the season it came is on record and was never seen.
 		var stayed := lords.filter(func(l: Dictionary) -> bool: return l["until"] != l["tick"])
-		check_eq(stayed.map(func(l: Dictionary) -> Array: return [l["house"], l["tick"]]), _real[id], where)
+		var told: Array = stayed.map(func(l: Dictionary) -> Array: return [l["house"], l["tick"]])
+		if written:
+			check_eq(told, _real[id], where)
+			_given_at[id] = lords.filter(func(l: Dictionary) -> bool: return l["how"] == "escheat").size()
+		elif not _is_the_same_by_the_old_reckoning(told, _real[id]):
+			_untold += 1
+			given += int(_given_at.get(id, 0))
+			continue
 		for i in lords.size():
 			var lord: Dictionary = lords[i]
 			given += int(lord["how"] == "escheat")

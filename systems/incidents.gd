@@ -33,16 +33,26 @@ const KIND_LABELS := {
 	KIND_UPRISING: "民衆蜂起",
 }
 
-## Nothing on this scale twice in a lifetime, of any kind.
-const GLOBAL_COOLDOWN := 260
-## And nothing of the same kind twice in three.
-const KIND_COOLDOWN := 1100
-## Checked rarely: these are not seasonal questions.
-const CHECK_INTERVAL := 20
+## Nothing on this scale twice in a generation, of any kind: this long at the most
+## and less by up to the second, by a measure of each rupture's own. In a hard age
+## something is always ripe, and a rest of one length would be a clock.
+const GLOBAL_COOLDOWN := 200
+const GLOBAL_COOLDOWN_SPREAD := 100
+## The calm a country opens with, in the same way.
+const OPENING_CALM := 140
+const OPENING_CALM_SPREAD := 80
+## And nothing of the same kind twice in a long lifetime: this long at the most,
+## and less by up to the second, each time by a measure of its own. A country that
+## is always ripe for one would otherwise have it every eighty years to the year.
+const KIND_COOLDOWN := 440
+const KIND_COOLDOWN_SPREAD := 200
+## Checked rarely: these are not seasonal questions. Not a round number of years,
+## or every rupture there ever was would fall in the same season of the same few.
+const CHECK_INTERVAL := 7
 
 # --- 破門 ---
 ## A faith needs most of the world before it can afford to cut somebody out of it.
-const EXCOMM_REACH := 0.65
+const EXCOMM_REACH := 0.6
 ## And the world has to have more than one answer for the cutting to mean anything.
 const EXCOMM_DIVISION := 0.3
 ## What being cut out costs a family in standing, and its servants in loyalty.
@@ -52,9 +62,13 @@ const EXCOMM_UNREST := 0.25
 
 # --- 暗殺 ---
 ## Two bodies have to be past speaking to each other.
-const ASSASSIN_HOSTILITY := -0.72
-## And the country has to be somewhere a killing would not simply be punished.
-const ASSASSIN_UNREST := 0.42
+const ASSASSIN_HOSTILITY := -0.5
+## And the country has to be somewhere a killing would not simply be punished —
+## the less so, the deeper the hatred: this unrest where it is just deep enough,
+## and hardly any where it is as deep as this.
+const ASSASSIN_UNREST := 0.38
+const ASSASSIN_ANYWHERE := -0.8
+const ASSASSIN_UNREST_LEAST := 0.06
 const ASSASSIN_LEGITIMACY_COST := 0.25
 const ASSASSIN_UNREST_SHOCK := 0.18
 
@@ -79,17 +93,21 @@ static func label_of(kind: StringName) -> String:
 static func consider_all(tick: int) -> void:
 	if tick % CHECK_INTERVAL != 0:
 		return
-	if tick - _last_any() < GLOBAL_COOLDOWN:
+	if tick < rest_over():
 		return
-	# Ordered by how much they rearrange: the biggest rupture that qualifies is
-	# the one that happens, and nothing else happens that season.
-	if _try_capital_seizure(tick):
-		return
-	if _try_uprising(tick):
-		return
-	if _try_assassination(tick):
-		return
-	_try_excommunication(tick)
+	# One a season at most. Where several are ripe, the kind the country has gone
+	# longest without comes first, and among those it never saw the one that
+	# rearranges most; by size alone a hard age had two kinds taking turns.
+	var tries: Array = [[KIND_CAPITAL_SEIZURE, _try_capital_seizure], [KIND_UPRISING, _try_uprising],
+		[KIND_ASSASSINATION, _try_assassination], [KIND_EXCOMMUNICATION, _try_excommunication]]
+	var order := range(tries.size())
+	order.sort_custom(func(x: int, y: int) -> bool:
+		var a := _last_of(tries[x][0])
+		var b := _last_of(tries[y][0])
+		return a < b if a != b else x < y)
+	for i: int in order:
+		if (tries[i][1] as Callable).call(tick):
+			return
 
 
 # ------------------------------------------------------------------ 破門
@@ -111,32 +129,7 @@ static func _try_excommunication(tick: int) -> bool:
 	if Religion.reach_of(faith) < EXCOMM_REACH:
 		return false
 
-	# Not merely a family that believes something else — an eccentric is left to
-	# it. The one that gets cut out is a great house of a rival confession that
-	# is already ruling over the faithful, and only where the faith is strong
-	# enough that the mark will actually stick to it.
-	var target: Organization = null
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		if house.standing != Organization.Standing.NOBLE or house.faith_id == faith.org_id:
-			continue
-		if house.held_settlement_ids.is_empty() or house.honour <= -0.5:
-			continue
-		# A rival confession with ground of its own, not one man's opinion.
-		if Religion.reach_of(GameState.get_organization(house.faith_id)) <= 0.0:
-			continue
-		# And a faith that cannot outweigh the family it is condemning has
-		# condemned nothing.
-		if faith.power_score < house.power_score:
-			continue
-		var holds_the_faithful := false
-		for settlement_id in house.held_settlement_ids:
-			var s: SettlementState = GameState.world.settlements.get(settlement_id)
-			if s != null and s.religion_id == faith.org_id:
-				holds_the_faithful = true
-		if not holds_the_faithful:
-			continue
-		if target == null or house.power_score > target.power_score:
-			target = house
+	var target := _to_be_cut_out(faith)
 	if target == null:
 		return false
 
@@ -163,44 +156,93 @@ static func _try_excommunication(tick: int) -> bool:
 	return true
 
 
+## Whom the faith would cut out of the world, if anybody.
+static func _to_be_cut_out(faith: Organization) -> Organization:
+	# Not merely a family that believes something else — an eccentric is left to
+	# it. The one that gets cut out is a great house of a rival confession that
+	# is already ruling over the faithful, and only where the faith is strong
+	# enough that the mark will actually stick to it.
+	var target: Organization = null
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if house.standing != Organization.Standing.NOBLE or house.faith_id == faith.org_id:
+			continue
+		if house.held_settlement_ids.is_empty() or house.honour <= -0.5:
+			continue
+		# A rival confession with ground of its own, not one man's opinion.
+		if Religion.reach_of(GameState.get_organization(house.faith_id)) <= 0.0:
+			continue
+		# And a faith that cannot outweigh the family it is condemning has
+		# condemned nothing.
+		if faith.power_score < house.power_score:
+			continue
+		var holds_the_faithful := false
+		for settlement_id in house.held_settlement_ids:
+			var s: SettlementState = GameState.world.settlements.get(settlement_id)
+			if s != null and s.religion_id == faith.org_id:
+				holds_the_faithful = true
+		if not holds_the_faithful:
+			continue
+		if target == null or house.power_score > target.power_score:
+			target = house
+	return target
+
+
 # ------------------------------------------------------------------ 暗殺
+
+## Where a knife could find somebody of a house: at the head of a state, a guild, a
+## faction or a faith, or, failing those, over a county of its own.
+static func _seats_worth_it(house: Organization) -> Array[Dictionary]:
+	var out := GameState.offices_of_house(house.org_id)
+	var head := GameState.get_current_leader(house.org_id)
+	if out.is_empty() and head != null and not house.held_settlement_ids.is_empty():
+		out.append({"org": house, "person": head, "title": house.leadership_title})
+	return out
+
+
+## How restless the country must be before hatred this deep ends in a killing.
+static func unrest_for_a_killing(hatred: float) -> float:
+	return lerpf(ASSASSIN_UNREST, ASSASSIN_UNREST_LEAST,
+		clampf(inverse_lerp(ASSASSIN_HOSTILITY, ASSASSIN_ANYWHERE, hatred), 0.0, 1.0))
+
 
 ## Somebody at the head of something is killed by somebody who had run out of
 ## other ways to disagree with them.
 static func _try_assassination(tick: int) -> bool:
 	if not _kind_ready(KIND_ASSASSINATION, tick):
 		return false
-	if GameState.world.global_unrest < ASSASSIN_UNREST:
+	if GameState.world.global_unrest < ASSASSIN_UNREST_LEAST:
 		return false
-
 	# The two families furthest past speaking to each other, where one of them
 	# holds something worth killing for.
 	var victim_house: Organization = null
 	var killer_house: Organization = null
 	var worst := ASSASSIN_HOSTILITY
 	var grudges := Grudges.table()
-	for a in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		if a.standing != Organization.Standing.NOBLE:
-			continue
-		for b in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-			if b.org_id == a.org_id or b.standing != Organization.Standing.NOBLE:
+	var nobles := GameState.organizations_of_kind(Organization.OrgKind.HOUSE).filter(
+		func(house: Organization) -> bool: return house.standing == Organization.Standing.NOBLE)
+	for a: Organization in nobles:
+		for b: Organization in nobles:
+			if b.org_id == a.org_id:
 				continue
 			# A grudge is the reason somebody has stopped talking and started
 			# planning; the relation alone is just bad manners.
-			var standing := HouseRelations.relation(a.org_id, b.org_id) \
-				- 0.3 * minf(1.0, float(grudges.get("%s|%s" % [a.org_id, b.org_id], 0.0)))
+			var standing := HouseRelations.relation(a.org_id, b.org_id)
+			if standing - 0.3 >= worst:
+				continue
+			standing -= 0.3 * minf(1.0, float(grudges.get("%s|%s" % [a.org_id, b.org_id], 0.0)))
 			if standing >= worst:
 				continue
-			# The one with an office to lose is the one who gets killed.
-			if GameState.offices_of_house(b.org_id).is_empty():
+			# The one with something to lose is the one who gets killed.
+			if _seats_worth_it(b).is_empty():
 				continue
 			worst = standing
 			killer_house = a
 			victim_house = b
-	if victim_house == null or killer_house == null:
+	if victim_house == null or killer_house == null \
+			or GameState.world.global_unrest < unrest_for_a_killing(worst):
 		return false
 
-	var seats := GameState.offices_of_house(victim_house.org_id)
+	var seats := _seats_worth_it(victim_house)
 	var seat: Dictionary = seats[0]
 	for candidate in seats:
 		var held: Organization = candidate["org"]
@@ -276,23 +318,24 @@ static func _try_capital_seizure(tick: int) -> bool:
 	if seat != null:
 		seat.unrest = clampf(seat.unrest + 0.3, 0.0, 1.0)
 	var name := EventNames.capital_seizure(seat)
-	_record(KIND_CAPITAL_SEIZURE, tick,
-		ChronicleText.capital_taken(army,
-			seat.display_name if seat != null else realm.formal_name()),
-		{"army_org_id": String(army.org_id), EventNames.KEY: name},
-		realm.org_id, realm.leader_person_id)
-
-	# The state does not survive this. Forced through the ordinary machinery, so
-	# a seizure founds a successor exactly the way any other upheaval does.
-	RegimeShift.force_overturn(realm, {
+	# The state does not survive this whole. Forced through the ordinary machinery,
+	# so a seizure founds a successor exactly the way any other upheaval does.
+	var claim := {
 		"org": army,
 		"ground": "武力",
 		"hold": 1.0,
 		"basis": PoliticalSystemAxes.LegitimacyBasis.MILITARY_STRENGTH,
 		"structure": PoliticalSystemAxes.DecisionStructure.AUTOCRATIC,
 		"forced": true,
+		"holds": seat.id if seat != null else &"",
 		EventNames.KEY: name,
-	}, tick)
+	}
+	_record(KIND_CAPITAL_SEIZURE, tick,
+		ChronicleText.capital_taken(army, seat.display_name if seat != null else realm.formal_name(),
+			CivilWar.would_split(realm, claim, tick)),
+		{"army_org_id": String(army.org_id), EventNames.KEY: name},
+		realm.org_id, realm.leader_person_id)
+	RegimeShift.force_overturn(realm, claim, tick)
 	return true
 
 
@@ -331,16 +374,10 @@ static func _try_uprising(tick: int) -> bool:
 	realm.legitimacy = maxf(0.05, realm.legitimacy - 0.35)
 
 	var name := EventNames.uprising(worst)
-	_record(KIND_UPRISING, tick,
-		"%sを筆頭に、国じゅうが立ち上がった。%sの威令はもはやどこにも届かない。" % [
-			worst.display_name if worst != null else "諸地方", realm.formal_name()],
-		{"worst_settlement": String(worst.id) if worst != null else "",
-			"burning_regions": burning, EventNames.KEY: name},
-		realm.org_id, realm.leader_person_id)
-
 	var voice := SocialTies.largest_bloc(realm)
+	var claim := {}
 	if voice != null:
-		RegimeShift.force_overturn(realm, {
+		claim = {
 			"org": voice,
 			"ground": "民衆",
 			"hold": 1.0,
@@ -348,7 +385,16 @@ static func _try_uprising(tick: int) -> bool:
 			"structure": PoliticalSystemAxes.DecisionStructure.ASSEMBLY,
 			"forced": true,
 			EventNames.KEY: name,
-		}, tick)
+		}
+	_record(KIND_UPRISING, tick,
+		ChronicleText.risen(realm, worst.display_name if worst != null else "諸地方", voice != null,
+			voice != null and CivilWar.would_split(realm, claim, tick)),
+		{"worst_settlement": String(worst.id) if worst != null else "",
+			"burning_regions": burning, EventNames.KEY: name},
+		realm.org_id, realm.leader_person_id)
+
+	if voice != null:
+		RegimeShift.force_overturn(realm, claim, tick)
 	return true
 
 
@@ -390,9 +436,14 @@ static func _pressure_excommunication() -> Dictionary:
 	elif reach < EXCOMM_REACH:
 		missing = "%sが届くのは世の%d%%。%d%%まで広がると条件が揃う" % [faith.display_name, int(reach * 100.0),
 			roundi(EXCOMM_REACH * 100.0)]
+	var target := _to_be_cut_out(faith) if missing == "" else null
+	if missing == "" and target == null:
+		ready = minf(ready, 0.99)
+		missing = "%sの力は足りている。その地を治める異なる信仰の大家が現れれば、破門が下る" % faith.display_name
 	return _pressure(KIND_EXCOMMUNICATION, ready, missing,
-		"%sの力は足りている。その地を治める異なる信仰の大家が現れれば、破門が下る"
-			% (faith.display_name if faith != null else ""), "", faith.org_id if faith != null else &"")
+		"%sは、信徒の地を治めながら別の神を仰ぐ%sを許していない。いつ破門が下ってもおかしくない" % [
+			faith.display_name, target.formal_name()] if target != null else "", "",
+		faith.org_id if faith != null else &"")
 
 
 static func _pressure_assassination() -> Dictionary:
@@ -414,7 +465,7 @@ static func _pressure_assassination() -> Dictionary:
 	for b in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 		if b.standing != Organization.Standing.NOBLE:
 			continue
-		var seated := not GameState.offices_of_house(b.org_id).is_empty()
+		var seated := not _seats_worth_it(b).is_empty()
 		for a in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 			if a.org_id == b.org_id or a.standing != Organization.Standing.NOBLE:
 				continue
@@ -426,25 +477,26 @@ static func _pressure_assassination() -> Dictionary:
 			if seated and standing < deadliest:
 				deadliest = standing
 				marked = [a, b]
-	var ready := minf(unrest / ASSASSIN_UNREST, deadliest / ASSASSIN_HOSTILITY)
-	var restless := unrest >= ASSASSIN_UNREST
+	var asked := unrest_for_a_killing(deadliest)
+	var ready := minf(unrest / asked, deadliest / ASSASSIN_HOSTILITY)
+	var restless := unrest >= asked
 	var missing := ""
 	if deadliest < ASSASSIN_HOSTILITY:
 		pair = marked
 		if not restless:
-			missing = "世の不満は%d%%。%d%%に届くと条件が揃う" % [int(unrest * 100.0), int(ASSASSIN_UNREST * 100.0)]
+			missing = "世の不満は%d%%。%d%%に届くと条件が揃う" % [int(unrest * 100.0), ceili(asked * 100.0)]
 	elif pair.is_empty():
 		missing = "憎み合う大家がない"
 	elif coldest < ASSASSIN_HOSTILITY:
-		missing = "%sは%sを憎みきっているが、相手は狙われるほどの座に就いていない" % [
+		missing = "%sは%sを憎みきっているが、相手は狙われるほどの座も所領も持たない" % [
 			pair[0].short_name(), pair[1].short_name()]
 	else:
 		missing = "いちばん険悪な%sと%sも、刃を向けるほどではない" % [pair[0].short_name(), pair[1].short_name()]
-	var ripe := "" if missing != "" else "%sは%sを憎みきり、世も荒れている。座に就く%sの者に、いつ刃が向いてもおかしくない" % [
+	var ripe := "" if missing != "" else "%sは%sを憎みきり、いまの世に止める者もない。%sの者に、いつ刃が向いてもおかしくない" % [
 		pair[0].short_name(), pair[1].short_name(), pair[1].short_name()]
 	var said := _pressure(KIND_ASSASSINATION, 1.0 if missing == "" else minf(ready, 0.99), missing, ripe, "",
 		pair[0].org_id if not pair.is_empty() else &"")
-	said["pressure"] = clampf(minf(unrest / ASSASSIN_UNREST, worst / ASSASSIN_HOSTILITY), 0.0, 1.0)
+	said["pressure"] = clampf(minf(unrest / unrest_for_a_killing(worst), worst / ASSASSIN_HOSTILITY), 0.0, 1.0)
 	return said
 
 
@@ -520,8 +572,10 @@ static func _pressure_uprising() -> Dictionary:
 static func _pressure(kind: StringName, ready: float, missing: String, ripe := "", barred := "",
 		subject: StringName = &"") -> Dictionary:
 	var last := _last_of(kind)
-	var wait := maxi(last + KIND_COOLDOWN, _last_any() + GLOBAL_COOLDOWN) - SimClock.current_tick
-	if barred == "" and wait > 0:
+	var wait := open_again(kind) - SimClock.current_tick
+	if barred == "" and wait > 0 and _never_any():
+		barred = "国が開かれてまだ日が浅く、あと%d年は起きない" % maxi(1, wait / int(SimConfig.TICKS_PER_YEAR))
+	elif barred == "" and wait > 0:
 		barred = "前の破局からまだ日が浅い（まもなく明ける）" if wait <= SimConfig.TICKS_PER_YEAR \
 			else "前の破局からまだ日が浅く、あと%d年は起きない" % (wait / int(SimConfig.TICKS_PER_YEAR))
 	var state := missing if missing != "" else ripe
@@ -569,6 +623,7 @@ static func _key(kind: StringName) -> StringName:
 	return StringName("incident_%s" % kind)
 
 
+## When the last rupture of any kind was, or a long time ago.
 static func _last_any() -> int:
 	var latest := -999999
 	for kind in KIND_LABELS:
@@ -576,8 +631,33 @@ static func _last_any() -> int:
 	return latest
 
 
+static func _never_any() -> bool:
+	return _last_any() == -999999
+
+
+## The first season in which anything of this size could come again. A country
+## nobody has lived in for half a generation has nothing in it yet to rupture, and
+## how long that calm goes on is each world's own, or every history would open on a
+## murder in the same year.
+static func rest_over() -> int:
+	if _never_any():
+		return OPENING_CALM - hash(GameState.world.seed) % OPENING_CALM_SPREAD
+	var last := _last_any()
+	return last + GLOBAL_COOLDOWN - hash("rest:%d" % last) % GLOBAL_COOLDOWN_SPREAD
+
+
 static func _kind_ready(kind: StringName, tick: int) -> bool:
-	return tick - _last_of(kind) >= KIND_COOLDOWN
+	return tick >= _rested_from(kind)
+
+
+static func _rested_from(kind: StringName) -> int:
+	var last := _last_of(kind)
+	return last + KIND_COOLDOWN - hash("%s:%d" % [kind, last]) % KIND_COOLDOWN_SPREAD
+
+
+## The first season in which a rupture of this kind could come again.
+static func open_again(kind: StringName) -> int:
+	return maxi(rest_over(), _rested_from(kind))
 
 
 static func _record(kind: StringName, tick: int, text: String, payload: Dictionary,

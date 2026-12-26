@@ -35,8 +35,9 @@ static func adopt_into_house(person: NotableIndividual, house_org_id: StringName
 			and previous.leader_person_id == person.person_id:
 		previous.leader_person_id = &""
 
+	GameState.note_left(person.house_org_id)
 	person.house_org_id = house_org_id
-	GameState.note_house_move()
+	GameState.note_house_move(person)
 	person.family_name = surname_of(house_org_id)
 
 
@@ -202,12 +203,20 @@ static func uji_summary(uji_id: StringName) -> String:
 
 ## Every 氏 in the world: the ids of the houses that founded one, in order.
 static func all_uji() -> Array[StringName]:
-	var out: Array[StringName] = []
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE, false):
-		if founded_uji(house):
-			out.append(house.org_id)
-	out.sort_custom(func(a, b): return String(a) < String(b))
-	return out
+	# Which houses founded one is settled when they are founded; asked every season.
+	var signature := [GameState.world, GameState.organizations.size()]
+	if signature != _uji_signature:
+		_uji_signature = signature
+		_uji = [] as Array[StringName]
+		for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE, false):
+			if founded_uji(house):
+				_uji.append(house.org_id)
+		_uji.sort_custom(func(a, b): return String(a) < String(b))
+	return _uji.duplicate()
+
+
+static var _uji_signature: Array = []
+static var _uji: Array[StringName] = []
 
 
 ## Fills in the 氏 of every house that has none — a save written before there

@@ -246,9 +246,12 @@ func _a_history() -> void:
 	check_gt(fought, 0, "and seats fought over")
 	check_gt(risings.size(), 7, "a change of rank is told in many ways")
 	var most := 0
+	var worst := ""
 	for text: String in lines:
-		most = maxi(most, int(lines[text]))
-	check(most <= 3, "no sentence is repeated to death in 160 years (worst %d times)" % most)
+		if int(lines[text]) > most:
+			most = int(lines[text])
+			worst = text
+	check(most <= 3, "no sentence is repeated to death in 160 years (worst %d times: %s)" % [most, worst])
 
 	# The register of names is kept up by births alone, and must agree with a count.
 	check_eq(ChronicleText._names_people, GameState.people.size(),
@@ -335,6 +338,8 @@ func _creed_that_outlives_its_state() -> void:
 	d.home_polity_id = old.org_id
 	GameState.doctrines[d.doctrine_id] = d
 	Doctrines._adopt(old, d, tick, "")
+	# A country that has only just finished a war falls whole, and does not divide.
+	CivilWar._note_war_end(tick)
 	RegimeShift.force_overturn(old, {"org": guild, "ground": "実力", "hold": 1.0,
 		"basis": PoliticalSystemAxes.LegitimacyBasis.WEALTH_BASED}, tick)
 	var heir: Organization = GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)[0]

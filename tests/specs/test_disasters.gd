@@ -69,12 +69,17 @@ func _check_calamity_lifts_the_temple() -> void:
 ## A calamity over the whole of a grown world, or on its mining town, which lives on
 ## bread it buys: it takes one in twenty to one in six, and thirty years on there
 ## are about as many as there would have been.
+##
+## In a country at peace for those thirty years, struck or not: a war goes
+## differently in every twin, and what it costs is not the calamity's.
 func _check_what_it_costs() -> void:
 	const NOTHING := [&"", false]
+	const AT_PEACE := 43
 	var people := {}
 	for call: Array in [NOTHING, [&"drought", false], [&"plague", false], [&"drought", true], [&"plague", true]]:
-		SimTestHarness.fresh_world(41)
+		SimTestHarness.fresh_world(AT_PEACE)
 		SimTestHarness.advance(400 * SimConfig.TICKS_PER_YEAR)
+		var seen := HistoryLog.buffer.size()
 		var mine: SettlementState = null
 		for s: SettlementState in GameState.world.settlements.values():
 			if s.industry == Industry.MINING:
@@ -87,6 +92,10 @@ func _check_what_it_costs() -> void:
 			SimTestHarness.advance(1)
 			counts.append([GameState.world.global_population, mine.population])
 		people[call] = counts
+		var at_war := false
+		for i in range(seen, HistoryLog.buffer.size()):
+			at_war = at_war or HistoryLog.buffer[i].payload.has("war") or HistoryLog.buffer[i].payload.has("war_id")
+		check(not at_war, "%s: the country should be at peace all the while" % [call])
 	for call: Array in people:
 		if call == NOTHING:
 			continue
@@ -96,4 +105,15 @@ func _check_what_it_costs() -> void:
 			share.append(float(people[call][t][column]) / float(people[NOTHING][t][column]))
 		var worst: float = share.min()
 		check(worst < 0.95 and worst > (0.82 if call[1] else 0.85), "%s should take its share: %.3f" % [call, 1.0 - worst])
-		check_gt(share.back(), 0.96, "%s should be made good in thirty years" % [call])
+		if not call[1]:
+			check_gt(share.back(), 0.96, "%s should be made good in thirty years" % [call])
+			continue
+		# A town that buys its bread can only grow back into the bread there is, and
+		# its untouched twin may itself be dwindling towards that: it closes on its
+		# twin rather than catching it.
+		var gaps: Array[float] = []
+		for t in (people[call] as Array).size():
+			gaps.append(float(people[NOTHING][t][column]) - float(people[call][t][column]))
+		check_gt(share.back(), 0.9, "%s should be nearly made good in thirty years" % [call])
+		check(gaps.back() < 0.75 * float(gaps.max()), "%s: and the town should be closing on its twin: %d behind of %d at the worst" % [
+			call, int(gaps.back()), int(gaps.max())])

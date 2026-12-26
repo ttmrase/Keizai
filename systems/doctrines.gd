@@ -25,7 +25,9 @@ extends RefCounted
 ## monsters, and the prosperity and the anger those make are what thinkers write
 ## from.
 
-const STEP_SEASON := 1
+## Every state, doctrine and faction is asked once a year, in a season of its own
+## (see Phase).
+const YEAR := SimConfig.TICKS_PER_YEAR
 
 ## Freedom below which nothing is born from argument, and the rate above it.
 const FREE_FLOOR := 0.35
@@ -34,6 +36,13 @@ const BIRTH_CHANCE := 0.015
 const GREAT_REIGN_CHANCE := 0.35
 const LONG_REIGN_CHANCE := 0.15
 const LONG_REIGN_YEARS := 22
+## An age is known by one new way of thinking or two, not by three: once two have
+## been written in this long, the next waits.
+const AGE_YEARS := 15
+const MOST_IN_AN_AGE := 2
+## Where nobody has written anything yet every question is open, and the first
+## to set a rule or a quarrel down on paper has readers waiting.
+const FIRST_IS_LIKELIER := 7.0
 ## Doctrines that can be alive at once before a new one needs real room.
 const CROWDED := 6
 ## Years between revisions of a living doctrine, on average.
@@ -312,21 +321,23 @@ static func freedom_of(polity: Organization) -> float:
 # ======================================================================= step
 
 static func step(tick: int) -> void:
-	if tick % SimConfig.TICKS_PER_YEAR != STEP_SEASON:
-		return
 	var rng := RngService.stream(&"doctrine")
 	var polities := GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)
 	polities.sort_custom(func(x: Organization, y: Organization) -> bool:
 		return String(x.org_id) < String(y.org_id))
-	_settle_fallen(tick)
+	_settle_fallen(tick, true)
 	for polity in polities:
-		_consider_birth(polity, tick, rng)
-	_consider_revisions(tick, rng)
-	for polity in polities:
-		_consider_creed(polity, tick, rng)
+		if Phase.due(polity.org_id, tick, YEAR):
+			_consider_birth(polity, tick, rng)
+			_consider_creed(polity, tick, rng)
+	var turn: Array[Doctrine] = []
+	for d in living():
+		if Phase.due(d.doctrine_id, tick, YEAR):
+			turn.append(d)
+	_consider_revisions(turn, tick, rng)
 	_consider_platforms(tick)
-	_consider_suppression(polities, tick, rng)
-	_settle_standing(polities, tick)
+	_consider_suppression(turn, polities, tick, rng)
+	_settle_standing(turn, tick)
 
 
 # ===================================================================== births
@@ -335,20 +346,27 @@ static func step(tick: int) -> void:
 ## with somebody in it who might — and a reason: hunger or anger breed radical
 ## doctrines, a long calm a conservative one, a fallen regime its mourners.
 static func _consider_birth(polity: Organization, tick: int, rng: RandomNumberGenerator) -> void:
-	if polity.ideology == null:
+	if polity.ideology == null or not _is_the_age_open(tick):
 		return
 	# The more doctrines are already being argued over, the less room for another.
 	var room := clampf(1.0 - float(living().size()) / float(CROWDED), 0.1, 1.0)
+	if GameState.doctrines.is_empty():
+		room = FIRST_IS_LIKELIER
 	# From a reign: the death or end of a ruler whose reign is worth writing up.
 	var reign := _finished_reign(polity, tick)
 	if not reign.is_empty():
 		var chance := GREAT_REIGN_CHANCE if bool(reign["great"]) else LONG_REIGN_CHANCE
-		if rng.randf() < chance * room:
+		# A reign called great is written up as readily in an empty library as in any
+		# other: histories crown a founder in the same year everywhere.
+		if rng.randf() < chance * (minf(room, 1.0) if bool(reign["great"]) else room):
 			var thinker := _thinker(polity, tick, rng, false)
 			if thinker != null:
 				_birth(polity, thinker, tick, rng, reign)
 				return
 	var freedom := freedom_of(polity)
+	if GameState.doctrines.is_empty() and freedom > 0.0:
+		# A country in misery starts to ask why, unless it is one where nobody may.
+		freedom += 0.5 * _unrest(polity)
 	if freedom <= FREE_FLOOR:
 		return
 	var prosperity := _prosperity(polity)
@@ -359,6 +377,14 @@ static func _consider_birth(polity: Organization, tick: int, rng: RandomNumberGe
 	var thinker := _thinker(polity, tick, rng, true)
 	if thinker != null:
 		_birth(polity, thinker, tick, rng, {})
+
+
+static func _is_the_age_open(tick: int) -> bool:
+	var lately := 0
+	for id in GameState.doctrines:
+		if tick - GameState.doctrines[id].born_tick < AGE_YEARS * SimConfig.TICKS_PER_YEAR:
+			lately += 1
+	return lately < MOST_IN_AN_AGE
 
 
 ## The reign that ended in this country last year, if any is worth a doctrine:
@@ -749,8 +775,8 @@ static func _stem(name: String) -> String:
 ## Every few decades somebody takes up a living doctrine and writes it again —
 ## a pupil of the last to have done so where one can be found. A revision moves
 ## it toward the time it is written in; moved far enough, it is a new doctrine.
-static func _consider_revisions(tick: int, rng: RandomNumberGenerator) -> void:
-	for d in living():
+static func _consider_revisions(turn: Array[Doctrine], tick: int, rng: RandomNumberGenerator) -> void:
+	for d in turn:
 		if rng.randf() >= 1.0 / REVISION_YEARS:
 			continue
 		# Nobody rewrites a book the year after the last one came out.
@@ -771,7 +797,8 @@ static func _consider_revisions(tick: int, rng: RandomNumberGenerator) -> void:
 			moved[key] = lerpf(float(d.claims.get(key, 0.0)), home.ideology.get_axis(a), 0.2) \
 				+ rng.randf_range(-0.06, 0.06)
 		var origin := _origin_claims(d)
-		if claims_distance(moved, origin) > SPLIT_DRIFT and freedom_of(home) > FREE_FLOOR:
+		if claims_distance(moved, origin) > SPLIT_DRIFT and freedom_of(home) > FREE_FLOOR \
+				and _is_the_age_open(tick):
 			_birth_split(d, home, thinker, tick, rng)
 			continue
 		var last: Dictionary = d.thinkers.back() if not d.thinkers.is_empty() else {}
@@ -980,8 +1007,9 @@ static func _abandon(polity: Organization, d: Doctrine, tick: int, reason: Strin
 		polity_id, polity.leader_person_id if polity != null else &"", d.origin_event_id)
 
 
-## A country that fell takes its creed's good name down with it.
-static func _settle_fallen(tick: int) -> void:
+## A country that fell takes its creed's good name down with it: told in the season
+## in which whatever took its place chooses a creed, or its own if nothing did.
+static func _settle_fallen(tick: int, due_only := false) -> void:
 	for d in all():
 		for a in d.adoptions:
 			if int(a.get("end", -1)) >= 0:
@@ -989,14 +1017,23 @@ static func _settle_fallen(tick: int) -> void:
 			var polity_id := StringName(a.get("polity", ""))
 			var polity := GameState.get_organization(polity_id)
 			if polity == null or not polity.is_active():
+				if due_only and not Phase.due(_heir_of(polity_id), tick, YEAR):
+					continue
 				d.prestige = maxf(0.0, d.prestige - 0.2)
 				_abandon(polity, d, tick, "fell", polity_id)
+
+
+static func _heir_of(polity_id: StringName) -> StringName:
+	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		if polity.parent_org_id == polity_id:
+			return polity.org_id
+	return polity_id
 
 
 ## Factions take the doctrine nearest their own ideals as their platform.
 static func _consider_platforms(tick: int) -> void:
 	for faction in GameState.organizations_of_kind(Organization.OrgKind.FACTION):
-		if faction.ideology == null:
+		if faction.ideology == null or not Phase.due(faction.org_id, tick, YEAR):
 			continue
 		var best: Doctrine = null
 		var most := 0.65
@@ -1019,9 +1056,12 @@ static func _consider_platforms(tick: int) -> void:
 
 
 ## A closed regime that cannot stomach a doctrine drives its thinkers out.
-static func _consider_suppression(polities: Array[Organization], tick: int,
+static func _consider_suppression(turn: Array[Doctrine], polities: Array[Organization], tick: int,
 		rng: RandomNumberGenerator) -> void:
-	for d in living():
+	for d in turn:
+		# What has been driven underground is not forbidden again every few years.
+		if d.state == "underground":
+			continue
 		var home := GameState.get_organization(d.home_polity_id)
 		if home == null or not home.is_active() or home.ideology == null:
 			continue
@@ -1057,7 +1097,9 @@ static func _consider_suppression(polities: Array[Organization], tick: int,
 
 ## How admired each doctrine is, how widely shared, what the faith makes of it —
 ## and the ones nobody holds any more fade away.
-static func _settle_standing(polities: Array[Organization], tick: int) -> void:
+static func _settle_standing(turn: Array[Doctrine], tick: int) -> void:
+	if turn.is_empty():
+		return
 	var holders: Array[Organization] = []
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 		if house.is_noble() and house.ideology != null:
@@ -1066,7 +1108,7 @@ static func _settle_standing(polities: Array[Organization], tick: int) -> void:
 		if faction.ideology != null:
 			holders.append(faction)
 	var faith := Religion.dominant_faith()
-	for d in all():
+	for d in turn:
 		if not d.is_alive():
 			continue
 		var weight := 0.0

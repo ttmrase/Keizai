@@ -22,9 +22,13 @@ static func forget() -> void:
 	Offices._cache_tick = -1
 	Offices._cache_world = null
 	Offices._patron_gold = {}
+	HouseNaming._uji_signature = []
+	HouseNaming._uji = [] as Array[StringName]
 	HouseRank._ctx = {}
 	HouseRank._ctx_tick = -1
 	HouseRank._ctx_world = null
+	HouseRank._terms_signature = []
+	HouseRank._terms = {}
 	Greatness._taken_memo = {}
 	Intrigue._bodies_signature = []
 	Intrigue._bodies = {}
@@ -36,6 +40,9 @@ static func forget() -> void:
 	ChronicleText._names_world = null
 	ChronicleText._names_people = -1
 	ChronicleText._bearers = {}
+	ChronicleText._accession_events = [] as Array[HistoryEvent]
+	ChronicleText._accessions_read = 0
+	ChronicleText._accessions_of = null
 	EventNames._world = null
 	EventNames._seen = 0
 	EventNames._last = &""

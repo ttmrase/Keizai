@@ -169,9 +169,12 @@ static func _already(person_id: StringName, field: String) -> bool:
 
 # ===================================================================== yearly
 
+const YEAR := SimConfig.TICKS_PER_YEAR
+
+
+## Every seat, founder and thinker is weighed once a year, in a season of its own
+## (see Phase): history has no day on which it hands out its names.
 static func step(tick: int) -> void:
-	if tick % SimConfig.TICKS_PER_YEAR != 3:
-		return
 	_watch_reigns(tick)
 	_watch_offices(tick)
 	_judge_founders(tick)
@@ -185,7 +188,7 @@ static func step(tick: int) -> void:
 ## the year it is seen to have ended.
 static func _watch_reigns(tick: int) -> void:
 	for org in GameState.active_organizations():
-		if not _watched(org):
+		if not Phase.due(org.org_id, tick, YEAR) or not _watched(org):
 			continue
 		var marks := org.reign_marks
 		var ruler := String(org.leader_person_id)
@@ -254,6 +257,8 @@ const TREASURER_GROWTH := 1.6
 ## seen to have gone, from what the realm was when they came.
 static func _watch_offices(tick: int) -> void:
 	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		if not Phase.due(polity.org_id, tick, YEAR):
+			continue
 		for key: String in ["regent", "treasurer"]:
 			var mk := "office:" + key
 			var marks: Dictionary = polity.reign_marks.get(mk, {})
@@ -411,7 +416,7 @@ static func _judge_pending(tick: int) -> void:
 ## lasted, a faith that spread, a guild that came to lead the world.
 static func _judge_founders(tick: int) -> void:
 	for org in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM, false):
-		if _judged(org, "founder") and _judged(org, "change"):
+		if not Phase.due(org.org_id, tick, YEAR) or (_judged(org, "founder") and _judged(org, "change")):
 			continue
 		var age := int(((org.dissolved_tick if not org.is_active() else tick) - org.founding_tick)
 			/ SimConfig.TICKS_PER_YEAR)
@@ -435,7 +440,7 @@ static func _judge_founders(tick: int) -> void:
 				_mark_judged(org, "founder")
 
 	for faith in GameState.organizations_of_kind(Organization.OrgKind.RELIGION, false):
-		if faith.is_root() or _judged(faith, "founder"):
+		if faith.is_root() or not Phase.due(faith.org_id, tick, YEAR) or _judged(faith, "founder"):
 			continue
 		var age := int(((faith.dissolved_tick if not faith.is_active() else tick)
 			- faith.founding_tick) / SimConfig.TICKS_PER_YEAR)
@@ -454,6 +459,9 @@ static func _judge_founders(tick: int) -> void:
 		elif not faith.is_active():
 			_mark_judged(faith, "founder")
 
+	# There is one of each and the strongest is one, so these are asked together.
+	if tick % YEAR != 3:
+		return
 	var leader := _most_powerful()
 	var first_guilds := _first_of_archetypes(GUILD_FOUNDER_ARCHETYPES)
 	for archetype in GUILD_FOUNDER_ARCHETYPES:
@@ -631,6 +639,8 @@ static func _most_powerful() -> Organization:
 ## family of later doctrines. Judged only once the founder is dead.
 static func _judge_thinkers(tick: int) -> void:
 	for d in Doctrines.all():
+		if not Phase.due(d.doctrine_id, tick, YEAR):
+			continue
 		var founder := d.founder()
 		if founder == null or founder.is_alive() or _already(founder.person_id, "thought"):
 			continue

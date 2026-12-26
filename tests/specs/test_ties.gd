@@ -52,6 +52,8 @@ func _check_support_base_follows_belief() -> void:
 
 func _check_the_chamber_divides() -> void:
 	SimTestHarness.eventful_world(7102, 900)
+	# Each chamber is seated in its own state's season; here they all are.
+	SocialTies.refresh_all(SimClock.current_tick)
 	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
 		var form := PolityFormEvaluator.form_of(polity)
 		check(form != null, "%s should have a form" % polity.display_name)
@@ -235,6 +237,8 @@ func _check_a_regime_can_actually_fall() -> void:
 		guild.power_score = 95.0
 
 	var before_ruler := polity.leader_person_id
+	# A country that has only just finished a war falls whole, and does not divide.
+	CivilWar._note_war_end(SimClock.current_tick)
 	RegimeShift.consider_all(SimClock.current_tick)
 
 	# What the country rests on has changed, so this is a different country: the

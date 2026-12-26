@@ -130,12 +130,13 @@ static func fortune_of(war: WarState) -> String:
 static func _ruptures(out: Array[Dictionary]) -> void:
 	for entry in Incidents.pressures():
 		var pressure := float(entry["ready"])
-		if pressure < PRESSURE_FLOOR:
+		# What is ripe but barred may stay so for decades: no omen of anything.
+		if pressure < PRESSURE_FLOOR or entry["barred"] != "":
 			continue
 		# How ready the world is for it, and what it waits on; not how likely it is.
 		out.append(_item("兆し", "%sの条件が揃った" % entry["label"] if pressure >= 1.0
 				else "%sの条件が%d割がた揃う" % [entry["label"], int(pressure * 10.0)], String(entry["state"]),
-			&"flame", Palette.DANGER, (0.3 + 0.6 * pressure) * (1.0 if entry["barred"] == "" else 0.5), "incidents"))
+			&"flame", Palette.DANGER, 0.3 + 0.6 * pressure, "incidents"))
 		out.back()["rupture"] = entry["kind"]
 
 

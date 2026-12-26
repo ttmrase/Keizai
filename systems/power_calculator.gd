@@ -36,69 +36,88 @@ const TRAIT_VALUE := {
 }
 
 
-static func recalculate_all(tick: int) -> void:
+## Everybody at once, or with `due_only` those whose season it is (see Phase).
+static func recalculate_all(tick: int, due_only := false) -> void:
 	var total_suppression := 0.0
-	var active := GameState.active_organizations()
-	for org in active:
+	var turn := Phase.houses(tick, due_only)
+	for house in turn:
+		var profile := ContentRegistry.get_power_profile(house.archetype_id)
+		if profile != null:
+			calculate(house, profile)
+	var bodies := GameState.active_bodies()
+	for org in bodies:
 		var profile := ContentRegistry.get_power_profile(org.archetype_id)
 		if profile == null:
 			continue
-		calculate(org, profile)
+		# Whoever has only just come to be is weighed at once, and again in its turn:
+		# a faith nobody has yet heard of would find nobody to believe it.
+		if Phase.is_due(org, tick, due_only) or org.founding_tick >= tick - 1:
+			calculate(org, profile)
 		total_suppression += org.power_score * profile.monster_suppression_factor
 	# Whoever hunts monsters holds them down — which then erodes the very threat
 	# that made them powerful. That negative feedback is intentional.
 	GameState.world.monster_suppression = total_suppression
-	_settle_membership(active, tick)
+	_settle_membership(turn, bodies, tick, due_only)
 
 
 ## Membership follows influence: organizations people have reason to join grow,
 ## irrelevant ones wither, and one that withers past saving dies out. Its record
 ## stays in the lineage tree — a dead branch is still part of the history.
-static func _settle_membership(active: Array[Organization], tick: int) -> void:
+static func _settle_membership(houses: Array[Organization], bodies: Array[Organization], tick: int,
+		due_only: bool) -> void:
+	# A house is not a share of the population — it is a family, and its size is
+	# however many of it are currently alive. That is also what makes a house able
+	# to die out, which a share-based figure never could.
+	for house in houses:
+		house.member_count = GameState.house_members(house.org_id).size()
+
 	var population: float = GameState.world.global_population
 	var power_by_kind := {}
-	for org in active:
+	for org in bodies:
 		power_by_kind[org.kind] = float(power_by_kind.get(org.kind, 0.0)) + maxf(1.0, org.power_score)
 
-	# One pass over the living, rather than one per house.
-	var living_by_house := {}
-	for p in GameState.living_people():
-		if p.house_org_id != &"":
-			living_by_house[p.house_org_id] = int(living_by_house.get(p.house_org_id, 0)) + 1
-
-	for org in active:
-		if org.kind == Organization.OrgKind.RELIGION:
-			# A faith's following is how much of the world holds it, which
-			# Religion has already counted. Nothing here should overwrite that
-			# with a share of a membership roll it does not have.
-			pass
-		elif org.kind == Organization.OrgKind.HOUSE:
-			# A house is not a share of the population — it is a family, and its
-			# size is however many of it are currently alive. That is also what
-			# makes a house able to die out, which a share-based figure never could.
-			org.member_count = int(living_by_house.get(org.org_id, 0))
-		else:
+	for org in bodies:
+		if not Phase.is_due(org, tick, due_only):
+			continue
+		# A faith's following is how much of the world holds it, which Religion has
+		# already counted. Nothing here should overwrite that with a share of a
+		# membership roll it does not have.
+		if org.kind != Organization.OrgKind.RELIGION:
 			var share: float = maxf(1.0, org.power_score) / maxf(1.0, float(power_by_kind[org.kind]))
 			var target: float = population * float(SimConfig.MEMBERSHIP_SHARE.get(org.kind, 0.05)) * share
 			var step: float = maxf(1.0, target * SimConfig.MEMBERSHIP_ADJUST_FRACTION)
 			org.member_count = int(move_toward(float(org.member_count), target, step))
 
-		# A house ends when the last of its blood does — even the first house in
-		# the world, which is why this is the one dissolution a root is not spared.
-		# Its record stays in the lineage tree; it simply has no more members.
-		var floor_size: int = 1 if org.kind == Organization.OrgKind.HOUSE \
-			else SimConfig.ORG_DISSOLVE_MEMBERS
-		var may_dissolve: bool = not org.is_root() or org.kind == Organization.OrgKind.HOUSE
-		if org.member_count < floor_size and may_dissolve:
-			var facts := ChronicleText.house_end_facts(org, tick)
-			HistoryLog.emit_event(
-				HistoryEvent.EventType.DISSOLVED,
-				tick,
-				ChronicleText.dissolution(org, facts, tick),
-				facts,
-				org.org_id,
-				org.leader_person_id,
-				org.origin_event_id)
+		# A state at war is ended by the war, not by its rolls.
+		if not org.is_root() \
+				and org.member_count < SimConfig.ORG_DISSOLVE_MEMBERS \
+				and not CivilWar.is_at_war(org.org_id):
+			_dissolve(org, tick)
+	if not due_only:
+		end_the_empty(tick)
+
+
+## A house ends when the last of its blood does, in that season — even the first
+## house in the world, which is why this is the one dissolution a root is not
+## spared. Its record stays in the lineage tree; it simply has no more members.
+static func end_the_empty(tick: int) -> void:
+	for id in GameState.take_thinned():
+		var house := GameState.get_organization(id)
+		if house != null and house.is_active() and not GameState.has_living_members(id):
+			house.member_count = 0
+			_dissolve(house, tick)
+
+
+static func _dissolve(org: Organization, tick: int) -> void:
+	var facts := ChronicleText.house_end_facts(org, tick)
+	HistoryLog.emit_event(
+		HistoryEvent.EventType.DISSOLVED,
+		tick,
+		ChronicleText.dissolution(org, facts, tick),
+		facts,
+		org.org_id,
+		org.leader_person_id,
+		org.origin_event_id)
 
 
 static func calculate(org: Organization, profile: PowerProfile) -> float:

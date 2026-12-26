@@ -315,9 +315,12 @@ func _latest(all: Array[HistoryEvent], count: int) -> Array[HistoryEvent]:
 	var out: Array[HistoryEvent] = []
 	var event := StringName(_focus.get("event", &""))
 	var war := StringName(_focus.get("war", &""))
+	# The split that began a war is not on the page itself; the war is, by its name.
+	var named := EventNames.of_id(event) if event != &"" else ""
 	for i in range(all.size() - 1, -1, -1):
 		var e := all[i]
 		if all.size() - i <= count or e.event_id == event \
+				or (named != "" and EventNames.of_event(e) == named) \
 				or (war != &"" and StringName(e.payload.get("war_id", "")) == war):
 			out.append(e)
 	return out

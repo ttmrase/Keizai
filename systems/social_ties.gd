@@ -53,17 +53,20 @@ const OFFICE_BASIS_LABELS := {
 }
 
 
-static func refresh_all(tick: int) -> void:
-	var bodies := _political_bodies()
+## Every body, region and chamber, or with `due_only` those whose season it is.
+static func refresh_all(tick: int, due_only := false) -> void:
+	var bodies := _political_bodies().filter(func(org: Organization) -> bool:
+		return Phase.is_due(org, tick, due_only))
 
-	for org in bodies:
+	for org: Organization in bodies:
 		_settle_patron(org, _tenure_by_house(org, tick), tick)
-	for org in bodies:
+	for org: Organization in bodies:
 		_settle_support_base(org)
 
-	_settle_regional_lean()
+	_settle_regional_lean(tick, due_only)
 	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
-		_settle_seats(polity)
+		if Phase.is_due(polity, tick, due_only):
+			_settle_seats(polity)
 
 
 ## Guilds, factions and faiths: the bodies that have a following rather than a
@@ -175,16 +178,19 @@ static func office_basis_label(org: Organization) -> String:
 ## backed by the guilds whose interests they carry.
 static func _settle_support_base(org: Organization) -> void:
 	var support: Dictionary[StringName, float] = {}
+	var head := GameState.get_person(org.leader_person_id)
+	var head_house := head.house_org_id if head != null else &""
+	var division := Religion.division()
 
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 		var backing := _ideological_backing(org, house) * IDEOLOGY_BACKING
 		if house.org_id == org.patron_house_id:
 			backing += PATRON_BACKING
-		var head := GameState.get_person(org.leader_person_id)
-		if head != null and head.house_org_id == house.org_id:
+		if head_house == house.org_id:
 			backing += OFFICE_BACKING
 		backing += LAND_BACKING * _land_sympathy(org, house.held_settlement_ids)
-		backing += FAITH_BACKING * _faith_backing(org, house)
+		if division > 0.0:
+			backing += FAITH_BACKING * _faith_backing(org, house)
 		if backing >= SUPPORT_FLOOR:
 			support[house.org_id] = clampf(backing, 0.0, 1.0)
 
@@ -261,9 +267,11 @@ static func backers_of(org: Organization) -> Array[Organization]:
 ## Which faction each region is with. A region leans toward whoever speaks for
 ## its trade, and toward whatever the family holding it and the guild working it
 ## already back.
-static func _settle_regional_lean() -> void:
+static func _settle_regional_lean(tick: int, due_only: bool) -> void:
 	var factions := GameState.organizations_of_kind(Organization.OrgKind.FACTION)
 	for id in GameState.world.settlements:
+		if due_only and not Phase.due(id, tick):
+			continue
 		var s: SettlementState = GameState.world.settlements[id]
 		var best := &""
 		var best_score := 0.0

@@ -18,6 +18,9 @@ const FALLBACK_FORM := &"kingdom"
 ## with a realm crossing back and forth between two neighbouring descriptions of
 ## the same situation.
 const INCUMBENT_BONUS := 8
+## Nor twice in a generation: what a country calls itself outlasts a chamber's
+## moods. A regime overturned or a war ends the old name at once.
+const FORM_STANDS := 30 * SimConfig.TICKS_PER_YEAR
 
 
 static func evaluate(polity: Organization) -> PolityForm:
@@ -45,16 +48,21 @@ static func evaluate(polity: Organization) -> PolityForm:
 ## Applies the current form to every political system, renaming the offices it
 ## implies. A change of form is chronicled — it is one of the more consequential
 ## things that can happen without anybody intending it.
-static func refresh_all(tick: int) -> void:
+static func refresh_all(tick: int, due_only := false) -> void:
 	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		if not Phase.is_due(polity, tick, due_only):
+			continue
 		var form := evaluate(polity)
 		if form == null:
 			continue
+		var previous := ContentRegistry.get_polity_form(polity.polity_form_id)
+		if previous != null and form != previous and not _may_change(polity, tick):
+			form = previous
 		if polity.polity_form_id == form.form_id:
 			polity.leadership_title = form.ruler_title
 			continue
 
-		var previous := ContentRegistry.get_polity_form(polity.polity_form_id)
+		polity.last_fired_tick[&"form"] = tick
 		polity.polity_form_id = form.form_id
 		polity.leadership_title = form.ruler_title
 
@@ -70,6 +78,13 @@ static func refresh_all(tick: int) -> void:
 				polity.org_id,
 				polity.leader_person_id,
 				polity.origin_event_id)
+
+
+static func _may_change(polity: Organization, tick: int) -> bool:
+	var since := int(polity.last_fired_tick.get(&"form", -999999))
+	return tick - since >= FORM_STANDS \
+		or int(polity.last_fired_tick.get(&"regime_shift", -999999)) > since \
+		or int(polity.last_fired_tick.get(&"war", -999999)) > since
 
 
 ## The title a house head carries when their house holds a region, under

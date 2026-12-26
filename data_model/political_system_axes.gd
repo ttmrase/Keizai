@@ -62,7 +62,7 @@ const STRUCTURE_NAMES := {
 
 
 func get_axis(axis: StringName) -> float:
-	return get(String(axis))
+	return get(axis)
 
 
 func set_axis(axis: StringName, value: float) -> void:
@@ -92,9 +92,13 @@ func clone() -> PoliticalSystemAxes:
 
 ## Mean absolute difference across the continuous axes, 0..1.
 func ideological_distance(other: PoliticalSystemAxes) -> float:
-	var total := 0.0
-	for a in AXIS_NAMES:
-		total += absf(get_axis(a) - other.get_axis(a))
+	# Axis by axis rather than by name: every pair of families, every body and its
+	# backers and every servant and master are measured this way.
+	var total := absf(centralization - other.centralization)
+	total += absf(tradition_reform - other.tradition_reform)
+	total += absf(militarism_pacifism - other.militarism_pacifism)
+	total += absf(isolationism_commerce - other.isolationism_commerce)
+	total += absf(secular_theocratic - other.secular_theocratic)
 	return total / float(AXIS_NAMES.size()) / 2.0
 
 

@@ -17,7 +17,8 @@ func run() -> void:
 ## Two houses on opposite sides of a war are not at peace.
 func _the_houses_of_a_war() -> void:
 	SimTestHarness.fresh_world(6203)
-	SimTestHarness.advance(400)
+	# Short of the first war it comes to by itself.
+	SimTestHarness.advance(100)
 	var polity := HouseRank.dominant_realm()
 	var ruling := CivilWar.ruling_house_of(polity)
 	var claimant: Organization = null

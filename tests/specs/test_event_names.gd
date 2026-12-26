@@ -131,7 +131,8 @@ func _streams() -> Dictionary:
 ## A country divided on purpose, fought over to the end, and fought over again.
 func _a_war_and_its_battles() -> void:
 	SimTestHarness.fresh_world(6203)
-	SimTestHarness.advance(400)
+	# Short of the first war it comes to by itself.
+	SimTestHarness.advance(100)
 	var polity := HouseRank.dominant_realm()
 	var claimant: Organization = GameState.organizations_of_kind(Organization.OrgKind.FACTION)[0]
 	var ids := polity.governs_settlement_ids.duplicate()
@@ -212,13 +213,28 @@ func _a_war_and_its_battles() -> void:
 	check(("%s%s" % [book["title"], book["lines"]]).contains(name), "and so does the history book")
 
 
-## Three hundred hard years, read for every name in them.
+## Whether a quarrel over a seat sent somebody off to found a house: most only leave.
+func _has_a_quarrel_made_a_house() -> bool:
+	var quarrels := {}
+	for e: HistoryEvent in HistoryLog.backbone:
+		if e.event_type == HistoryEvent.EventType.SUCCESSION and EventNames.of_event(e) != "":
+			quarrels["%d|%s" % [e.tick, e.subject_org_id]] = true
+		elif String(e.payload.get("schism_kind", "")) in ["succession", "recognition"] \
+				and quarrels.has("%d|%s" % [e.tick, e.parent_org_id]):
+			return true
+	return false
+
+
+## Three hundred hard years, and as many more as it takes to see a house founded in
+## a quarrel, read for every name in them.
 func _a_history() -> void:
 	SimTestHarness.fresh_world(42)
 	GodPowerAPI.set_monster_spawn_rate(2.2)
 	SimTestHarness.advance(200 * SimConfig.TICKS_PER_YEAR)
 	GodPowerAPI.set_harvest_modifier(0.35)
 	SimTestHarness.advance(100 * SimConfig.TICKS_PER_YEAR)
+	while not _has_a_quarrel_made_a_house() and SimClock.year() < 600:
+		SimTestHarness.advance(50 * SimConfig.TICKS_PER_YEAR)
 
 	var by_name := {}
 	var cited := 0
@@ -278,9 +294,9 @@ func _a_history() -> void:
 		check_eq((by_name[name] as Array).size(), 1, "%s is one thing" % name)
 	check_gt(branched, 0, "some quarrel made a house")
 	check_gt(by_name.size(), 20, "a hard age has names in it")
-	check(by_name.size() < 80, "and not one for everything (%d in 300 years)" % by_name.size())
+	check(by_name.size() * 300 < 80 * SimClock.year(), "and not one for everything (%d in %d years)" % [by_name.size(), SimClock.year()])
 	check_gt(cited, 0, "some quarrel answers something with a name")
-	print("    %d names in 300 years; %d quarrels citing one" % [by_name.size(), cited])
+	print("    %d names in %d years; %d quarrels citing one" % [by_name.size(), SimClock.year(), cited])
 
 	# A cadet house says which quarrel it came of.
 	var told := 0

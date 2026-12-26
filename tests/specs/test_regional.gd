@@ -33,6 +33,12 @@ func run() -> void:
 func _world() -> StringName:
 	SimTestHarness.fresh_world(SEED)
 	SimTestHarness.advance(QUIET_TICKS)
+	# A country at ease with its state: where nobody believes in it the towns are
+	# restless already, and a calamity has little to add.
+	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		polity.legitimacy = 0.9
+	for id: StringName in GameState.world.settlements:
+		GameState.world.settlements[id].unrest = 0.0
 	return _farm()
 
 

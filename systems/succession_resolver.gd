@@ -241,6 +241,8 @@ static func _candidates(org: Organization, tick: int, rule: TriggerRule) -> Arra
 	if org.kind == Organization.OrgKind.POLITICAL_SYSTEM \
 			and method == TriggerRule.SuccessionMethod.PRIMOGENITURE:
 		var from_house := _ruling_house_candidates(org, tick)
+		if basis != PoliticalSystemAxes.LegitimacyBasis.HEREDITARY:
+			from_house = _statesmen_of(from_house, org, tick)
 		if not from_house.is_empty():
 			return from_house
 
@@ -321,6 +323,24 @@ static func _ruling_house_candidates(org: Organization, tick: int) -> Array[Nota
 	return out
 
 
+## A council or a temple may keep going back to one family, but it is the council
+## that asks, and it asks for somebody of an age to be asked: the head of that
+## family if he is, or another of his house. Empty when it has nobody.
+static func _statesmen_of(offered: Array[NotableIndividual], org: Organization,
+		tick: int) -> Array[NotableIndividual]:
+	if offered.is_empty() or _is_of_an_age(offered[0], tick):
+		return offered
+	var out: Array[NotableIndividual] = []
+	for member in GameState.house_members(offered[0].house_org_id):
+		if _is_of_an_age(member, tick) and not _already_leads_kind(member, org.kind):
+			out.append(member)
+	return out
+
+
+static func _is_of_an_age(p: NotableIndividual, tick: int) -> bool:
+	return p.age_years(tick) >= STATESMAN_AGES.x and p.age_years(tick) <= STATESMAN_AGES.y
+
+
 ## A crown whose house has failed goes to the first of its heir houses
 ## (跡目家) that has a head to send — no quarrel, because the order was named
 ## beforehand. Only with no heir house does the crown fall to whoever can take it.
@@ -331,14 +351,26 @@ static func _heir_house_claimant(org: Organization, tick: int) -> Array[NotableI
 	return [heir]
 
 
+## A country that chooses its head chooses neither a youth nor an old man, if it
+## can help it: one put there at nineteen sits for seventy years, and the country's
+## longest silences were such reigns.
+const STATESMAN_AGES := Vector2i(28, 60)
+
+
 static func _open_candidates(org: Organization, tick: int) -> Array[NotableIndividual]:
 	var out: Array[NotableIndividual] = []
+	var others: Array[NotableIndividual] = []
 	for p in GameState.living_people():
 		if not p.is_adult(tick) or p.current_tenure() != null:
 			continue
 		if p.age_years(tick) > 68:
 			continue
+		if org.kind == Organization.OrgKind.POLITICAL_SYSTEM and not _is_of_an_age(p, tick):
+			others.append(p)
+			continue
 		out.append(p)
+	if out.is_empty():
+		out = others
 	# Keep the contest legible: the few strongest claims, not the whole populace.
 	out.sort_custom(func(a, b): return _static_prestige(a) > _static_prestige(b))
 	return out.slice(0, 4)

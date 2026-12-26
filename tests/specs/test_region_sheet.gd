@@ -311,6 +311,7 @@ func _years_go_by() -> void:
 	war.side_a = _town(_map._order[0]).controlling_org_id
 	war.side_b = &"nobody"
 	war.start_tick = SimClock.current_tick
+	GameState.world.wars.clear()    # any the world had come to by itself
 	GameState.world.wars.append(war)
 	_map._open_town(_map._order[0])
 	check(_all_text(_map._detail._now_box).contains("1年目"), "a war should be in its first year")

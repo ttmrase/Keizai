@@ -189,14 +189,17 @@ func _on_recalculated(tick: int) -> void:
 
 
 func _sync_badges() -> void:
-	var close := false
-	for entry in Incidents.pressures():
-		if float(entry["ready"]) >= BADGE_PRESSURE:
-			close = true
+	var close := _is_a_rupture_near()
 	for i in TABS.size():
 		if TABS[i]["id"] == "incidents":
 			(_dock.get_child(i) as DockButton).badge = close
 	_sync_oracle_badge()
+
+
+## What is ripe but barred may stay so for decades, and marks nothing.
+static func _is_a_rupture_near() -> bool:
+	return Incidents.pressures().any(func(entry: Dictionary) -> bool:
+		return float(entry["ready"]) >= BADGE_PRESSURE and entry["barred"] == "")
 
 
 ## The god's tab carries a gold mark while no future has been spoken: the one

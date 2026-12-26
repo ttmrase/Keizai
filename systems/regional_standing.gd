@@ -15,13 +15,25 @@ const AFFINITY_BONUS := 45.0
 const SEAT_BONUS := 25.0
 ## How much less a family wants another county for each one it already holds.
 const LAND_SATIETY := 26.0
+## And how much less one it lost within living memory: only if nobody else is left.
+const LOST_IT := 1000.0
 
 
-static func refresh_all(tick: int) -> void:
+## Every region, or with `due_only` those whose season it is (see Phase) and those
+## nobody holds.
+static func refresh_all(tick: int, due_only := false) -> void:
 	for id in GameState.world.settlements:
 		var s: SettlementState = GameState.world.settlements[id]
-		s.dominant_guild_id = _dominant_guild(s)
-		_verify_ruling_house(s, tick)
+		if not due_only or Phase.due(id, tick):
+			s.dominant_guild_id = _dominant_guild(s)
+			_verify_ruling_house(s, tick)
+		elif not _is_held(s):
+			_verify_ruling_house(s, tick)
+
+
+static func _is_held(settlement: SettlementState) -> bool:
+	var holder := GameState.get_organization(settlement.ruling_house_id)
+	return holder != null and holder.is_active()
 
 
 static func _dominant_guild(settlement: SettlementState) -> StringName:
@@ -64,6 +76,8 @@ static func _verify_ruling_house(settlement: SettlementState, tick: int) -> void
 		# in the same epoch and ends up holding the entire country, which is not
 		# a feudal kingdom, it is one man with eight houses.
 		claim -= float(house.held_settlement_ids.size()) * LAND_SATIETY
+		if Retainers.lost_lately(house, settlement.id, tick):
+			claim -= LOST_IT
 		if claim > best_claim:
 			best_claim = claim
 			best = house

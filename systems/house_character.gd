@@ -86,10 +86,15 @@ const SUPPORTS_FORMS := {
 ## How long a family has to behave a certain way before it is that kind of family.
 const REDEFINE_SHARE := 0.5
 const REDEFINE_MIN_OFFICES := 4
-## And how rarely the question is asked. A family does not change character in a
-## season, and asking every epoch fills the chronicle with families changing
-## their minds — as well as walking the whole population for no new answer.
-const REDEFINE_INTERVAL := 80
+## And by how much the new way must outweigh the old: a family with as many
+## courtiers as priests stays what it is, or it would be one and the other by turns.
+const REDEFINE_LEAD := 0.2
+## How rarely the question is asked, and how long what was answered stands: this
+## many seasons at the least, and up to as many again as the second by a measure of
+## each family's and each change's own.
+const REDEFINE_INTERVAL := 20
+const REDEFINE_REST := 100
+const REDEFINE_REST_SPREAD := 100
 
 
 static func label(character_id: StringName) -> String:
@@ -116,38 +121,31 @@ static func assign_at_founding(house: Organization, rng: RandomNumberGenerator) 
 ## held in temples make priests of a family; offices held in guilds of trade make
 ## merchants of it. Called on the slow epoch — a family does not change character
 ## in a season.
-static func refresh_all(tick: int) -> void:
-	if tick % REDEFINE_INTERVAL != 0:
-		return
-	var by_house := {}
-	for p in GameState.people_with_roles():
-		if p.house_org_id == &"":
+static func refresh_all(tick: int, due_only := false) -> void:
+	for house in Phase.houses(tick, due_only):
+		if (due_only and not Phase.due(house.org_id, tick, REDEFINE_INTERVAL)) \
+				or not _may_change(house, tick):
 			continue
-		for t in p.role_history:
-			var org := GameState.get_organization(t.org_id)
-			if org == null:
-				continue
-			var implied := _implied_by(org)
-			if implied == &"":
-				continue
-			var counts: Dictionary = by_house.get(p.house_org_id, {})
-			counts[implied] = int(counts.get(implied, 0)) + 1
-			by_house[p.house_org_id] = counts
-
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		var counts: Dictionary = by_house.get(house.org_id, {})
+		var counts := {}
+		for p in GameState.role_holders_of(house.org_id):
+			for t in p.role_history:
+				var org := GameState.get_organization(t.org_id)
+				var implied := _implied_by(org) if org != null else &""
+				if implied != &"":
+					counts[implied] = int(counts.get(implied, 0)) + 1
 		var total := 0
 		for key in counts:
 			total += int(counts[key])
 		if total < REDEFINE_MIN_OFFICES:
 			continue
 		for key in counts:
-			if float(counts[key]) / float(total) < REDEFINE_SHARE:
+			if house.character_id == key or float(counts[key]) / float(total) < REDEFINE_SHARE:
 				continue
-			if house.character_id == key:
+			if float(int(counts[key]) - int(counts.get(house.character_id, 0))) / float(total) < REDEFINE_LEAD:
 				continue
 			var previous := house.character_id
 			house.character_id = key
+			house.last_fired_tick[&"character"] = tick
 			HistoryLog.emit_event(
 				HistoryEvent.EventType.IDEOLOGY_SHIFT,
 				tick,
@@ -159,6 +157,22 @@ static func refresh_all(tick: int) -> void:
 				house.leader_person_id,
 				house.origin_event_id)
 			break
+
+
+static func _may_change(house: Organization, tick: int) -> bool:
+	var last := int(house.last_fired_tick.get(&"character", -999999))
+	return tick - last >= REDEFINE_REST + hash("%s:%d" % [house.org_id, last]) % REDEFINE_REST_SPREAD \
+		and not _changed_under_this_head(house)
+
+
+## A family becomes something else between one head and another, not twice under
+## the same one.
+static func _changed_under_this_head(house: Organization) -> bool:
+	if not house.last_fired_tick.has(&"character"):
+		return false
+	var head := GameState.get_current_leader(house.org_id)
+	var tenure := head.tenure_in(house.org_id) if head != null else null
+	return tenure == null or tenure.start_tick <= int(house.last_fired_tick[&"character"])
 
 
 ## What holding office in this body says about a family.

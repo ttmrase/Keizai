@@ -14,6 +14,7 @@ func run() -> void:
 	_check_ruptures_need_everything_at_once()
 	_check_what_is_said_of_a_killing_is_what_happens()
 	_check_an_uprising_ends_the_regime()
+	_check_a_rupture_says_what_followed()
 	finish()
 
 
@@ -171,6 +172,7 @@ func _check_a_changed_basis_founds_a_new_state() -> void:
 	if voice == null:
 		return
 
+	_with_no_war_in_it()
 	RegimeShift.force_overturn(realm, {
 		"org": voice,
 		"ground": "民衆",
@@ -207,6 +209,7 @@ func _check_a_reform_keeps_the_same_state() -> void:
 	if voice == null:
 		return
 
+	_with_no_war_in_it()
 	RegimeShift.force_overturn(realm, {
 		"org": voice,
 		"ground": "議会",
@@ -235,6 +238,7 @@ func _check_a_fallen_state_is_remembered_by_its_successor() -> void:
 	if voice == null:
 		return
 
+	_with_no_war_in_it()
 	RegimeShift.force_overturn(realm, {
 		"org": voice,
 		"ground": "民衆",
@@ -287,6 +291,9 @@ func _check_ruptures_need_everything_at_once() -> void:
 func _check_what_is_said_of_a_killing_is_what_happens() -> void:
 	SimTestHarness.fresh_world(6108)
 	SimTestHarness.advance(240)
+	# Whatever this country has been through so far, it is rested from.
+	for kind: StringName in Incidents.KIND_LABELS:
+		GameState.root_of_kind(Organization.OrgKind.POLITICAL_SYSTEM).last_fired_tick.erase(Incidents._key(kind))
 	var tick := SimClock.current_tick
 	var seated: Organization = null
 	var unseated: Organization = null
@@ -306,7 +313,8 @@ func _check_what_is_said_of_a_killing_is_what_happens() -> void:
 	Grudges._version += 1
 	GameState.world.global_unrest = 0.6
 
-	hater.house_relations[seated.org_id] = -0.5
+	# Short of the bar by itself, and past it with the grudge that comes below.
+	hater.house_relations[seated.org_id] = Incidents.ASSASSIN_HOSTILITY + 0.1
 	var said := _said_of_a_killing()
 	check(String(said["missing"]).contains(hater.short_name()) and float(said["ready"]) < 1.0,
 		"dislike is not enough: %s" % said["state"])
@@ -315,10 +323,13 @@ func _check_what_is_said_of_a_killing_is_what_happens() -> void:
 	if unseated != null:
 		var other := seated if unseated == hater else hater
 		other.house_relations[unseated.org_id] = -0.95
+		var land := unseated.held_settlement_ids
+		unseated.held_settlement_ids = [] as Array[StringName]
 		said = _said_of_a_killing()
-		check(String(said["missing"]).contains("座に就いていない") and float(said["ready"]) < 1.0,
-			"a house without an office has nobody worth it: %s" % said["state"])
+		check(String(said["missing"]).contains("座も所領も持たない") and float(said["ready"]) < 1.0,
+			"a house with neither office nor land has nobody worth it: %s" % said["state"])
 		check(not Incidents._try_assassination(tick), "and is left alone")
+		unseated.held_settlement_ids = land
 		other.house_relations.erase(unseated.org_id)
 
 	# The same dislike with something unforgiven under it.
@@ -336,12 +347,21 @@ func _check_what_is_said_of_a_killing_is_what_happens() -> void:
 	# Afterwards: years while there are years, and never a year too many.
 	said = _said_of_a_killing()
 	check(String(said["barred"]).contains("年は起きない"), "it will not come again soon")
-	for left: int in [1, 4, 5, 9]:
-		GameState.root_of_kind(Organization.OrgKind.POLITICAL_SYSTEM).last_fired_tick[
-			Incidents._key(Incidents.KIND_ASSASSINATION)] = tick + left - Incidents.KIND_COOLDOWN
-		said = _said_of_a_killing()
-		check(String(said["barred"]).contains("まもなく") if left <= 4
-			else String(said["barred"]).contains("あと%d年" % (left / 4)), "%d seasons left: %s" % [left, said["barred"]])
+	var ledger := GameState.root_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)
+	for past: int in [Incidents.KIND_COOLDOWN - 230, Incidents.KIND_COOLDOWN - 90, 60]:
+		ledger.last_fired_tick[Incidents._key(Incidents.KIND_ASSASSINATION)] = tick - past
+		var open := Incidents.open_again(Incidents.KIND_ASSASSINATION)
+		check(open - tick + past <= Incidents.KIND_COOLDOWN
+			and open - tick + past > Incidents.KIND_COOLDOWN - Incidents.KIND_COOLDOWN_SPREAD,
+			"the rest after one is a long lifetime, more or less")
+		check(not Incidents._kind_ready(Incidents.KIND_ASSASSINATION, open - 1)
+			and Incidents._kind_ready(Incidents.KIND_ASSASSINATION, open), "and ends when it is said to")
+		for left: int in [1, 4, 5, 9]:
+			SimClock.current_tick = open - left
+			said = _said_of_a_killing()
+			check(String(said["barred"]).contains("まもなく") if left <= 4
+				else String(said["barred"]).contains("あと%d年" % (left / 4)), "%d seasons left: %s" % [left, said["barred"]])
+	SimClock.current_tick = tick
 
 
 func _said_of_a_killing() -> Dictionary:
@@ -379,6 +399,12 @@ func _check_an_uprising_ends_the_regime() -> void:
 
 # ------------------------------------------------------------------- helpers
 
+## These are about a state that falls whole. One that would sooner divide is
+## test_war's business; a country that has only just finished a war does not.
+func _with_no_war_in_it() -> void:
+	CivilWar._note_war_end(SimClock.current_tick)
+
+
 ## Two faiths in a world that opens with one. The second is branched off the
 ## first the way the world would branch it.
 func _two_faiths() -> Array[Organization]:
@@ -406,3 +432,46 @@ func _some_faction() -> Organization:
 		check(false, "the world should have a body of opinion")
 		return null
 	return factions[0]
+
+
+## The headline is written before the overturn, and has to agree with it: a state
+## that keeps most of the country has not changed hands without a drop of blood.
+func _check_a_rupture_says_what_followed() -> void:
+	for uprising: bool in [false, true]:
+		for divided: bool in [false, true]:
+			SimTestHarness.fresh_world(6120)
+			SimTestHarness.advance(200)
+			var tick := SimClock.current_tick
+			var realm := HouseRank.dominant_realm()
+			realm.ideology.legitimacy_basis = PoliticalSystemAxes.LegitimacyBasis.HEREDITARY
+			for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+				house.house_relations = {}
+			# Two towns past bearing it are enough to make a side; the rest stand by a
+			# crown they still believe in, or by nobody.
+			var towns: Array = GameState.world.settlements.values()
+			realm.legitimacy = 1.0 if divided and uprising else 0.5
+			for s: SettlementState in towns:
+				s.unrest = 0.65
+			if not divided:
+				_with_no_war_in_it()
+			elif not CivilWar.wars().is_empty() or not CivilWar._may_start_war(realm, tick):
+				check(false, "the country should be free to divide")
+				continue
+			var army: Organization = GameState.organizations_of_kind(Organization.OrgKind.GUILD)[0]
+			army.power_score = 1000.0
+			army.ideology.set_axis(&"militarism_pacifism", 1.0)
+			var from := HistoryLog.buffer.size()
+			check(Incidents._try_uprising(tick) if uprising else Incidents._try_capital_seizure(tick), "it happens")
+			var said := ""
+			var split := false
+			for i in range(from, HistoryLog.buffer.size()):
+				var e: HistoryEvent = HistoryLog.buffer[i]
+				if e.event_type == HistoryEvent.EventType.INCIDENT:
+					said = e.description
+				split = split or e.event_type == HistoryEvent.EventType.CONFLICT_DECLARED
+			check_eq(split, divided, "the country divides or falls whole as set up (uprising %s)" % uprising)
+			check_eq(said.contains("誰も血を流さずに") or said.contains("どこにも届かない"), not split, said)
+			check_eq(said.contains("従いはしなかった") or said.contains("国は二つに裂けた"), split, said)
+	# Nobody to speak for the crowd: the state it rose against is still there, and said to be.
+	var realm := HouseRank.dominant_realm()
+	check(ChronicleText.risen(realm, "東", false, false).contains("なお立っている"), "a rising with no voice ends nothing")

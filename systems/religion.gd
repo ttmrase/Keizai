@@ -35,7 +35,10 @@ static func root() -> Organization:
 
 ## Called each power epoch: works out how much of the world each faith holds,
 ## then lets regions drift toward the one that answers their conditions.
-static func refresh_all(tick: int) -> void:
+## With `due_only`, only the regions whose season it is weigh what they believe;
+## who holds what is counted every time, so that a faith just born has its first
+## believers before anybody asks whether it has any.
+static func refresh_all(tick: int, due_only := false) -> void:
 	var faiths := GameState.organizations_of_kind(Organization.OrgKind.RELIGION)
 	if faiths.is_empty():
 		return
@@ -43,10 +46,12 @@ static func refresh_all(tick: int) -> void:
 		var s: SettlementState = GameState.world.settlements[id]
 		if GameState.get_organization(s.religion_id) == null:
 			s.religion_id = root().org_id if root() != null else &""
-	_seed_new_faiths(faiths, tick)
+	if faiths.size() > 1:
+		_seed_new_faiths(faiths, tick)
 	for id in GameState.world.settlements:
-		_maybe_convert(GameState.world.settlements[id], faiths, tick)
-	_settle_house_faiths(faiths)
+		if not due_only or Phase.due(id, tick):
+			_maybe_convert(GameState.world.settlements[id], faiths, tick)
+	_settle_house_faiths(faiths, tick, due_only)
 	_settle_followings(faiths)
 
 
@@ -54,12 +59,12 @@ static func refresh_all(tick: int) -> void:
 ## holds. That is the loop that lets a revelation get out of the valley it was
 ## born in: it takes a region, the region's family takes it up, and the family
 ## brings it to the other regions it holds.
-static func _settle_house_faiths(faiths: Array[Organization]) -> void:
+static func _settle_house_faiths(faiths: Array[Organization], tick: int, due_only: bool) -> void:
 	var strongest: Organization = null
 	for faith in faiths:
 		if strongest == null or faith.power_score > strongest.power_score:
 			strongest = faith
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+	for house in Phase.houses(tick, due_only):
 		# A family of priests follows the faith that is winning, not the one
 		# outside its own window.
 		if house.character_id == HouseCharacter.CLERICAL and strongest != null:

@@ -28,6 +28,9 @@ extends Node
 ## and beasts abroad, and what the finished world looks like. --mode=stock is the
 ## life the screenshot world has had: 260 years of monsters, 160 of famine, then
 ## plenty.
+## And the pace of history, asked for by --pace: when its lines fall, how far apart
+## its hinges are, how long a town, a rank or an office is kept, and the longest
+## season (see tools/census_pace.gd).
 
 var _seeds: Array[int] = [11, 12, 13, 14, 15]
 var _years := 1000
@@ -41,6 +44,7 @@ var _from := 0
 var _economy_lines: Array[String] = []
 var _deeds := false
 var _world := false
+var _pace: CensusPace = null
 var _century_ms: Array[float] = []
 var _century_ticks: Array[int] = []
 
@@ -71,6 +75,8 @@ func _ready() -> void:
 			_deeds = true
 		elif arg == "--world":
 			_world = true
+		elif arg == "--pace":
+			_pace = CensusPace.new()
 	ContentRegistry.ensure_loaded()
 	var total_ms := 0
 	var total_ticks := 0
@@ -81,6 +87,9 @@ func _ready() -> void:
 		if _from == 0:
 			_turn_dials()
 		var ticks := _years * SimConfig.TICKS_PER_YEAR
+		if _pace != null:
+			_pace = CensusPace.new()
+			_pace.begin()
 		var started := Time.get_ticks_msec()
 		_run(ticks)
 		var ms := Time.get_ticks_msec() - started
@@ -91,6 +100,8 @@ func _ready() -> void:
 			print(line)
 		if _world:
 			_report_world()
+		if _pace != null:
+			_pace.finish(world_seed, _mode)
 		if _centuries:
 			print("  百年ごとの ms/tick: %s" % " ".join(range(_century_ms.size()).map(
 				func(i: int) -> String: return "%.2f" % (_century_ms[i] / maxf(1.0, _century_ticks[i])))))
@@ -100,6 +111,8 @@ func _ready() -> void:
 				_chronicle_hash()])
 	print("== %s: %d seeds × %d年, %.3f ms/tick ==" % [_mode, _seeds.size(), _years,
 		float(total_ms) / maxf(1.0, float(total_ticks))])
+	if _pace != null:
+		CensusPace.sum_up("%s・%s" % [_mode, _size])
 	get_tree().quit(0)
 
 
@@ -170,12 +183,16 @@ func _run(ticks: int) -> void:
 
 ## The same ticks either way; with --centuries the clock is read at each century.
 func _advance(ticks: int) -> void:
-	if _economy or _world:
+	if _pace != null or _economy or _world:
 		for i in ticks:
 			if _from > 0 and SimClock.current_tick == _from * SimConfig.TICKS_PER_YEAR:
 				_turn_dials()
-			SimClock.advance_n_ticks_instant(1)
-			_note_economy()
+			if _pace != null:
+				_pace.advance()
+			else:
+				SimClock.advance_n_ticks_instant(1)
+			if _economy or _world:
+				_note_economy()
 		return
 	if not _centuries:
 		SimClock.advance_n_ticks_instant(ticks)

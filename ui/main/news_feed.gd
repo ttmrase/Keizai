@@ -508,12 +508,14 @@ static func _item(e: HistoryEvent, weight: int, label: String, colour: Color,
 
 ## Who an event is about, for following it into the family tree. Births, deaths,
 ## marriages and successions are about a person; a founding, a split or an end
-## is about the organization (and a split's subject is the new branch).
+## is about the organization (and a split's subject is the new branch), and so is a
+## creed taken up or let go, whoever ruled at the time.
 static func subject_of(e: HistoryEvent) -> StringName:
 	var org_first := e.event_type in [HistoryEvent.EventType.FOUNDING,
 		HistoryEvent.EventType.SCHISM, HistoryEvent.EventType.DISSOLVED,
 		HistoryEvent.EventType.POWER_TRANSFER, HistoryEvent.EventType.IDEOLOGY_SHIFT,
-		HistoryEvent.EventType.INCIDENT]
+		HistoryEvent.EventType.INCIDENT] \
+		or String(e.payload.get("action", "")) in ["adopted", "abandoned"]
 	var org_id := e.subject_org_id if GameState.get_organization(e.subject_org_id) != null else &""
 	var person_id := e.subject_person_id if GameState.get_person(e.subject_person_id) != null else &""
 	if person_id == &"":

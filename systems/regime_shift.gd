@@ -22,8 +22,10 @@ extends RefCounted
 ## How far a challenger's hold must exceed the regime's standing before the
 ## settlement of the last upheaval stops holding.
 const UPHEAVAL_THRESHOLD := 0.34
-## Regimes are not overturned twice in a lifetime.
+## Regimes are not overturned twice in a lifetime: this long at the most, and less
+## by up to the second, by a measure of each upheaval's own.
 const COOLDOWN_TICKS := 400
+const COOLDOWN_SPREAD := 200
 ## Ending a country takes more than amending one. A claim strong enough to make
 ## the chamber sit differently is not automatically strong enough to say the
 ## state itself is finished, so the second kind is held to a harder bar and the
@@ -39,10 +41,22 @@ const STREET_FLOOR := 0.45
 ## throne rather than a matter for the temple.
 const ALTAR_REACH := 0.55
 
-const LEGITIMACY_DRIFT := 0.02
+const LEGITIMACY_DRIFT := 0.012
 ## Legitimacy a regime keeps when nobody at all is challenging it.
 const LEGITIMACY_CEILING := 0.95
 const LEGITIMACY_ELBOW := 0.95
+
+## What a state that has lost its right to rule costs it in the streets: below the
+## first of these towns grow restless, and with none left they are half as angry as
+## people get. It comes on top of hunger, monsters and faith, and takes up that much
+## of the calm those leave; alone it brings no town to rise.
+const MISRULE_FROM := 0.6
+const UNREST_FROM_MISRULE := 0.5
+## What it costs a ruler's right to rule that the other great houses cannot abide
+## the house it comes from, when all of them are as cold as houses get.
+const ESTRANGEMENT := 0.6
+## As cold as they are to a head of state who is not one of them.
+const UPSTART := 0.3
 
 ## How hard the new order pulls the country's ideals toward its own.
 const AXIS_SEIZURE := 0.55
@@ -50,9 +64,10 @@ const AXIS_SEIZURE := 0.55
 const FRESH_LEGITIMACY := 0.55
 
 
-static func consider_all(tick: int) -> void:
+static func consider_all(tick: int, due_only := false) -> void:
 	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
-		_consider(polity, tick)
+		if Phase.is_due(polity, tick, due_only):
+			_consider(polity, tick)
 
 
 static func _consider(polity: Organization, tick: int) -> void:
@@ -67,8 +82,7 @@ static func _consider(polity: Organization, tick: int) -> void:
 	if CivilWar.is_at_war(polity.org_id):
 		return
 
-	var last: int = int(polity.last_fired_tick.get(&"regime_shift", -999999))
-	if tick - last < COOLDOWN_TICKS or claimant.is_empty():
+	if tick < open_again(polity) or claimant.is_empty():
 		return
 
 	# What is left of the regime's own standing is what it defends itself with,
@@ -87,6 +101,12 @@ static func _consider(polity: Organization, tick: int) -> void:
 	_overturn(polity, claimant, tick)
 
 
+## The first season in which this state's order could be overturned again.
+static func open_again(polity: Organization) -> int:
+	var last := int(polity.last_fired_tick.get(&"regime_shift", -999999))
+	return last + COOLDOWN_TICKS - hash("%s:%d" % [polity.org_id, last]) % COOLDOWN_SPREAD
+
+
 ## Whether this claim would end the state rather than rearrange it.
 static func _would_refound(polity: Organization, claimant: Dictionary) -> bool:
 	var winner: Organization = claimant["org"]
@@ -97,12 +117,39 @@ static func _would_refound(polity: Organization, claimant: Dictionary) -> bool:
 	return basis != polity.ideology.legitimacy_basis
 
 
-## Legitimacy drains while somebody else is holding the country up and recovers
-## while nobody is. Slowly either way — this is the reason a regime survives one
-## strong decade and falls in the next one exactly like it.
+## Legitimacy drains while somebody else is holding the country up, or while its
+## great families cannot abide the ruler's, and recovers while neither is so.
+## Slowly either way — this is the reason a regime survives one strong decade and
+## falls in the next one exactly like it.
 static func _erode_legitimacy(polity: Organization, hold: float) -> void:
-	var target := clampf(LEGITIMACY_ELBOW - hold, 0.05, LEGITIMACY_CEILING)
+	var target := clampf(LEGITIMACY_ELBOW - hold - estrangement_of(polity), 0.05, LEGITIMACY_CEILING)
 	polity.legitimacy = move_toward(polity.legitimacy, target, LEGITIMACY_DRIFT)
+
+
+## How far the great houses under a state have turned from the house that rules
+## it, in standing lost.
+static func estrangement_of(polity: Organization) -> float:
+	var house := CivilWar.ruling_house_of(polity)
+	if house == null:
+		return 0.0
+	if not house.is_noble():
+		return ESTRANGEMENT * UPSTART
+	var cold := 0.0
+	var peers := 0
+	for other in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if not other.is_noble() or other.org_id == house.org_id \
+				or CivilWar.realm_of_house(other) != polity.org_id:
+			continue
+		peers += 1
+		cold += clampf(-HouseRelations.relation(other.org_id, house.org_id), 0.0, 1.0)
+	return ESTRANGEMENT * cold / float(peers) if peers > 0 else 0.0
+
+
+## How restless a state's own standing makes the towns under it, 0..1.
+static func misrule_of(polity: Organization) -> float:
+	if polity == null or not polity.is_active():
+		return 0.0
+	return UNREST_FROM_MISRULE * clampf(1.0 - polity.legitimacy / MISRULE_FROM, 0.0, 1.0)
 
 
 # ---------------------------------------------------------------- challengers
@@ -149,6 +196,9 @@ static func _trade_claim(polity: Organization) -> Dictionary:
 		estate += g.power_score
 		if leader == null or g.power_score > leader.power_score:
 			leader = g
+	# A trade that works the whole country leans on each state in it by as much of
+	# the country as that state has.
+	estate *= float(polity.governs_settlement_ids.size()) / maxf(1.0, GameState.world.settlements.size())
 	var hold := estate / maxf(1.0, estate + polity.power_score)
 	if leader == null:
 		return {}
@@ -345,6 +395,14 @@ static func _refound(polity: Organization, winner: Organization, basis: int,
 	var named := PoliticalSystemGenerator.name_and_describe(heir, true, polity)
 	heir.display_name = named["display_name"]
 	heir.description = named["description"]
+
+	# What was a family's by right stays so where the new state keeps the seat: the
+	# treasury goes on being kept by those who keep it, whoever sits above them.
+	# Only a crowd sweeps all that away.
+	if ground != "民衆":
+		for key: String in polity.hereditary_offices:
+			if Offices.seats_for(heir).has(key):
+				heir.hereditary_offices[key] = polity.hereditary_offices[key]
 
 	# The seat is deliberately left empty: it is filled next tick under whatever
 	# rules the country now runs on, which is the whole point of the exercise.

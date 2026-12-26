@@ -1013,10 +1013,11 @@ func _from_a_story() -> void:
 
 
 ## The dock is marked by what the 事件 page shows, not by the figure behind the terms
-## of a prophecy.
+## of a prophecy: something ripe that nothing bars.
 func _the_mark_says_what_is_shown() -> void:
 	_shell._sync_badges()
-	var close := Incidents.pressures().any(func(entry: Dictionary) -> bool: return entry["ready"] >= _shell.BADGE_PRESSURE)
+	var close := Incidents.pressures().any(func(entry: Dictionary) -> bool:
+		return entry["ready"] >= _shell.BADGE_PRESSURE and entry["barred"] == "")
 	for i in _shell.TABS.size():
 		if _shell.TABS[i]["id"] == "incidents":
 			check_eq((_shell._dock.get_child(i)).badge, close, "the mark on 事件")
