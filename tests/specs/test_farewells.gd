@@ -20,6 +20,9 @@ func run() -> void:
 	_a_family_comes_back()
 	_who_comes_after()
 	_as_they_were()
+	_what_they_did()
+	_each_under_its_own()
+	_the_deed_of_the_reign()
 	for world_seed: int in [41, 42]:
 		_whose_land_it_was(world_seed)
 
@@ -182,6 +185,179 @@ func _as_they_were() -> void:
 	Watchlist.unread.clear()
 
 
+## A death by a deed is said to have been one, after which beast and what became of it;
+## a reign says what was built, killed and lost in it, and a tombstone what still stands.
+## All of it held against the record, read here the long way round.
+func _what_they_did() -> void:
+	var by_beast := 0
+	for e in HistoryLog.buffer:
+		if e.event_type != HistoryEvent.EventType.DEATH:
+			continue
+		var p := GameState.get_person(e.subject_person_id)
+		var end := DeedTales.end_of(p)
+		var cause := String(e.payload.get("cause", ""))
+		check_eq(end != "", cause in ["beast", "vigil"], "only a death by a deed is told as one: %s" % e.description)
+		if end == "":
+			continue
+		by_beast += 1
+		var deed := HistoryLog.find_event(e.origin_event_id)
+		var said := Farewells.read({"kind": Farewells.PERSON, "event": e.event_id, "subject": p.person_id, "org": &"", "tick": e.tick,
+			"marked": false, "pauses": false, "fell": false})
+		check((said["facts"] as Array).has(["最期", end]), "it is on their card")
+		check(Farewells.line_of({"kind": Farewells.PERSON, "event": e.event_id, "subject": p.person_id, "tick": e.tick,
+			"marked": false})["text"].contains("　"), "and in the line of it")
+		if cause == "vigil":
+			check(end.contains(GameState.world.settlements[StringName(deed.payload["settlement_id"])].display_name), "among whose sick: %s" % end)
+			continue
+		check(end.contains(String(deed.payload["beast"])), "after which beast: %s" % end)
+		var later := HistoryLog.buffer.filter(func(o: HistoryEvent) -> bool:
+			return o.event_type == HistoryEvent.EventType.DEED and o.tick > deed.tick and o.payload.get("beast", "") == deed.payload["beast"] \
+				and int(o.payload["beast_since"]) == int(deed.payload["beast_since"]) and String(o.payload.get("outcome", "")) in ["slain", "both"])
+		if String(deed.payload["outcome"]) == "fell":
+			check_eq(end.contains("これを討った"), not later.is_empty(), "and whether anybody ended it: %s" % end)
+			if not later.is_empty():
+				check(end.contains(GameState.get_person(later[0].subject_person_id).given_name), "and who: %s" % end)
+	check_gt(float(by_beast), 0.0, "somebody should have died of what they did")
+	var states := GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM, false)
+	var lost := 0
+	var weighed := 0
+	for farewell in Farewells.all():
+		var rows := {}
+		for fact: Array in Farewells.read(farewell)["facts"]:
+			rows[fact[0]] = fact[1]
+		if farewell["kind"] == Farewells.HOUSE:
+			var built: Array[String] = []
+			for s: SettlementState in GameState.world.settlements.values():
+				for l: Dictionary in s.landmarks:
+					if l["house"] == String(farewell["subject"]):
+						built.append(l["name"])
+			check_eq(rows.has("遺した物"), not built.is_empty(), "what a house left standing is on its stone, if anything is")
+			for name in built.slice(0, 3):
+				check(String(rows["遺した物"]).contains(name), "by name: %s" % rows["遺した物"])
+		if farewell["kind"] != Farewells.REIGN:
+			continue
+		var t := Farewells._tenure_of(farewell)
+		# While there was one state everything done anywhere was done under it. Two at a
+		# time are set up by themselves (_each_under_its_own).
+		if states.any(func(other: Organization) -> bool:
+				return other.org_id != t.org_id and other.founding_tick < t.end_tick \
+					and (other.dissolved_tick < 0 or other.dissolved_tick > t.start_tick)):
+			continue
+		weighed += 1
+		var slain := 0
+		var villages: Array[String] = []
+		for e in HistoryLog.buffer:
+			if e.event_type != HistoryEvent.EventType.DEED or not DeedTales.comes_before(HistoryLog.find_event(t.start_event_id), e) \
+					or not DeedTales.comes_before(e, HistoryLog.find_event(t.end_event_id)):
+				continue
+			slain += 1 if String(e.payload.get("outcome", "")) in ["slain", "both"] else 0
+			if e.payload.has("village"):
+				villages.append(e.payload["village"])
+		check_eq(rows.has("滅んだ村"), not villages.is_empty(), "villages lost in a reign are on its card: %s" % [rows])
+		check_eq(String(rows.get("魔物", "")).contains("討たれた"), slain > 0, "and beasts killed in it: %s" % [rows])
+		if villages.size() > 2:
+			check(String(rows["滅んだ村"]).contains("%d村" % villages.size()), "counted (%d): %s" % [villages.size(), rows["滅んだ村"]])
+		lost += villages.size()
+	print("    %d deaths by a deed, %d reigns weighed, %d villages" % [by_beast, weighed, lost])
+
+
+## Two states side by side, with things built, killed and lost in the land of each: a
+## ruler's card has what was done under them and nothing of the other's. One of them
+## then falls, and what it left abroad is still said of whoever had it.
+func _each_under_its_own() -> void:
+	SimTestHarness.fresh_world(42)
+	SimTestHarness.advance(400)
+	var first := HouseRank.dominant_realm()
+	var claimant: Organization = GameState.organizations_of_kind(Organization.OrgKind.FACTION)[0]
+	var ids := first.governs_settlement_ids.duplicate()
+	var half := int(ids.size() / 2.0)
+	CivilWar.split_country(first, {"org": claimant, "ground": "議会"},
+		{"loyal": ids.slice(0, half), "rebel": ids.slice(half), "share": 0.5, "forced": false},
+		PoliticalSystemAxes.LegitimacyBasis.ELECTED, PoliticalSystemAxes.DecisionStructure.ASSEMBLY, {}, SimClock.current_tick)
+	var states := GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)
+	check_eq(states.size(), 2, "the country should be in two")
+	var rulers: Array[NotableIndividual] = []
+	for i in 2:
+		if GameState.get_current_leader(states[i].org_id) == null:
+			# The half that broke away has yet to choose somebody.
+			var chosen := _somebody()
+			HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが立った。" % chosen.full_name,
+				{"title": states[i].leadership_title}, states[i].org_id, chosen.person_id)
+		rulers.append(GameState.get_current_leader(states[i].org_id))
+		check(rulers[i] != null and states[i].governs_settlement_ids.size() >= 2, "each with a ruler and land")
+		SimClock.current_tick += 2
+		var tick := SimClock.current_tick
+		var town: SettlementState = GameState.world.settlements[states[i].governs_settlement_ids[0]]
+		var other: SettlementState = GameState.world.settlements[states[i].governs_settlement_ids[1]]
+		var lord := GameState.get_current_leader(town.ruling_house_id)
+		Deeds._record({"kind": "harm", "settlement_id": String(town.id), "beast": "ためし牙%d" % i, "beast_since": tick, "new_beast": true,
+			"loss": "village", "village": "ためし村%d" % i}, town, null, &"", tick)
+		Deeds._record({"kind": "build", "settlement_id": String(town.id), "age": lord.age_years(tick), "seat": "head", "thing": "tower",
+			"material": "ore", "landmark": "ためし塔%d" % i, "event_name": "ためし塔%d" % i}, town, lord, lord.birth_event_id, tick)
+		Deeds._record({"kind": "hunt", "outcome": "slain", "settlement_id": String(other.id), "age": lord.age_years(tick), "seat": "head",
+			"beast": "ためし爪%d" % i, "beast_since": tick, "new_beast": true, "dead": false}, other, lord, lord.birth_event_id, tick)
+	SimClock.current_tick += 2
+	_kill(rulers[0])
+	SimClock.current_tick += 2
+	HistoryLog.emit_event(HistoryEvent.EventType.DISSOLVED, SimClock.current_tick, "%sはここに滅んだ。" % states[1].formal_name(),
+		{"succeeded_by": String(states[0].org_id), "depose_ruler": true}, states[1].org_id, rulers[1].person_id)
+	check_eq(states[0].governs_settlement_ids.size(), ids.size(), "the land of the fallen has gone to the other")
+	for i in 2:
+		var farewell: Array = Farewells.all().filter(func(f: Dictionary) -> bool: return f["org"] == states[i].org_id and f["subject"] == rulers[i].person_id)
+		check_eq(farewell.size(), 1, "each reign has its card")
+		var rows := {}
+		for fact: Array in Farewells.read(farewell[0])["facts"]:
+			rows[fact[0]] = fact[1]
+		for row: Array in [["普請", "ためし塔"], ["滅んだ村", "ためし村"], ["魔物", "ためし爪"], ["魔物", "ためし牙"]]:
+			var said := String(rows.get(row[0], ""))
+			check(said.contains("%s%d" % [row[1], i]), "%s of its own land is on it: %s" % [row[1], rows])
+			check(not said.contains("%s%d" % [row[1], 1 - i]), "and nothing of the other's: %s" % [rows])
+		check(String(rows.get("魔物", "")).contains("ためし牙%dが野に残った" % i), "with the beast nobody killed left abroad: %s" % [rows])
+	# And the word for a reign goes by the same counts.
+	var still := {"people": 1.0, "war_years": 0, "wars": 0, "quarrels": 0, "ruptures": 0, "villages": 0, "beasts": 0, "fallen": 0}
+	var ending := HistoryEvent.new()
+	ending.event_type = HistoryEvent.EventType.DEATH
+	check_eq(Farewells._reign_word(still, 20, ending), "静かな世", "a reign in which nothing happened was quiet")
+	check(Farewells._reign_word(still.merged({"fallen": 1}, true), 20, ending) != "静かな世", "but not where beasts killed people")
+	check_eq(Farewells._reign_word(still.merged({"people": 1.4}, true), 20, ending), "栄えの世", "one in which the people grew was rich")
+	check_eq(Farewells._reign_word(still.merged({"people": 1.4, "villages": 4}, true), 20, ending), "魔物の世", "but not over four lost villages")
+
+
+## The roll of reigns tells of a ruler what they did as one, however much larger a thing
+## they did before; their own card has the largest of their life.
+func _the_deed_of_the_reign() -> void:
+	SimTestHarness.fresh_world(41)
+	SimTestHarness.advance(80)
+	var state := HouseRank.dominant_realm()
+	var town: SettlementState = GameState.world.settlements.values()[1]
+	var hero := _somebody()
+	var facts := {"settlement_id": String(town.id), "age": hero.age_years(SimClock.current_tick), "seat": "", "dead": false}
+	Deeds._record({"kind": "harm", "settlement_id": String(town.id), "beast": "ためし牙", "beast_since": SimClock.current_tick,
+		"new_beast": true, "loss": "village", "village": "ためし村"}, town, null, &"", SimClock.current_tick)
+	var harm := HistoryLog.buffer.back() as HistoryEvent
+	SimClock.current_tick += 4
+	Deeds._record(facts.merged({"kind": "hunt", "outcome": "slain", "beast": "ためし牙", "beast_since": harm.tick}), town, hero,
+		harm.event_id, SimClock.current_tick)
+	SimClock.current_tick += 4
+	_kill(GameState.get_current_leader(state.org_id))
+	HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが継いだ。" % hero.full_name,
+		{"title": state.leadership_title}, state.org_id, hero.person_id)
+	var roll := GameState.leader_roll(state.org_id)
+	check(not Farewells._in_the_roll(state, roll, roll.size() - 1).contains("ためし牙"), "what was done before the reign is not of it")
+	SimClock.current_tick += 40
+	Deeds._record(facts.merged({"kind": "build", "thing": "bridge", "material": "wood", "landmark": "ためし橋", "event_name": "ためし橋"}),
+		town, hero, hero.birth_event_id, SimClock.current_tick)
+	for alive: bool in [true, false]:
+		if not alive:
+			SimClock.current_tick += 40
+			_kill(hero)
+		roll = GameState.leader_roll(state.org_id)
+		var line := Farewells._in_the_roll(state, roll, roll.size() - 1)
+		check(line.contains("ためし橋") and not line.contains("ためし牙"), "what was done in it is: %s" % line)
+	check((Farewells.read(Farewells.of_subject(hero.person_id))["facts"] as Array).any(func(fact: Array) -> bool:
+		return fact[0] == "事績" and String(fact[1]).contains("ためし牙")), "and the card has the largest thing of the life")
+
+
 ## Follows who really holds each place, season by season, and holds the tombstones
 ## to it: every place a family ruled and none it did not, and whoever truly had the
 ## land next.
@@ -339,6 +515,7 @@ func _on_the_screen() -> void:
 	await _wait(0.4)
 
 	# A ruler, once the reader has asked for the clock to run on.
+	var choice: Variant = Watching.rulers_choice()
 	Watching.set_pauses_for_rulers(false)
 	state = GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)[0]
 	var heir := _somebody()
@@ -351,7 +528,82 @@ func _on_the_screen() -> void:
 	_kill(heir)
 	check_eq(SimClock.time_scale, 2.0, "with the switch off a ruler's death lets the clock run")
 	check(lines.size() == 1 and lines[0].has("farewell"), "and is a line that opens the reign")
-	Watching.set_pauses_for_rulers(true)
+	news.dismiss()
+	# At the fastest the clock runs on by itself, until the reader has said what they
+	# want, and never past the end of a ruler they are following.
+	Watching.set_pauses_for_rulers(null)
+	check_eq(Watching.rulers_choice(), null, "it goes by the speed until the reader says otherwise, and can again")
+	for told: Array in [[4.0, null, false, 4.0], [2.0, null, false, 0.0], [4.0, true, false, 0.0], [4.0, null, true, 0.0], [2.0, false, true, 2.0]]:
+		SimClock.current_tick += 1
+		state = GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)[0]
+		heir = _somebody()
+		HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが継いだ。" % heir.full_name,
+			{"title": state.leadership_title}, state.org_id, heir.person_id)
+		Watching.set_pauses_for_rulers(told[1])
+		if told[2]:
+			Watchlist.watch(heir.person_id)
+		news._waiting.clear()
+		Watchlist.unread.clear()
+		lines.clear()
+		SimClock.set_time_scale(told[0])
+		_kill(heir)
+		check_eq(SimClock.time_scale, told[3], "a ruler's end at %s" % [told])
+		if told[3] > 0.0 and not told[2]:
+			check(lines.size() == 1 and lines[0].has("farewell"), "told in one line")
+			check(Watchlist.unread.has(heir.death_event_id), "and waiting in 追憶")
+			check(news._waiting.is_empty(), "with no card in the way")
+	# Somebody who stands aside is no rupture either: one line, and not a second for the card.
+	Watching.set_pauses_for_rulers(null)
+	SimClock.current_tick += 1
+	var first := _somebody()
+	HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが継いだ。" % first.full_name,
+		{"title": state.leadership_title}, state.org_id, first.person_id)
+	var next := GameState.living_people().filter(func(p: NotableIndividual) -> bool:
+		return p != first and p.is_adult(SimClock.current_tick) and not Retainers.has_ruled(p))[0] as NotableIndividual
+	news._waiting.clear()
+	Watchlist.unread.clear()
+	lines.clear()
+	SimClock.current_tick += 1
+	SimClock.set_time_scale(4.0)
+	var passing := HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが継いだ。" % next.full_name,
+		{"title": state.leadership_title, "previous_leader_id": String(first.person_id)}, state.org_id, next.person_id)
+	check_eq(SimClock.time_scale, 4.0, "a seat given up lets the fastest clock run")
+	check(lines.size() == 1 and Watchlist.unread.has(passing.event_id), "and is one line, with the reign in 追憶 (%d)" % lines.size())
+	news.follow(lines[0])
+	await _frames(2)
+	check(_open_sheets().any(func(n: Node) -> bool: return _text_of(n).contains("治世の総評") and _text_of(n).contains(first.given_name)),
+		"which opens the reign")
+	check(not Watchlist.unread.has(passing.event_id), "and it has been read then")
+	shell.go_back()
+	await _wait(0.4)
+	# A ruler murdered: the rupture stops the clock at any speed and whatever was asked
+	# for, and the reign is on its card. (The death is written first: see Incidents.)
+	for asked: Variant in [null, false]:
+		Watching.set_pauses_for_rulers(asked)
+		news._clear()
+		SimClock.current_tick += 1
+		state = GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)[0]
+		heir = GameState.get_current_leader(state.org_id)
+		if heir == null:
+			heir = _somebody()
+			HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが継いだ。" % heir.full_name,
+				{"title": state.leadership_title}, state.org_id, heir.person_id)
+		news._clear()
+		Watchlist.unread.clear()
+		SimClock.set_time_scale(4.0)
+		HistoryLog.emit_event(HistoryEvent.EventType.DEATH, SimClock.current_tick, "%sが凶刃に倒れた。" % heir.full_name,
+			{"assassinated": true}, state.org_id, heir.person_id)
+		Incidents._record(Incidents.KIND_ASSASSINATION, SimClock.current_tick, "%sが殺された。" % heir.full_name,
+			{"victim_person_id": String(heir.person_id), "body_org_id": String(state.org_id)}, state.org_id, heir.person_id)
+		check_eq(SimClock.time_scale, 0.0, "a murder stops the fastest clock")
+		await _until(func() -> bool: return news.has_banner())
+		await _wait(NewsFeed.SPACING + 0.4)
+		check(not news._banner_item.has("farewell") and _text_of(news._banner).contains("殺された"), "with the murder on the card")
+		check(_text_of(news._banner).contains("治世の総評"), "and the reign under it: %s" % _text_of(news._banner))
+		news.dismiss()
+		await _wait(0.4)
+	Watching.set_pauses_for_rulers(choice)
+	news._clear()
 	news.headline.disconnect(listen)
 
 	# In one season somebody watched and a house of the first day: the end that
@@ -446,7 +698,9 @@ func _on_the_screen() -> void:
 	HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "%sが継いだ。" % heir.full_name,
 		{"title": state.leadership_title}, state.org_id, heir.person_id)
 	news._clear()
-	last = _somebody()
+	# Of no house and no blood of his, or his death would be news of theirs.
+	Watchlist.forget()
+	last = _somebody(heir)
 	Watchlist.watch(last.person_id)
 	SimClock.running = true
 	SimClock.begin_seek(&"watched")
@@ -499,14 +753,15 @@ func _rupture(text: String) -> Dictionary:
 
 
 ## Somebody alive whom the histories would pass over, and whose going empties no
-## list that is full.
-func _somebody() -> NotableIndividual:
+## list that is full. With `stranger_to`, of another house and no close kin.
+func _somebody(stranger_to: NotableIndividual = null) -> NotableIndividual:
 	for entry in Watchlist.entries.duplicate():
 		if Watchlist.has_ended(entry["id"]) and Watchlist.entries.size() >= Watchlist.MAX:
 			Watchlist.unwatch(entry["id"])
 	for p in GameState.living_people():
 		if not Retainers.has_ruled(p) and not Greatness.is_great(p.person_id) and p.is_adult(SimClock.current_tick) \
-				and not Watchlist.is_watched(p.person_id):
+				and not Watchlist.is_watched(p.person_id) and (stranger_to == null
+					or p != stranger_to and p.house_org_id != stranger_to.house_org_id and ChronicleText.kin(p, stranger_to) == ""):
 			return p
 	return null
 

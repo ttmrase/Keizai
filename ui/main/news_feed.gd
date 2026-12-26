@@ -219,6 +219,9 @@ func _on_event(e: HistoryEvent) -> void:
 		item["farewell"] = farewell
 		_queue(item)
 		return
+	# Where no card will be shown for it, the event's own line opens the reign.
+	if not Farewells.takes_the_screen(farewell):
+		item["remembered"] = farewell
 	_queue(item)
 	var parting := _item(e, Weight.NOTABLE, Farewells.LABELS[farewell["kind"]], Palette.POLITY, &"crown", "lineage")
 	parting["farewell"] = farewell
@@ -320,7 +323,9 @@ func _queue(item: Dictionary) -> void:
 		return
 	if item["weight"] != Weight.MAJOR and not Farewells.takes_the_screen(parting):
 		Watchlist.leave_unread(parting["event"])
-		headline.emit(item)
+		# One whose event has a line of its own opens the card from that one.
+		if not item.has("silent"):
+			headline.emit(item)
 		return
 	# A rupture is never dropped, and is told in the order it happened.
 	_waiting.append(item)
@@ -744,7 +749,8 @@ static func face_of(item: Dictionary) -> StringName:
 		HistoryEvent.EventType.OFFICE:
 			if String(e.payload.get("action", "")) in ["appoint", "vacate", "merit"]:
 				id = e.subject_person_id
-		HistoryEvent.EventType.SUCCESSION:
+		HistoryEvent.EventType.SUCCESSION, HistoryEvent.EventType.DEED:
+			# Where monsters came and nobody went there is no face to show.
 			id = e.subject_person_id
 		HistoryEvent.EventType.CONFLICT_RESOLVED:
 			id = StringName(e.payload.get("winner_ruler_id", ""))

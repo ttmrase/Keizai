@@ -53,6 +53,12 @@ static func forget() -> void:
 	Sagas._weights = {}
 	Sagas._asked = {}
 	Sagas._asked_at = []
+	DeedTales._cursor = RecordCursor.new()
+	DeedTales._deeds = [] as Array[HistoryEvent]
+	StateLand._world = null
+	StateLand._log = [] as Array[HistoryEvent]
+	StateLand._read = 0
+	StateLand._turns = [] as Array[HistoryEvent]
 	EraBook._cursor = RecordCursor.new()
 	EraBook._noted = [] as Array[Dictionary]
 	EraBook._cache = {}

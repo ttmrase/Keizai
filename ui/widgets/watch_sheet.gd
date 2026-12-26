@@ -17,6 +17,13 @@ const NEWS_READ := 1500
 const AT_ONCE := 20
 const KINDS := [[&"", "すべて"], [Farewells.REIGN, "国の長"], [Farewells.PERSON, "人"], [Farewells.HOUSE, "家"]]
 
+## What can be asked of the clock when a ruler dies: Watching.rulers_choice, and in words.
+const RULERS := [
+	[null, "速さによる", "最も速く進めている間は止めず、下の一行で届く。押すと治世の総評が開く。"],
+	[true, "いつも止める", "どの速さでも、治世の総評を読み終えるまで時を止める。"],
+	[false, "止めない", "どの速さでも止めず、下の一行で届く。押すと治世の総評が開く。"],
+]
+
 var page: StringName = &""
 var _sheet: Sheet
 var _host: Control
@@ -197,12 +204,41 @@ func _fill_watched() -> void:
 		"見守る人が没し、見守る家が絶えたとき、読み終えるまで時を止める。", Watching.pauses())
 	pause.toggled.connect(Watching.set_pauses)
 	add_child(pause)
-	var rulers := SwitchRow.make("国の長が没したとき時を止める",
-		"切ると、国の長の死は下の一行で届き、押すと治世の総評が開く。倒された時は、その事件とともに報じる。",
-		Watching.pauses_for_rulers())
-	rulers.toggled.connect(Watching.set_pauses_for_rulers)
-	add_child(rulers)
+	add_child(_rulers_choice())
 	_note("見守っても、その者の助けにも妨げにもならない。届く知らせが変わるだけ。")
+
+
+## When the clock stops for a ruler. Three answers, so three chips: what holds until the
+## reader says otherwise goes by the speed, and can be gone back to.
+func _rulers_choice() -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 0)
+	box.add_child(Palette.label("国の長が没したとき時を止める", Palette.FONT_BODY + 1, Palette.TEXT))
+	var note := FarewellSheet._wrapped("", Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+	var chips := HBoxContainer.new()
+	chips.add_theme_constant_override("separation", 8)
+	var show_choice := func():
+		for i in RULERS.size():
+			var chip: Button = chips.get_child(i)
+			chip.set_pressed_no_signal(RULERS[i][0] == Watching.rulers_choice())
+			Palette.style_chip(chip, chip.button_pressed)
+			if chip.button_pressed:
+				note.text = RULERS[i][2]
+	for entry: Array in RULERS:
+		var chip := Button.new()
+		chip.text = entry[1]
+		chip.toggle_mode = true
+		chip.focus_mode = Control.FOCUS_NONE
+		chip.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
+		chip.add_theme_font_size_override("font_size", Palette.FONT_BODY)
+		chip.pressed.connect(func():
+			Watching.set_pauses_for_rulers(entry[0])
+			show_choice.call())
+		chips.add_child(chip)
+	show_choice.call()
+	box.add_child(chips)
+	box.add_child(note)
+	return box
 
 
 func _heading(text: String) -> Control:

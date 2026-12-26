@@ -16,11 +16,13 @@ func run() -> void:
 	_check_moments(chapters)
 	_check_what_is_told(chapters)
 	_check_land(chapters)
+	_check_deeds(chapters)
 	check_eq(_state(), before, "reading the book should change nothing in the world")
 	_check_it_is_always_the_same_book(chapters)
 	_check_reading_in_pieces(chapters)
 	_check_a_rupture_names_its_age()
 	_check_a_state_called_as_it_was()
+	_check_a_deed_names_a_quiet_age()
 	_check_counting()
 	_check_a_quiet_age()
 	_check_an_old_record()
@@ -240,6 +242,102 @@ func _check_land(chapters: Array[Dictionary]) -> void:
 	check(changed.size() >= 4, "the land changed hands in most ages (%d)" % changed.size())
 
 
+## What people did is in the book, in its own place, and says what the record says.
+func _check_deeds(chapters: Array[Dictionary]) -> void:
+	var told := 0
+	var ages := 0
+	for c in chapters:
+		var here: Array = EraBook.noted()[c["index"]]["deed"]
+		var text := "".join(c["lines"])
+		var any := false
+		for e: HistoryEvent in here:
+			check(not EraTale.brief(e).is_empty() and EraTale.brief(e).length() <= 60, "in a line: %s" % EraTale.brief(e))
+			if not (c["told"] as Dictionary).has(e.event_id):
+				continue
+			told += 1
+			any = true
+			var p := e.payload
+			var place: String = GameState.world.settlements[StringName(p["settlement_id"])].display_name
+			check(text.contains(place), "with where it was: %s" % text)
+			if p.has("beast"):
+				check(text.contains(ChronicleText.beast_short(p["beast"])), "and which beast: %s" % text)
+			if DeedTales.is_slaying(e) or p.has("landmark"):
+				check(text.contains(GameState.get_person(e.subject_person_id).given_name), "and who did it: %s" % text)
+			if DeedTales.is_slaying(e):
+				# Whoever went before them is counted, and nobody who did not.
+				var taken := DeedTales.toll(DeedTales.before(e))
+				var fallen: Array = taken["fallen"]
+				if fallen.size() in [1, 2]:
+					for f: HistoryEvent in fallen:
+						check(text.contains(GameState.get_person(f.subject_person_id).given_name), "with who had fallen to it: %s" % text)
+				for village: String in (taken["villages"] as Array) if (taken["villages"] as Array).size() <= 2 else []:
+					check(text.contains(village), "and what it had destroyed: %s" % text)
+		ages += 1 if any else 0
+		# It opens with what it would have opened with had nobody done anything.
+		var without := (EraBook.noted()[c["index"]] as Dictionary).duplicate()
+		without["deed"] = [] as Array[HistoryEvent]
+		var named: StringName = EraBook._titles[c["index"]][3]
+		var bare := EraTale.tell(c["index"], without, c["complete"], named)
+		check_eq(c["lines"][0], bare["paragraphs"][0], "a deed is never what an age opens with")
+		for id: StringName in bare["told"]:
+			check((c["told"] as Dictionary).has(id), "nor does it take the room of anything else")
+		var beside := (c["moments"] as Array).filter(func(e: HistoryEvent) -> bool: return e.event_type == HistoryEvent.EventType.DEED)
+		var others := EraBook._moments(without, named)
+		check(beside.size() <= 1 or others.size() + beside.size() <= EraBook.MAX_MOMENTS, "one of its moments at most, where there are others")
+		for sort: String in ["war", "refounded", "seceded", "overturned"]:
+			for e: HistoryEvent in EraBook.noted()[c["index"]][sort]:
+				check((c["told"] as Dictionary).has(e.event_id), "nor does it push out what shook the country")
+	print("    %d deeds told of in %d of %d ages" % [told, ages, chapters.size()])
+	check(ages >= 1, "monsters and hunger should have left something in the book (%d ages)" % ages)
+
+
+## An age in which nothing else happened is called after what was built in it or the
+## beast that was ended; one that saw a state fall is not. And a state overturned is
+## called once by the name it goes on under.
+func _check_a_deed_names_a_quiet_age() -> void:
+	SimTestHarness.fresh_world(5)
+	SimTestHarness.advance(60 * SimConfig.TICKS_PER_YEAR)
+	var town: SettlementState = GameState.world.settlements.values()[0]
+	var lord := GameState.get_current_leader(town.ruling_house_id)
+	for quiet: bool in [true, false]:
+		WorldMemory.forget()
+		var age := EraBook._nothing_noted()
+		SimClock.current_tick = 2 * EraBook.CHAPTER_TICKS
+		EraBook.read_on()
+		EraBook._noted[1] = age
+		EraBook._settle()
+		var e := HistoryEvent.new()
+		e.event_id = &"evt_try"
+		e.event_type = HistoryEvent.EventType.DEED
+		e.tick = EraBook.CHAPTER_TICKS + 12
+		e.subject_org_id = lord.house_org_id
+		e.subject_person_id = lord.person_id
+		e.payload = {"kind": "build", "settlement_id": String(town.id), "seat": "head", "thing": "bridge", "landmark": "ためし橋",
+			"event_name": "ためし橋"}
+		e.description = "橋が架かった。"
+		HistoryLog._by_id[e.event_id] = e
+		age["deed"].append(e)
+		if not quiet:
+			var fall := HistoryEvent.new()
+			fall.event_id = &"evt_fall"
+			fall.event_type = HistoryEvent.EventType.INCIDENT
+			fall.tick = e.tick + 4
+			fall.subject_org_id = GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)[0].org_id
+			fall.payload = {"incident_kind": "uprising", "worst_settlement": String(town.id), "event_name": "ためしの一揆"}
+			fall.description = "民が立ち上がった。"
+			HistoryLog._by_id[fall.event_id] = fall
+			age["incident"].append(fall)
+		EraBook._titles[0] = ["ためしの長き治世", "peace", true, &""]
+		var offers := EraBook._offers(1)
+		check(offers.any(func(o: Array) -> bool: return o[1] == "ためし橋の架かった頃"), "what was built is offered: %s" % [offers])
+		check_eq(EraBook.title_of(1) == "ためしの一揆の時代", not quiet, "a rising names its age before a bridge does: %s" % EraBook.title_of(1))
+		var text := "".join(EraBook.chapter(1)["lines"])
+		check(text.contains("ためし橋") and text.contains(lord.given_name), "and either way it is told of: %s" % text)
+		HistoryLog._by_id.erase(&"evt_try")
+		HistoryLog._by_id.erase(&"evt_fall")
+	WorldMemory.forget()
+
+
 func _told(chapters: Array[Dictionary]) -> Array:
 	return chapters.map(func(c: Dictionary) -> Array: return [c["title"], c["lines"]])
 
@@ -319,6 +417,8 @@ func _check_a_state_called_as_it_was() -> void:
 	check_eq([EraBook.chapter(0)["lines"], EraBook.chapter(1)["lines"]], kept, "and so is what is written afresh")
 	check_eq(EraBook.state_name(state, tick), was, "it had its old name on the day")
 	check_eq(EraBook.state_name(state, tick + 1), state.display_name, "and its new one after")
+	var told := "".join(EraBook.chapter(2)["lines"])
+	check_eq(told.count("以後、この国は%sと呼ばれる。" % state.display_name), 1, "and that is said once: %s" % told)
 
 
 ## つ counts to nine.

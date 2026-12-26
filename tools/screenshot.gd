@@ -17,6 +17,7 @@ extends Node
 ## --only=watch draws those being watched, the farewells and their list.
 ## --only=views draws 関係, 勢力 and 事件.
 ## --only=land who held a place, wherever that is told.
+## --only=told draws where deeds are told of afterwards: farewells, an age, the book.
 ##
 ## --cache keeps the fast-forwarded world between runs, so looking at a change
 ## to a screen does not mean waiting for six centuries again.
@@ -116,6 +117,11 @@ func _ready() -> void:
 		return
 	if _only == "land":
 		await _capture_land(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
+	if _only == "told":
+		await _capture_told(shell)
 		print("captured to %s" % _out_dir)
 		get_tree().quit(0)
 		return
@@ -825,6 +831,99 @@ func _sheet_up(name: String) -> void:
 	for i in 20:
 		await get_tree().process_frame
 	await _capture("%s/%s.png" % [_out_dir, name])
+
+
+## What people did, told wherever they are told of: the farewell of somebody who died
+## of a deed, a reign with the most done in it, the stone of a house that left something
+## standing, the age that tells of a beast, the roll of reigns in the book, and a deed
+## of the watched in the news bar, on the sheet and in the record.
+func _capture_told(shell: Control) -> void:
+	var news: NewsFeed = shell._news
+	EventBus.event_recorded.disconnect(news._on_event)
+	EventBus.tick_advanced.disconnect(news._on_tick)
+	GameState.world.active_disasters.clear()
+	GodPowerAPI.set_monster_spawn_rate(2.4)
+	GodPowerAPI.set_wood_supply_rate(2.4)
+	SimClock.advance_n_ticks_instant(150 * SimConfig.TICKS_PER_YEAR)
+	EventBus.event_recorded.connect(news._on_event)
+	EventBus.tick_advanced.connect(news._on_tick)
+	news._clear()
+	await get_tree().create_timer(3.0).timeout
+	var best := {}               # what to show -> [how well it shows it, the farewell]
+	var fell: Array = DeedTales.all().filter(DeedTales.is_death).map(func(e: HistoryEvent) -> Dictionary:
+		var p := GameState.get_person(e.subject_person_id)
+		return {"kind": Farewells.PERSON, "event": p.death_event_id, "subject": p.person_id, "org": &"", "tick": p.death_tick,
+			"marked": false, "pauses": false, "fell": false})
+	for farewell: Dictionary in fell + Farewells.all():
+		var worth := 0
+		for fact: Array in Farewells.read(farewell)["facts"]:
+			worth += {"最期": 3 + int(String(fact[1]).length() / 8.0), "事績": 2, "普請": 4, "魔物": 1, "滅んだ村": 2, "遺した物": 9}.get(fact[0], 0)
+		if worth > int(best.get(farewell["kind"], [0])[0]):
+			best[farewell["kind"]] = [worth, farewell]
+	for kind: StringName in best:
+		var farewell: Dictionary = best[kind][1]
+		var item := NewsFeed._item(HistoryLog.find_event(farewell["event"]), NewsFeed.Weight.NOTABLE,
+			"訃報", Palette.POLITY, &"crown", "lineage")
+		item["farewell"] = farewell
+		news._show_banner(item)
+		await _wait_frames(24)
+		await _capture("%s/told_%s.png" % [_out_dir, kind])
+		news._close_banner(0.0)
+		await _wait_frames(12)
+	# The last deed anybody did, as news of whoever did it.
+	for i in range(HistoryLog.buffer.size() - 1, -1, -1):
+		var e: HistoryEvent = HistoryLog.buffer[i]
+		if e.event_type != HistoryEvent.EventType.DEED or e.subject_person_id == &"" or not Watchlist.watch(e.subject_org_id):
+			continue
+		var item := Watching.mark(e, NewsFeed.classify(e))
+		item["at"] = e.tick
+		news.history.append(item)
+		shell._news_bar._waiting.clear()
+		shell._news_bar._current = item
+		shell._news_bar._shown_for = 0.0
+		shell._news_bar._sync()
+		await _wait_frames(4)
+		await _capture("%s/told_headline.png" % _out_dir)
+		var sheet := WatchSheet.open(shell, &"news")
+		await _wait_frames(24)
+		await _capture("%s/told_news.png" % _out_dir)
+		sheet._sheet.close()
+		await _wait_frames(12)
+		news.follow(item)
+		await _wait_frames(30)
+		await _capture("%s/told_article.png" % _out_dir)
+		break
+	shell.show_tab("chronicle")
+	var page: Control = shell._screens["chronicle"]
+	page.open_mode(&"eras")
+	while page._next_chapter >= 0:
+		await get_tree().process_frame
+	await _settle()
+	var reader: BookReader = page.open_book()
+	while not reader.book.is_finished():
+		await get_tree().process_frame
+	var tale := -1
+	for i in reader.book.sections.size():
+		var title := String(reader.book.sections[i]["title"])
+		if WorldBook.text_of(reader.book.sections[i]).contains("それまでに"):
+			tale = i
+		if title == "歴代の治世":
+			reader.turn_to(i)
+			await _settle()
+			await _capture("%s/told_reigns.png" % _out_dir)
+	if tale >= 0:
+		reader.turn_to(tale)
+		await _settle()
+		await _capture("%s/told_chapter.png" % _out_dir)
+	reader.sheet.close()
+	await _settle()
+	var book := WatchSheet.open(shell, &"watched")
+	await _wait_frames(24)
+	book._sheet._scroll.scroll_vertical = 100000
+	await _wait_frames(8)
+	await _capture("%s/told_switches.png" % _out_dir)
+	book._sheet.close()
+	await _wait_frames(12)
 
 
 ## 見守る: the strip and the rings on the map, the sheet of news, of the watched and

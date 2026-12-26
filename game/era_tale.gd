@@ -18,14 +18,22 @@ extends RefCounted
 const LENGTH := 520
 const SHORT := 340
 const WORTH_ROOM := 25.0
+## What people did when the times came to their door is lighter than what became of
+## the country. It never takes the room of anything else: it has what the page has left,
+## and the best of it, if it is a story at all, this much more of its own.
+const ROOM_FOR_A_DEED := 150
+const WORTH_A_DEED := 19.0
 ## Parts of a chapter, a paragraph or two each: what it opens with and the largest thing
-## in it, the rest of what was done, what was thought and prayed, and the land.
-enum { OPENING, DEEDS, THOUGHT, LAND }
+## in it, the rest of what was done, what people did when the times came to their own
+## door (逸話), what was thought and prayed, and the land.
+enum { OPENING, DEEDS, TRIALS, THOUGHT, LAND }
 
 ## Years within which a calamity is still felt when a country breaks.
 const FELT_FOR := 15
 ## The share of the discontent there can be at which people speak of it.
 const RESTLESS := 0.4
+## What goes along the roads in a season, from where it is worth a word if it stops.
+const BUSY_ROADS := 5.0
 ## Years at the head of a state that make the end of a house worth telling for it.
 const RULED_LONG := 15
 
@@ -67,6 +75,8 @@ static func tell(index: int, age: Dictionary, complete: bool, named_after := &""
 	var length := 0
 	var full := false
 	for story in stories:
+		if story["part"] == TRIALS:
+			continue
 		var must: bool = float(story["weight"]) >= 60.0 or story.get("must", false)
 		if full and not must:
 			continue
@@ -76,6 +86,17 @@ static func tell(index: int, age: Dictionary, complete: bool, named_after := &""
 			continue
 		length += alone
 		chosen.append(story)
+	var first := true
+	for story in stories:
+		if story["part"] != TRIALS:
+			continue
+		var alone := _say(story, _voice(index, age, complete)).length()
+		# What the age is called after is told whatever its length.
+		if float(story["weight"]) >= 60.0 or length + alone <= SHORT \
+				or first and float(story["weight"]) >= WORTH_A_DEED and length + alone <= LENGTH + ROOM_FOR_A_DEED:
+			length += alone
+			chosen.append(story)
+			first = false
 	var told := _compose(_voice(index, age, complete), chosen)
 	var paragraphs: Array[String] = []
 	for paragraph: String in told:
@@ -148,7 +169,8 @@ static func _compose(v: Voice, chosen: Array[Dictionary]) -> Array:
 static func _gist(told: Array, chosen: Array[Dictionary], v: Voice) -> String:
 	var best: Dictionary = {}
 	for story in chosen:
-		if story["part"] in [OPENING, DEEDS] and not story.get("scene", false) \
+		# A deed speaks for an age only where the age is called after it.
+		if (story["part"] in [OPENING, DEEDS] or story["part"] == TRIALS and float(story["weight"]) >= 60.0) and not story.get("scene", false) \
 				and (best.is_empty() or float(story["weight"]) > float(best["weight"])):
 			best = story
 	var text: String = _say(best, v) if not best.is_empty() else "".join(told)
@@ -183,6 +205,7 @@ static func _stories(v: Voice) -> Array[Dictionary]:
 	_reign_stories(out, v)
 	_court(out, v)
 	_houses(out, v)
+	_trials(out, v)
 	_thoughts(out, v)
 	_heaven(out, v)
 	_land(out, v)
@@ -565,7 +588,7 @@ static func _who_rose(v: Voice, e: HistoryEvent, old: Organization) -> String:
 	var out := ""
 	if not fallen.is_empty():
 		var ruler := GameState.get_person(fallen["person"])
-		var name := _ruler_then(v, fallen, old.leadership_title)
+		var name := _ruler_then(v, fallen, _title_at(fallen))
 		if not first.is_empty() and first["person"] == fallen["person"]:
 			return "%sは、倒された国の長でありながら、新しい国の%sの座にも就いた。" % [name, _title_at(first)]
 		out = "%sは座を追われ" % name
@@ -725,6 +748,12 @@ static func _overturn(v: Voice, e: HistoryEvent) -> String:
 	var ruler := GameState.get_person(reign.get("person", &""))
 	if ruler != null and bool(e.payload.get("depose_ruler", false)):
 		out += "%sは座を追われた。" % _ruler_then(v, reign, _title_at(reign))
+	# From here on it goes by another name, and the reader is told once which.
+	var state := GameState.get_organization(e.subject_org_id)
+	if state != null:
+		var now := EraBook.state_name(state, e.tick + 1)
+		if now != EraBook.state_name(state, e.tick):
+			out += "以後、この国は%sと呼ばれる。" % now
 	return out
 
 
@@ -1098,6 +1127,208 @@ static func _branch(v: Voice, e: HistoryEvent, others: int) -> String:
 	return shape.format(words) + ("ほかに%d家が分かれ出ている。" % others if others >= 2 else "")
 
 
+# ======================================================================= deeds
+
+## Beasts told of by themselves in one chapter; the rest are in the count of villages.
+const BEASTS_TOLD := 2
+## Two answers to one trouble this close to each other are told against each other.
+const SIDE_BY_SIDE := 25 * SimConfig.TICKS_PER_YEAR
+
+
+## What people did when the times came to their own door. None of it is large beside a
+## war or a fallen country, and none of it is ever what a chapter opens with.
+static func _trials(out: Array[Dictionary], v: Voice) -> void:
+	var beasts: Array = []                 # one list for each beast heard of in this age
+	var by_kind := {"open": [], "hoard": [], "stay": [], "flee": [], "build": []}
+	var villages := 0
+	for e: HistoryEvent in v.age["deed"]:
+		var kind := String(e.payload.get("kind", ""))
+		if DeedTales.is_of_a_beast(e):
+			villages += 1 if e.payload.has("village") else 0
+			var same: Array = beasts.filter(func(one: Array) -> bool: return DeedTales.is_same_beast(one[0], e))
+			if same.is_empty():
+				beasts.append([e])
+			else:
+				same[0].append(e)
+		elif by_kind.has(kind):
+			by_kind[kind].append(e)
+	var weighed: Array = beasts.map(func(one: Array) -> Array: return [_worth_of_beast(v, one), one])
+	weighed.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[0] > b[0] if a[0] != b[0] else DeedTales.comes_before(a[1][0], b[1][0]))
+	for i in mini(BEASTS_TOLD, weighed.size()):
+		if float(weighed[i][0]) > 0.0:
+			var here: Array[HistoryEvent] = []
+			here.assign(weighed[i][1])
+			_offer(out, TRIALS, here.back().tick, weighed[i][0], _beast.bind(here, i), here)
+	if villages >= 3:
+		_offer(out, TRIALS, v.now, 16, func(_v: Voice) -> String:
+			return "この時代、魔物に滅ぼされた村は合わせて%sを数えた。" % many(villages))
+	for e: HistoryEvent in by_kind["build"]:
+		_offer(out, TRIALS, e.tick, 27, _building.bind(e), [e])
+	_answers(out, by_kind["open"], by_kind["hoard"], 20.0, _in_hunger)
+	_answers(out, by_kind["stay"], by_kind["flee"], 18.0, _in_plague)
+
+
+## One good answer to a trouble and one bad, or whichever there was.
+static func _answers(out: Array[Dictionary], good: Array, ill: Array, weight: float, say: Callable) -> void:
+	if good.is_empty() and ill.is_empty():
+		return
+	var told: Array[HistoryEvent] = []
+	for side: Array in [good, ill]:
+		if not side.is_empty():
+			# Whoever paid for it, or had most to answer for, before whoever was first.
+			var best: HistoryEvent = side[0]
+			for e: HistoryEvent in side:
+				if DeedTales.weight(e) > DeedTales.weight(best):
+					best = e
+			told.append(best)
+	told.sort_custom(DeedTales.comes_before)
+	var most: int = told.map(DeedTales.weight).max()
+	_offer(out, TRIALS, told[0].tick, weight + minf(6.0, good.size() + ill.size()) + (4.0 if most >= 20 else 0.0),
+		say.bind(told, good.size(), ill.size()), told)
+
+
+static func _worth_of_beast(v: Voice, here: Array) -> float:
+	var last: HistoryEvent = here.back()
+	var ruler := 8.0 if here.any(func(e: HistoryEvent) -> bool: return String(e.payload.get("seat", "")) == "ruler") else 0.0
+	var worth := DeedTales.worth_of_ending(last) if DeedTales.is_slaying(last) else 0.0
+	if worth == 0.0:
+		var entries: Array[HistoryEvent] = []
+		entries.assign(here)
+		var taken := DeedTales.toll(entries)
+		var lost: int = (taken["villages"] as Array).size() + (taken["fallen"] as Array).size()
+		worth = 12.0 + minf(12.0, lost * 4.0) if lost >= 2 else 0.0
+	return worth + ruler if worth > 0.0 or ruler > 0.0 and DeedTales.is_death(last) else 0.0
+
+
+## Whoever did a deed, as they were met then: the head of a state by the title they
+## bore, of a guild by the guild's, of a house as its head.
+static func _doer(v: Voice, e: HistoryEvent) -> String:
+	var person := GameState.get_person(e.subject_person_id)
+	var who := _who(v, person, e.subject_org_id)
+	if person == null:
+		return who
+	var seat := String(e.payload.get("seat", ""))
+	for t in person.role_history:
+		# Whoever died of it had the seat until that very season.
+		if t.start_tick > e.tick or t.end_tick >= 0 and t.end_tick < e.tick:
+			continue
+		var org := GameState.get_organization(t.org_id)
+		if org == null or t.title == "":
+			continue
+		if org.kind == Organization.OrgKind.POLITICAL_SYSTEM and seat == "ruler" \
+				or org.kind == Organization.OrgKind.HOUSE and seat == "head":
+			return t.title + who
+		if seat == "body" and org.kind != Organization.OrgKind.HOUSE and org.kind != Organization.OrgKind.POLITICAL_SYSTEM:
+			return "%sの%s%s" % [_org(v, org.org_id), t.title, who]
+	return who
+
+
+static func _names(v: Voice, deaths: Array[HistoryEvent]) -> String:
+	if deaths.size() > 2:
+		return "%d人" % deaths.size()
+	return "と".join(deaths.map(func(e: HistoryEvent) -> String:
+		return _who(v, GameState.get_person(e.subject_person_id), e.subject_org_id)))
+
+
+## One beast, as far as this age knew it: how long it had been there, what it took and
+## who ended it, or that nobody did.
+static func _beast(v: Voice, here: Array[HistoryEvent], nth: int) -> String:
+	var last: HistoryEvent = here.back()
+	var facts := last.payload
+	var since := int(facts.get("beast_since", last.tick))
+	var place := _place(facts.get("settlement_id", ""))
+	var words := {"place": place, "short": ChronicleText.beast_short(String(facts["beast"])), "since": ChronicleText.year(since),
+		"n": _years(since, last.tick)}
+	if not DeedTales.is_slaying(last):
+		return _beast_abroad(v, here, words, since)
+	var taken := DeedTales.toll(DeedTales.before(last))
+	var villages: Array[String] = taken["villages"]
+	var fallen: Array[HistoryEvent] = taken["fallen"]
+	words["before"] = ""
+	if not villages.is_empty():
+		words["before"] = DeedTales.villages_of(villages) + ("が滅び、" if not fallen.is_empty() else "が滅んでいた")
+	if not fallen.is_empty():
+		words["before"] += "%sが命を落としていた" % _names(v, fallen)
+	var out := ""
+	if int(words["n"]) < 3:
+		out = "{year}、{doer}が{place}の{short}を討ち取った。"
+	else:
+		var shapes: Array[String] = ["{n}年のあいだ{place}を脅かしてきた{short}が、{year}、{doer}の手で討たれた。",
+			"{year}、{doer}が{place}の{short}を討ち取り、{since}から続いた災いを終わらせた。",
+			"{since}から{place}に出ていた{short}を、{year}、{doer}がついに仕留めた。"]
+		out = shapes[(ChronicleText.variant(shapes.size(), 0, &"era", "beast") + v.index + nth) % shapes.size()]
+	words["year"] = _year(v, last.tick)
+	words["doer"] = _doer(v, last)
+	if words["before"] != "":
+		out += "それまでに、{before}。"
+	var doer := GameState.get_person(last.subject_person_id)
+	var lost := GameState.get_person(StringName(facts.get("avenged", "")))
+	if doer != null and lost != null:
+		out += "%sにとっては、%s%sの仇であった。" % [doer.given_name, ChronicleText.kin(lost, doer), lost.given_name]
+	if DeedTales.is_death(last):
+		out += "討った%sも、その戦いから戻らなかった。" % (doer.given_name if doer != null else "者")
+	return out.format(words)
+
+
+static func _beast_abroad(v: Voice, here: Array[HistoryEvent], words: Dictionary, since: int) -> String:
+	var taken := DeedTales.toll(here)
+	var out := "{since}、{place}に{short}が現れた。" if since >= v.from else "{since}から{place}に出る{short}は、この時代も野を離れなかった。"
+	if since >= v.from:
+		v.year = ChronicleText.year_of(since)
+	var toll: Array[String] = []
+	if not (taken["villages"] as Array).is_empty():
+		toll.append("%sが滅ぼされ" % DeedTales.villages_of(taken["villages"]))
+	if not (taken["fallen"] as Array).is_empty():
+		toll.append("挑んだ%sは戻らず" % (_doer(v, taken["fallen"][0]) if (taken["fallen"] as Array).size() == 1
+			else _names(v, taken["fallen"])))
+	return (out + "、".join(toll) + ("、討つ者のないままこの時代は終わる。" if v.complete else "、いまも討たれていない。")).format(words)
+
+
+static func _building(v: Voice, e: HistoryEvent) -> String:
+	var thing := String(e.payload.get("thing", ""))
+	var words := {"year": _year(v, e.tick), "place": _place(e.payload.get("settlement_id", "")), "what": e.payload.get("landmark", ""),
+		"doer": _doer(v, e), "raised": DeedTales.RAISED.get(thing, "築い"), "stood": DeedTales.STOOD_UP.get(thing, "築かれ")}
+	return _turn(v, ["{year}、{doer}が{place}に{what}を{raised}た。", "{year}、{place}に{what}が{stood}た。{doer}の仕事である。",
+		"{place}に{what}が{stood}たのは{year}である。{raised}たのは{doer}であった。"], "build").format(words)
+
+
+static func _in_hunger(v: Voice, told: Array[HistoryEvent], opened: int, shut: int) -> String:
+	var out := ""
+	for i in told.size():
+		var e := told[i]
+		var words := {"trouble": DeedTales.trouble(e), "place": _place(e.payload.get("settlement_id", "")), "doer": _doer(v, e),
+			"year": _year(v, e.tick)}
+		var against := i > 0 and e.tick - told[0].tick <= SIDE_BY_SIDE
+		if String(e.payload["kind"]) == "open":
+			out += ("だが{year}、{trouble}の{place}では、{doer}が民に倉を開いた。" if against
+				else _turn(v, ["{year}、{trouble}に苦しむ{place}の民に、{doer}が自らの倉を開いた。",
+					"{year}、{doer}は{trouble}の{place}で倉の穀を民に分け与えた。"], "open")).format(words)
+		else:
+			out += ("いっぽう{year}、同じように飢えた{place}では、{doer}が穀を買い占めて値を吊り上げた。" if against
+				else "{year}、{doer}は{trouble}の{place}で穀を買い占め、値を吊り上げた。").format(words)
+	if opened + shut >= 4:
+		out += "飢えに倉を開いた領主はこの時代に%d人、閉ざした領主は%d人を数える。" % [opened, shut] if opened > 0 and shut > 0 \
+			else "飢えに倉を%sた領主は、この時代に%d人を数える。" % ["開い" if opened > 0 else "閉ざし", opened + shut]
+	return out
+
+
+static func _in_plague(v: Voice, told: Array[HistoryEvent], _stayed: int, _fled: int) -> String:
+	var out := ""
+	for i in told.size():
+		var e := told[i]
+		var words := {"place": ("都の" if bool(e.payload.get("capital", false)) else "") + _place(e.payload.get("settlement_id", "")),
+			"doer": _doer(v, e), "year": _year(v, e.tick)}
+		var lead := "" if i == 0 else ("いっぽう" if String(e.payload["kind"]) == "flee" else "だが")
+		if String(e.payload["kind"]) == "flee":
+			out += (lead + "{year}、{doer}は疫病の{place}を捨てて逃れた。").format(words)
+		elif DeedTales.is_death(e):
+			out += (lead + "{year}、{doer}は疫病の{place}に留まり、病む民のもとで命を落とした。").format(words)
+		else:
+			out += (lead + "{year}、{doer}は疫病の{place}を離れず、病む民とともにあった。").format(words)
+	return out
+
+
 # ====================================================== thought, prayer, renown
 
 static func _thoughts(out: Array[Dictionary], v: Voice) -> void:
@@ -1268,7 +1499,7 @@ static func _say_land(v: Voice) -> String:
 		out = "この時代に主を替えた土地は、%sである。" % "、".join(changed)
 	elif v.complete:
 		out = "この時代、領主の替わった土地は一つもなかった。"
-	return out + _people(v)
+	return out + _people(v) + _roads(v)
 
 
 ## 「グナ川（オデズ家からミダ家へ）」, or "" for a place that stayed with whom it was.
@@ -1319,6 +1550,40 @@ static func _people(v: Voice) -> String:
 	if change <= 0.9:
 		return "世の民は{a}人から{b}人へ減った。".format(words)
 	return ""
+
+
+## What went along the roads: thinned by a war, stopped, or going again. Only what the
+## annals show; which town was cut off, and for how long, nobody wrote down.
+static func _roads(v: Voice) -> String:
+	if not v.complete:
+		return ""
+	var facts := Timeline.facts()
+	for war_id: String in facts["war_order"]:
+		var war: Dictionary = facts["wars"][war_id]
+		if int(war["start"]) < v.from or int(war["start"]) >= v.until:
+			continue
+		var was := _count_at(war["start"], Annals.TRADE)
+		var least := was
+		for row: Array in GameState.world.annals:
+			if int(row[Annals.TICK]) > int(war["start"]) and int(row[Annals.TICK]) < v.until \
+					and (int(war["end"]) < 0 or int(row[Annals.TICK]) <= int(war["end"]) + Annals.FIRST_STRIDE):
+				least = minf(least, row[Annals.TRADE])
+		if was >= BUSY_ROADS and least <= was * 0.8:
+			return "戦のあいだ、街道を行く荷は%sに細った。" % ("ほとんど跡形もないまで" if least < was * 0.1
+				else "およそ%d割" % clampi(roundi(least / was * 10.0), 1, 8))
+	var at_first := _count_at(v.from, Annals.TRADE)
+	var at_last := _count_at(v.until, Annals.TRADE)
+	if at_first >= BUSY_ROADS and at_last < 1.0:
+		return "街道を行く荷は、この時代のうちにほとんど絶えた。"
+	if at_first >= 0.0 and at_first < 1.0 and at_last >= BUSY_ROADS and _went_before(v.from):
+		return "細りきっていた荷が、ふたたび街道を行き交うようになった。"
+	return ""
+
+
+## Whether the roads had ever been busy before a season.
+static func _went_before(tick: int) -> bool:
+	return GameState.world.annals.any(func(row: Array) -> bool:
+		return int(row[Annals.TICK]) < tick and float(row[Annals.TRADE]) >= BUSY_ROADS)
 
 
 ## To two figures: nobody counted heads.
@@ -1400,6 +1665,8 @@ static func brief(e: HistoryEvent) -> String:
 			return "%s%sが生まれる" % [lead, here]
 		"great":
 			return "%s、「%s」と称えられる" % [_brief_person(e.subject_person_id), p.get("title", "")]
+		"deed":
+			return DeedTales.brief(e)
 		"calamity":
 			var def := ContentRegistry.get_disaster(StringName(p.get("definition_id", "")))
 			if def == null:

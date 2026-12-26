@@ -12,6 +12,7 @@ func run() -> void:
 	_check_the_binding(book)
 	_check_the_text(book)
 	_check_the_houses(book)
+	_check_the_reigns(book)
 	_check_frames(book)
 	check_eq(_state(), before, "writing the book should change nothing in the world")
 	_check_a_section_of_ones_own()
@@ -42,7 +43,7 @@ func _check_the_binding(book: WorldBook) -> void:
 	for i in 8:
 		check(String(titles[i + 1]).begins_with("第%d章　" % (i + 1)), "then the ages in order: %s" % titles[i + 1])
 		check(String(titles[i + 1]).ends_with(EraBook.title_of(i)), "by their names")
-	var order := ["列伝", "諸家の系譜", "国々の系譜", "地誌", "因縁の記", "神の記録", "奥付"]
+	var order := ["列伝", "歴代の治世", "諸家の系譜", "国々の系譜", "地誌", "因縁の記", "神の記録", "奥付"]
 	var last := 0
 	for title: String in order:
 		check(titles.has(title), "it has %s" % title)
@@ -172,6 +173,34 @@ func _check_the_houses(book: WorldBook) -> void:
 	house.founding_tick = 0
 	WorldBook._branch_lines(lines, house, {}, WorldBook.DEEPEST + 1, above)
 	check(lines[0].contains("子家（親家の分家）"), "a deep branch says whose it is: %s" % lines[0])
+
+
+## Every reign there has been, in the order they came, each with its years and how it
+## ended; and nobody who only ruled a house.
+func _check_the_reigns(book: WorldBook) -> void:
+	var text := WorldBook.text_of(book.sections[_titles(book).find("歴代の治世")])
+	var reigns := 0
+	for state in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM, false):
+		var roll := GameState.leader_roll(state.org_id)
+		var at := text.find("◆ %s" % state.formal_name())
+		check(at >= 0 or roll.is_empty(), "%s has a roll" % state.formal_name())
+		for i in roll.size():
+			reigns += 1
+			var t: RoleTenure = roll[i]["tenure"]
+			var next := text.find("第%d代　" % (i + 1), at)
+			check(next > at, "number %d comes after the one before" % (i + 1))
+			at = next
+			var entry := text.substr(at).get_slice("\n\n", 0)
+			check(entry.contains((roll[i]["person"] as NotableIndividual).given_name), "by name: %s" % entry)
+			check(entry.contains("〜%s" % (ChronicleText.year(t.end_tick) if t.end_tick >= 0 else "いま")), "with the years: %s" % entry)
+			check(entry.split("\n").size() == 2 and entry.length() <= 130, "in a line or two (%d): %s" % [entry.length(), entry])
+			if t.end_tick < 0:
+				check(entry.contains("いまも座に") or entry.contains("日が浅い"), "whoever has it still has it: %s" % entry)
+				continue
+			var ended := HistoryLog.find_event(t.end_event_id)
+			check_eq(entry.contains("座を失った") or entry.contains("座を追われた") or entry.contains("座を譲った"),
+				ended.event_type != HistoryEvent.EventType.DEATH, "how it ended: %s" % entry)
+	check_eq(text.count("\n第"), reigns, "and no more than there were")
 
 
 func _check_the_gods_ledger() -> void:

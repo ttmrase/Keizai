@@ -16,6 +16,10 @@ const SLIGHT_GAP := 5 * SimConfig.TICKS_PER_YEAR
 const FEW := 3
 const PAUSE_KEY := "pause_for_watched"
 const RULERS_KEY := "pause_for_rulers"
+## The fastest the clock can run and still stop for a ruler nobody is following. Two
+## seasons a second bring one in about half a minute; the step above that, every
+## quarter of one, which is no longer watching a world but closing cards.
+const RULERS_UP_TO := 2.0
 
 
 ## Whether the clock is to stop for the end of the merely watched. Off until the
@@ -28,15 +32,26 @@ static func set_pauses(on: bool) -> void:
 	UiSettings.set_value(PAUSE_KEY, on)
 
 
-## Whether the clock stops for a ruler who dies in the seat. It does until the
-## reader has had enough of that: then the news bar tells it, and the card opens
-## from there. A ruler who falls comes with the rupture that brought it about.
+## Whether the clock, as fast as it is running now, stops for a ruler whose time ends.
+## Until the reader says otherwise it does at the slower speeds; at the fastest the
+## news bar tells it, and the card opens from there. Once they have chosen always or
+## never, that holds at every speed. A ruler who falls comes with the rupture that
+## brought it about.
 static func pauses_for_rulers() -> bool:
-	return bool(UiSettings.get_value(RULERS_KEY, true))
+	var chosen: Variant = rulers_choice()
+	return chosen if chosen is bool else SimClock.time_scale <= RULERS_UP_TO
 
 
-static func set_pauses_for_rulers(on: bool) -> void:
-	UiSettings.set_value(RULERS_KEY, on)
+## What the reader has asked for: true (always), false (never), or null while it is left
+## to the speed.
+static func rulers_choice() -> Variant:
+	var chosen: Variant = UiSettings.get_value(RULERS_KEY, "")
+	return chosen if chosen is bool else null
+
+
+## Takes what `rulers_choice` gives.
+static func set_pauses_for_rulers(choice: Variant) -> void:
+	UiSettings.set_value(RULERS_KEY, choice)
 
 
 # ================================================================== the news
@@ -145,6 +160,8 @@ static func mark(e: HistoryEvent, item: Dictionary, told: Dictionary = {}) -> Di
 		return item
 	var id: StringName = about["id"]
 	var near: bool = about["near"]
+	if e.event_type == HistoryEvent.EventType.DEED:
+		_of_theirs(e, item)
 	if int(item["weight"]) == NewsFeed.Weight.NONE:
 		item = _raised(e, id)
 		if int(item["weight"]) == NewsFeed.Weight.NONE:
@@ -157,6 +174,30 @@ static func mark(e: HistoryEvent, item: Dictionary, told: Dictionary = {}) -> Di
 	item["watched"] = id
 	item["slight"] = not near
 	return item
+
+
+## A deed, told as news of those it is about: whether it is to their credit or not is
+## what whoever follows them asks first. What was done is in the line under it, and the
+## article it leads to has what came before.
+static func _of_theirs(e: HistoryEvent, item: Dictionary) -> void:
+	var look := Glyph.deed_look(e.payload)
+	item["glyph"] = look["glyph"]
+	item["colour"] = look["colour"]
+	item["tab"] = "chronicle"
+	item["label"] = deed_label(e.payload)
+
+
+static func deed_label(payload: Dictionary) -> String:
+	match String(payload.get("kind", "")):
+		"hunt":
+			return "武勲" if String(payload.get("outcome", "")) != "fell" else "魔物に倒れる"
+		"harm":
+			return "領地の災い"
+		"open", "stay":
+			return "善行"
+		"hoard", "flee":
+			return "悪評"
+	return "事績"
 
 
 ## The quiet entries of the record that are news of somebody watched.

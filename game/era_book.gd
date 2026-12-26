@@ -33,7 +33,7 @@ const MAX_MOMENTS := 6
 ## What a half-century holds, by the sort of thing it is. See _sort_of.
 const SORTS: Array[String] = ["war", "peace_made", "battle", "refounded", "seceded", "overturned", "incident",
 	"quarrel", "branch", "house_end", "rising", "hereditary", "born", "adopted", "suppressed", "faith",
-	"body", "great", "calamity", "crowned"]
+	"body", "great", "calamity", "deed", "crowned"]
 
 const _DEAD_OF := {"plague": "plague", "famine": "drought", "monsters": "monster_incursion"}
 
@@ -215,6 +215,8 @@ static func _sort_of(e: HistoryEvent) -> String:
 			return "great"
 		HistoryEvent.EventType.DISASTER_OCCURRED:
 			return "calamity"
+		HistoryEvent.EventType.DEED:
+			return "deed"
 	return ""
 
 
@@ -317,6 +319,9 @@ static func _moments(age: Dictionary, namesake: StringName) -> Array[HistoryEven
 				weighed.append([weight, e])
 	weighed.sort_custom(func(a: Array, b: Array) -> bool:
 		return a[0] > b[0] if a[0] != b[0] else ChroniclePage._before(a[1], b[1]))
+	# One deed has a place among them; more only where nothing else is left to fill it.
+	var more: Array = weighed.filter(func(entry: Array) -> bool: return entry[1].event_type == HistoryEvent.EventType.DEED).slice(1)
+	weighed = weighed.filter(func(entry: Array) -> bool: return not more.has(entry)) + more
 	var out: Array[HistoryEvent] = []
 	var told := {}
 	for entry: Array in weighed:
@@ -341,6 +346,8 @@ static func _moments(age: Dictionary, namesake: StringName) -> Array[HistoryEven
 static func weight_of(e: HistoryEvent, sort: String) -> int:
 	if e.description.is_empty():
 		return 0
+	if sort == "deed":
+		return DeedTales.weight(e)
 	var out := 0
 	match int(NewsFeed.classify(e)["weight"]):
 		NewsFeed.Weight.MAJOR:
@@ -434,6 +441,15 @@ static func _named(index: int) -> Array:
 	for offer: Array in offers:
 		if float(offer[0]) < 60.0 and _shape_of(offer[1]) == before:
 			offer[0] = float(offer[0]) - 10.0
+	# And the more ages have been called after whoever sat on the throne, the less it
+	# says to call this one so, if anybody did a thing in it that has a name.
+	if offers.any(_is_a_deed):
+		var sat := 0
+		for i in index:
+			sat += 1 if _titles[i][1] == "peace" else 0
+		for offer: Array in offers:
+			if offer[2] == "peace":
+				offer[0] = float(offer[0]) - minf(16.0, sat * 4.0)
 	offers.sort_custom(func(a: Array, b: Array) -> bool:
 		return a[0] > b[0] if a[0] != b[0] else String(a[1]) < String(b[1]))
 	var used := {}
@@ -449,9 +465,14 @@ static func _named(index: int) -> Array:
 		offers[0][3] if offers[0].size() > 3 else &""]
 
 
+static func _is_a_deed(offer: Array) -> bool:
+	var e := HistoryLog.find_event(offer[3]) if offer.size() > 3 else null
+	return e != null and e.event_type == HistoryEvent.EventType.DEED
+
+
 ## The words a title is made with, whoever it names.
 static func _shape_of(title: String) -> String:
-	for words: String in ["治世", "の世", "の乱の時代", "排斥事件の時代", "暗殺事件の時代", "の終わり", "の芽吹き", "の興り"]:
+	for words: String in ["の討たれた頃", "の架かった頃", "の築かれた頃", "の建った頃", "治世", "の世", "の乱の時代", "排斥事件の時代", "暗殺事件の時代", "の終わり", "の芽吹き", "の興り"]:
 		if title.ends_with(words):
 			return words
 	return title
@@ -515,6 +536,8 @@ static func _offers(index: int) -> Array:
 					"mineral_strike": "大鉱脈の時代"}.get(String(def.definition_id), "%sの時代" % def.display_name),
 				"bounty" if def.is_benevolent else String(def.definition_id), e.event_id])
 	_name_after_rulers(out, from, until)
+	if complete:
+		_name_after_deeds(out, age)
 	if index == 0:
 		out.append([45, "建国の時代", "dawn"])
 	var calm: Array[String] = ["凪の時代", "泰平の世", "静かな半世紀", "穏やかな半世紀"]
@@ -532,6 +555,32 @@ static func _name_after_thoughts(out: Array, age: Dictionary, until: int) -> voi
 			# The first anybody ever wrote is an age's work; the fifth is one more.
 			var d := Doctrines.get_doctrine(StringName(e.payload.get("doctrine_id", "")))
 			out.append([36 if d != null and d.derivation == "root" else 31, "%sの芽吹き" % _doctrine_name(e), "thought", e.event_id])
+
+
+## An otherwise quiet age is remembered by what somebody built in it, or by a beast:
+## the one that was ended after a generation of it, or the one nobody could end. Better
+## than one more long reign, and less than anything that shook the country.
+static func _name_after_deeds(out: Array, age: Dictionary) -> void:
+	var beasts := {}                 # the last entry of each beast -> its toll in this age
+	for e: HistoryEvent in age["deed"]:
+		if e.payload.has("landmark"):
+			out.append([37, "%sの%sた頃" % [e.payload["landmark"], DeedTales.STOOD_UP.get(String(e.payload.get("thing", "")), "築かれ")],
+				"bounty", e.event_id])
+		if not DeedTales.is_of_a_beast(e):
+			continue
+		var lost := 1 if e.payload.has("village") or DeedTales.is_death(e) else 0
+		for other: HistoryEvent in beasts.keys():
+			if DeedTales.is_same_beast(other, e):
+				lost += int(beasts[other])
+				beasts.erase(other)
+		beasts[e] = lost
+	for e: HistoryEvent in beasts:
+		if DeedTales.is_slaying(e):
+			var years := EraTale._years(int(e.payload.get("beast_since", e.tick)), e.tick)
+			if years >= DeedTales.LONG and DeedTales.worth_of_ending(e) >= 22.0:
+				out.append([32, "%sの討たれた頃" % e.payload["beast"], "monster_incursion", e.event_id])
+		elif int(beasts[e]) >= 3:
+			out.append([31, "%sの時代" % e.payload["beast"], "monster_incursion", e.event_id])
 
 
 ## A long reign is an age by itself, and so is one family's hold on the crown.

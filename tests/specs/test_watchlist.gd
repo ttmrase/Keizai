@@ -20,6 +20,7 @@ func run() -> void:
 	_saved_with_its_world()
 	_an_old_save_has_nobody()
 	_whose_news_it_is()
+	_a_deed_of_theirs()
 	_the_world_does_not_know()
 	_no_flood()
 	_what_it_says_of_them()
@@ -183,6 +184,60 @@ func _whose_news_it_is() -> void:
 		"house": String(house.org_id)}, house.org_id, Watchlist.entries[0]["id"]), {"weight": NewsFeed.Weight.NONE})
 	check_eq(int(told["weight"]), NewsFeed.Weight.NOTABLE, "an appointment nobody else hears of becomes a headline")
 	check(told.has("watched"), "with the eye on it")
+
+
+## Three answers, the one that holds is lit, and going by the speed can be gone back to.
+func _when_a_ruler_dies(book: WatchSheet) -> void:
+	var was: Variant = Watching.rulers_choice()
+	for entry: Array in [WatchSheet.RULERS[1], WatchSheet.RULERS[2], WatchSheet.RULERS[0]]:
+		var chips := book.find_children("*", "Button", true, false).filter(func(b: Button) -> bool:
+			return WatchSheet.RULERS.any(func(one: Array) -> bool: return one[1] == b.text))
+		check_eq(chips.size(), 3, "there are three answers")
+		for chip: Button in chips:
+			if chip.text == entry[1]:
+				chip.button_pressed = not chip.button_pressed
+				chip.pressed.emit()
+		check_eq(Watching.rulers_choice(), entry[0], "%s is what was asked for" % entry[1])
+		for chip: Button in chips:
+			check_eq(chip.button_pressed, chip.text == entry[1], "and is the one that is lit")
+		check(book.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == entry[2]), "with what it means")
+	Watching.set_pauses_for_rulers(was)
+
+
+## A deed of theirs is told as theirs: to their credit or not, with whoever did it, and
+## leading to its article. Of a stranger it is told as it ever was.
+func _a_deed_of_theirs() -> void:
+	SimTestHarness.fresh_world(SEED)
+	const T := HistoryEvent.EventType
+	var house := _nobles()[0]
+	var head := GameState.get_current_leader(house.org_id)
+	var town: StringName = _ruled_by(house)[0]
+	for told: Array in [["hunt", "slain", "武勲"], ["hunt", "fell", "魔物に倒れる"], ["open", "", "善行"], ["stay", "", "善行"],
+			["hoard", "", "悪評"], ["flee", "", "悪評"], ["build", "", "事績"], ["harm", "", "領地の災い"]]:
+		var doer: StringName = head.person_id if told[0] != "harm" else &""
+		var e := _event(T.DEED, {"kind": told[0], "outcome": told[1], "settlement_id": String(town), "thing": "bridge"},
+			house.org_id, doer)
+		Watchlist.forget()
+		var plain := Watching.mark(e, NewsFeed.classify(e))
+		check(not plain.has("watched") and plain["label"] == Glyph.deed_look(e.payload)["label"], "a stranger's deed is what it was")
+		for id: StringName in [house.org_id, head.person_id] if doer != &"" else [house.org_id]:
+			Watchlist.forget()
+			Watchlist.watch(id)
+			var item := Watching.mark(e, NewsFeed.classify(e))
+			check_eq(item.get("watched"), id, "%s is news of theirs" % told[0])
+			check_eq(item["label"], told[2], "and is called what it is to them")
+			check_eq(item["glyph"], Glyph.deed_look(e.payload)["glyph"], "under its own mark")
+			check_eq(NewsFeed.face_of(item), doer, "with whoever did it")
+			var focus := NewsFeed.focus_of(item)
+			check(focus["tab"] == "chronicle" and focus["event"] == e.event_id, "and leads to its article: %s" % focus)
+			check(not bool(item["slight"]), "it is no cousin's wedding")
+	# Somebody avenged, though it was not they who did it.
+	var other := GameState.get_current_leader(_nobles()[1].org_id)
+	Watchlist.forget()
+	Watchlist.watch(head.person_id)
+	check_eq(Watching.whose(_event(T.DEED, {"kind": "hunt", "outcome": "slain", "avenged": String(head.person_id)},
+		other.house_org_id, other.person_id)).get("id"), head.person_id, "to be avenged is news as well")
+	Watchlist.forget()
 
 
 ## The same seasons with a list and without: the same world, down to the last bit,
@@ -424,6 +479,8 @@ func _in_the_shell() -> void:
 			book.show_page(page["id"])
 			await _frames(2)
 			check_gt(float(book.get_child_count()), 0.0, "%s should have something on it" % page["label"])
+			if page["id"] == &"watched":
+				_when_a_ruler_dies(book)
 		shell.go_back()
 		await _wait(0.3)
 	shell.queue_free()

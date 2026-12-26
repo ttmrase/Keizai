@@ -42,8 +42,10 @@ static func due(e: HistoryEvent) -> Dictionary:
 		HistoryEvent.EventType.DEATH:
 			var reign := _reign_ended_by(e, GameState.get_person(e.subject_person_id))
 			if not reign.is_empty():
-				reign["pauses"] = Watching.pauses_for_rulers() \
-					or (Watching.pauses() and Watchlist.is_watched(e.subject_person_id))
+				# One who is murdered or put to death comes with a rupture that stops the
+				# clock whatever the reader has asked for, and belongs on its card.
+				reign["pauses"] = _stops_for(e.subject_person_id) or bool(e.payload.get("assassinated", false)) \
+					or bool(e.payload.get("executed", false))
 				return reign
 			var great := Greatness.is_great(e.subject_person_id)
 			if great or Watchlist.is_watched(e.subject_person_id):
@@ -51,7 +53,12 @@ static func due(e: HistoryEvent) -> Dictionary:
 		HistoryEvent.EventType.SUCCESSION:
 			var org := GameState.get_organization(e.subject_org_id)
 			if org != null and org.kind == Organization.OrgKind.POLITICAL_SYSTEM:
-				return _reign_ended_by(e, GameState.get_person(StringName(e.payload.get("previous_leader_id", ""))))
+				# Somebody who stands aside has not been thrown out: it is no rupture, and
+				# the seat passes as quietly as by a death.
+				var reign := _reign_ended_by(e, GameState.get_person(StringName(e.payload.get("previous_leader_id", ""))))
+				if not reign.is_empty():
+					reign["pauses"] = _stops_for(reign["subject"])
+				return reign
 		HistoryEvent.EventType.POWER_TRANSFER:
 			if bool(e.payload.get("regime_change", false)):
 				return _reign_ended_by(e, LifeIndex.last_head(e.subject_org_id))
@@ -67,6 +74,11 @@ static func due(e: HistoryEvent) -> Dictionary:
 					return _entry(HOUSE, e, org.org_id, &"", grand or org.is_noble(),
 						grand or (Watchlist.is_watched(org.org_id) and Watching.pauses()))
 	return {}
+
+
+static func _stops_for(ruler: StringName) -> bool:
+	return Watching.pauses_for_rulers() or Watchlist.is_watched(ruler) \
+		and (Watching.pauses() or Watching.rulers_choice() != false)
 
 
 ## A house of the first day, or one that gave a state its head.
@@ -88,7 +100,7 @@ static func _reign_ended_by(e: HistoryEvent, ruler: NotableIndividual) -> Dictio
 ## in the news bar, and can open it from there: to cover the screen for a family
 ## they never looked at would cost them years of the world while they read.
 static func takes_the_screen(farewell: Dictionary) -> bool:
-	return bool(farewell["pauses"]) or bool(farewell["fell"]) or Watchlist.is_watched(farewell["subject"])
+	return bool(farewell["pauses"]) or Watchlist.is_watched(farewell["subject"])
 
 
 static func _entry(kind: StringName, e: HistoryEvent, subject: StringName, org: StringName,
@@ -218,17 +230,33 @@ static func line_of(farewell: Dictionary) -> Dictionary:
 			var t := _tenure_of(farewell)
 			var state := GameState.get_organization(farewell["org"])
 			var p := GameState.get_person(subject)
-			var over := "" if p.death_event_id == farewell["event"] else "　座を失う"
+			var over := "　享年%d%s" % [p.age_years(farewell["tick"]), _how_in_a_word(p)] \
+				if p.death_event_id == farewell["event"] else "　座を失う"
 			return {"title": "%s%s" % [_seat_title(t, state), ChronicleText.named(p, _house_of(p, t))],
-				"text": "%s%s" % [_reigned(t), over if over != "" else "　享年%d" % p.age_years(farewell["tick"])],
+				"text": _reigned(t) + over,
 				"colour": Palette.POLITY}
 		PERSON:
 			var p := GameState.get_person(subject)
-			return {"title": ChronicleText.named(p), "text": "享年%d" % p.age_years(farewell["tick"]),
+			return {"title": ChronicleText.named(p), "text": "享年%d%s" % [p.age_years(farewell["tick"]), _how_in_a_word(p)],
 				"colour": Palette.ACCENT if farewell["marked"] else Watching.COLOUR}
 	var house := GameState.get_organization(subject)
 	return {"title": house.formal_name(), "text": "%d年の家" % _years(house.founding_tick, house.dissolved_tick),
 		"colour": Palette.HOUSE}
+
+
+static func _how_in_a_word(p: NotableIndividual) -> String:
+	var how := DeedTales.end_in_a_word(p)
+	return "　" + how if how != "" else ""
+
+
+## What they did that is remembered, and if it was what killed them, how.
+static func _own_doing(p: NotableIndividual, facts: Array, died: bool) -> void:
+	var end := DeedTales.end_of(p) if died else ""
+	if end != "":
+		facts.append(["最期", end])
+	var deed := DeedTales.remembered(p)
+	if not deed.is_empty():
+		facts.append(deed)
 
 
 # ------------------------------------------------------------------- 治世の総評
@@ -243,7 +271,7 @@ static func _read_reign(farewell: Dictionary, e: HistoryEvent, out: Dictionary) 
 	out["glyph"] = &"crown"
 	out["title"] = ChronicleText.named(p, _house_of(p, t))
 	out["epithet"] = Biography.epithet_of(p.person_id)
-	out["span"] = "%s　%s第%d代%s　%s" % [ChronicleText.year_label(ChronicleText.year_of(e.tick)), state.formal_name(),
+	out["span"] = "%s　%s第%d代%s\n%s" % [ChronicleText.year_label(ChronicleText.year_of(e.tick)), state.formal_name(),
 		_place_in_roll(state, t), t.title, _reigned(t)]
 	out["face"] = p.person_id
 	# Not age_years, which for the dead is always the age they died at: whoever lost
@@ -253,9 +281,10 @@ static func _read_reign(farewell: Dictionary, e: HistoryEvent, out: Dictionary) 
 	out["focus"] = {"tab": "lineage", "person": p.person_id}
 	var told := _reign_facts(state, t)
 	out["word"] = _reign_word(told, _years(t.start_tick, t.end_tick), e)
-	out["facts"] = told["rows"]
 	if not died:
-		(out["facts"] as Array).push_front(["終わり", _how_it_fell(e, state)])
+		out["facts"].append(["終わり", _how_it_fell(e, state)])
+	_own_doing(p, out["facts"], died)
+	(out["facts"] as Array).append_array(told["rows"])
 	var next := _who_followed(state, t)
 	if not next.is_empty():
 		var heir: NotableIndividual = next["person"]
@@ -305,10 +334,12 @@ static func _how_it_fell(e: HistoryEvent, state: Organization) -> String:
 
 
 ## What the world was when a reign began and when it ended, and what happened in
-## between: {rows: [[label, words]], and the counts `_reign_word` goes by}.
+## between: {rows: [[label, words]], and the counts `_reign_word` goes by}. `quarrel`
+## is the last that brought down somebody from the very top, if any did.
 static func _reign_facts(state: Organization, t: RoleTenure) -> Dictionary:
 	var rows: Array = []
-	var out := {"rows": rows, "people": 1.0, "war_years": 0, "wars": 0, "quarrels": 0, "ruptures": 0}
+	var out := {"rows": rows, "people": 1.0, "war_years": 0, "wars": 0, "quarrels": 0, "ruptures": 0, "villages": 0,
+		"beasts": 0, "fallen": 0, "war": "", "quarrel": ""}
 	var before := _annal_at(t.start_tick)
 	var after := _annal_at(t.end_tick)
 	if not before.is_empty() and not after.is_empty() and before != after:
@@ -318,10 +349,9 @@ static func _reign_facts(state: Organization, t: RoleTenure) -> Dictionary:
 			else "%s人から%s人へ（%s）" % [count_words(before[Annals.POPULATION]),
 				count_words(after[Annals.POPULATION]), _change(out["people"])]])
 		rows.append(["世の富", _change(float(after[Annals.WEALTH]) / maxf(1.0, float(before[Annals.WEALTH])))])
-	var lands_before := lands_of(state.org_id, t.start_tick, true)
-	var lands_after := lands_of(state.org_id, t.end_tick, false)
-	if lands_before != lands_after:
-		rows.append(["国の地", "%d地方から%d地方へ" % [lands_before, lands_after]])
+	var land := _land_under(state.org_id, t)
+	if land["before"] != land["after"]:
+		rows.append(["国の地", "%d地方から%d地方へ" % [land["before"], land["after"]]])
 	var wars: Array[String] = []
 	var facts := Timeline.facts()
 	for war_id: String in facts["war_order"]:
@@ -334,6 +364,7 @@ static func _reign_facts(state: Organization, t: RoleTenure) -> Dictionary:
 		out["war_years"] += _years(maxi(t.start_tick, war["start"]),
 			t.end_tick if int(war["end"]) < 0 else mini(t.end_tick, war["end"])) + 1
 	out["wars"] = wars.size()
+	out["war"] = wars[0] if not wars.is_empty() else ""
 	if not wars.is_empty():
 		rows.append(["戦", "・".join(wars.slice(0, 2)) + ("ほか、合わせて%d度" % wars.size() if wars.size() > 2 else "")])
 	var quarrels: Array[String] = []
@@ -345,6 +376,8 @@ static func _reign_facts(state: Organization, t: RoleTenure) -> Dictionary:
 		quarrels.append(String(e.event_id))
 		if named == "" or bool(e.payload.get("major", false)):
 			named = EventNames.of_event(e) if EventNames.of_event(e) != "" else named
+		if bool(e.payload.get("major", false)):
+			out["quarrel"] = EventNames.of_event(e)
 	out["quarrels"] = quarrels.size()
 	if not quarrels.is_empty():
 		rows.append(["政争", "%d度%s" % [quarrels.size(), "" if named == "" else
@@ -368,7 +401,42 @@ static func _reign_facts(state: Organization, t: RoleTenure) -> Dictionary:
 			struck.append(def.display_name)
 	if not struck.is_empty():
 		rows.append(["災い", "・".join(struck)])
+	_note_deeds(land, out)
 	return out
+
+
+## What people did in a reign, and what was done to them: things built, beasts killed
+## and those still out there when it ended, villages lost. By anybody in the land of
+## that state; what the ruler did by their own hand is said of them.
+static func _note_deeds(land: Dictionary, out: Dictionary) -> void:
+	var built: Array[String] = []
+	var slain: Array[String] = []
+	var lost: Array[String] = []
+	for e: HistoryEvent in land["deeds"]:
+		var place := DeedTales._place(e)
+		if e.payload.has("landmark"):
+			built.append("%s（%s）" % [e.payload["landmark"], place])
+		if DeedTales.is_slaying(e):
+			slain.append(String(e.payload["beast"]))
+		if DeedTales.is_of_a_beast(e) and DeedTales.is_death(e):
+			out["fallen"] += 1
+		if e.payload.has("village"):
+			lost.append("%sの%s" % [place, e.payload["village"]])
+	out["villages"] = lost.size()
+	out["beasts"] = slain.size()
+	var rows: Array = out["rows"]
+	if not built.is_empty():
+		rows.append(["普請", _some(built, 2, "か所")])
+	var abroad: Array[String] = land["abroad"]
+	var beasts: Array[String] = []
+	if not slain.is_empty():
+		beasts.append("%sが討たれた" % ("と".join(slain) if slain.size() <= 2 else "%d頭" % slain.size()))
+	if not abroad.is_empty():
+		beasts.append("%sが野に残った" % ("と".join(abroad) if abroad.size() <= 2 else "%sなど%d頭" % [abroad[0], abroad.size()]))
+	if not beasts.is_empty():
+		rows.append(["魔物", "。".join(beasts)])
+	if not lost.is_empty():
+		rows.append(["滅んだ村", _some(lost, 2, "村")])
 
 
 ## What a reign would be called for short. Only where it was something: how it ended
@@ -386,11 +454,14 @@ static func _reign_word(told: Dictionary, years: int, ending: HistoryEvent) -> S
 		return "痩せゆく世"
 	if int(told["quarrels"]) >= 3 and int(told["quarrels"]) * 10 >= years:
 		return "政争の世"
-	if float(told["people"]) >= 1.25:
+	if float(told["people"]) >= 1.25 and int(told["villages"]) < 3:
 		return "栄えの世"
 	if int(told["ruptures"]) > 0:
 		return "乱れた世"
-	if int(told["wars"]) == 0 and int(told["quarrels"]) == 0 and years >= 15:
+	if int(told["villages"]) >= 3 and int(told["villages"]) * 15 >= years:
+		return "魔物の世"
+	if int(told["wars"]) == 0 and int(told["quarrels"]) == 0 and int(told["villages"]) == 0 \
+			and int(told["beasts"]) <= 1 and int(told["fallen"]) == 0 and years >= 15:
 		return "静かな世"
 	return "長き世" if years >= 40 else ""
 
@@ -416,32 +487,64 @@ static func _annal_at(tick: int) -> Array:
 ## before the season's changes.
 static func lands_of(state_id: StringName, tick: int, settled: bool) -> int:
 	var owner: Dictionary[StringName, StringName] = {}
-	for e in HistoryLog.backbone:
+	for e in StateLand.changes():
 		if e.tick > tick or (e.tick == tick and not settled):
 			break
-		match e.event_type:
-			HistoryEvent.EventType.FOUNDING, HistoryEvent.EventType.SCHISM:
-				var born: Dictionary = e.payload.get("organization", {})
-				if String(born.get("kind", "")) != "POLITICAL_SYSTEM":
-					continue
-				for id: Variant in born.get("governs_settlement_ids", []):
-					owner[StringName(id)] = e.subject_org_id
-				for id: Variant in e.payload.get("seceded_settlements", []):
-					owner[StringName(id)] = e.subject_org_id
-			HistoryEvent.EventType.POWER_TRANSFER:
-				if e.payload.has("war_id"):
-					if not bool(e.payload.get("estate", false)):
-						for id: Variant in e.payload.get("settlement_ids", []):
-							owner[StringName(id)] = e.subject_org_id
-				elif String(e.payload.get("settlement_id", "")) != "":
-					owner[StringName(e.payload["settlement_id"])] = e.subject_org_id
-			HistoryEvent.EventType.DISSOLVED:
-				var heir := StringName(e.payload.get("succeeded_by", ""))
-				if heir != &"":
-					for id: StringName in owner:
-						if owner[id] == e.subject_org_id:
-							owner[id] = heir
+		StateLand.pass_on(owner, e)
 	return owner.values().count(state_id)
+
+
+## One walk through the record for all a reign card asks of the land: how many regions
+## answered to the state when it began and before the season it ended in, the deeds
+## done in those regions meanwhile, and the beasts still abroad in them at the end. A
+## state that fell had its land until that season, whoever had it by the close of it.
+static func _land_under(state_id: StringName, t: RoleTenure) -> Dictionary:
+	var out := {"before": 0, "after": 0, "deeds": [] as Array[HistoryEvent], "abroad": [] as Array[String]}
+	var began := HistoryLog.find_event(t.start_event_id)
+	var ended := HistoryLog.find_event(t.end_event_id)
+	var owner: Dictionary[StringName, StringName] = {}
+	var till_the_end: Dictionary[StringName, StringName] = {}
+	var abroad := {}         # place -> the last entry of the beast out there
+	var deeds := DeedTales.all()
+	var next := 0
+	var at_first := false
+	var at_last := false
+	var turns := StateLand.changes()
+	var i := 0
+	while i <= turns.size():
+		var tick := turns[i].tick if i < turns.size() else t.end_tick + 1
+		# A deed is the last thing in its season, or nearly: the land is as the season
+		# left it.
+		while next < deeds.size() and deeds[next].tick < tick:
+			var deed := deeds[next]
+			next += 1
+			if ended != null and DeedTales.comes_before(ended, deed):
+				break
+			var place := StringName(deed.payload.get("settlement_id", ""))
+			if deed.payload.has("beast"):
+				if DeedTales.is_slaying(deed):
+					abroad.erase(place)
+				else:
+					abroad[place] = deed
+			if owner.get(place, &"") == state_id and (began == null or DeedTales.comes_before(began, deed)):
+				out["deeds"].append(deed)
+		if tick > t.start_tick and not at_first:
+			at_first = true
+			out["before"] = owner.values().count(state_id)
+		if tick >= t.end_tick and not at_last:
+			at_last = true
+			till_the_end = owner.duplicate()
+			out["after"] = owner.values().count(state_id)
+		if tick > t.end_tick:
+			break
+		StateLand.pass_on(owner, turns[i])
+		i += 1
+	for place: StringName in GameState.world.settlements:
+		var last: HistoryEvent = abroad.get(place)
+		if last != null and till_the_end.get(place, &"") == state_id \
+				and t.end_tick - last.tick <= Deeds.BEAST_FORGOTTEN_YEARS * SimConfig.TICKS_PER_YEAR:
+			out["abroad"].append(String(last.payload["beast"]))
+	return out
 
 
 ## Who took a body's seat after a tenure ended: {person, tenure, house}, or {}.
@@ -486,6 +589,71 @@ static func return_of(ruler: NotableIndividual, t: RoleTenure) -> String:
 	return "%sが%d年ぶりに国の長に戻った。" % [GameState.get_organization(house).formal_name(), years]
 
 
+# ------------------------------------------------------------------- 歴代の治世
+
+## The section of the world's book that goes through every reign there has been, state
+## by state and head by head, a line or two for each off its card (see WorldBook).
+static func reign_roll(_world: WorldState) -> Dictionary:
+	var paragraphs: Array = []
+	for state in WorldBook._by_age(Organization.OrgKind.POLITICAL_SYSTEM):
+		var roll := GameState.leader_roll(state.org_id)
+		if roll.is_empty():
+			continue
+		# The chapters call it what it was called then, which may be another name.
+		var was := EraBook.state_name(state, state.founding_tick)
+		paragraphs.append({"head": state.formal_name() + ("（はじめ%s）" % was if was != state.display_name else "")})
+		for i in roll.size():
+			paragraphs.append(_in_the_roll.bind(state, roll, i))
+	return {"title": "歴代の治世", "subtitle": "国の長と、その世", "paragraphs": paragraphs}
+
+
+## 「第2代　君主ザザウス（先代の息子）　28〜49年／在位21年、静かな世。62歳で世を去った。」 The
+## family is named where the seat passes to another.
+static func _in_the_roll(state: Organization, roll: Array, at: int) -> String:
+	var p: NotableIndividual = roll[at]["person"]
+	var t: RoleTenure = roll[at]["tenure"]
+	var ended := HistoryLog.find_event(t.end_event_id) if t.end_tick >= 0 else null
+	var before: NotableIndividual = roll[at - 1]["person"] if at > 0 else null
+	var same := before != null and _house_of(before, roll[at - 1]["tenure"]) == _house_of(p, t)
+	var kin := ChronicleText.kin(p, before)
+	var out := "第%d代　%s%s%s　%d〜%s\n" % [at + 1, _seat_title(t, state),
+		p.given_name if same else EraTale._styled(p, _house_of(p, t)), "（先代の%s）" % kin if kin != "" else "",
+		maxi(0, ChronicleText.year_of(t.start_tick)), ChronicleText.year(t.end_tick) if t.end_tick >= 0 else "いま"]
+	if t.end_tick < 0:
+		var years := _years(t.start_tick, SimClock.current_tick)
+		return out + ("いまも座にあり、%d年になる。" % years if years > 0 else "座に就いて日が浅い。") + _own_mark(p, t)
+	var told := _reign_facts(state, t)
+	var word := _reign_word(told, _years(t.start_tick, t.end_tick), ended) if ended != null else ""
+	# That it was short has just been said in years.
+	out += _reigned(t) + ("、%s。" % word if not word in ["", "束の間の世"] else "。")
+	if told["war"] != "":
+		out += "%sを戦った。" % told["war"]
+	elif told["quarrel"] != "":
+		out += "宮廷は%sに揺れた。" % told["quarrel"]
+	return out + _own_mark(p, t) + _how_it_ended(p, ended, state)
+
+
+## What the ruler did by their own hand while they ruled, if it is remembered.
+static func _own_mark(p: NotableIndividual, t: RoleTenure) -> String:
+	var deed := DeedTales.remembered(p, t.start_tick, t.end_tick)
+	return String(deed[1]) + "。" if not deed.is_empty() else ""
+
+
+static func _how_it_ended(p: NotableIndividual, ended: HistoryEvent, state: Organization) -> String:
+	if ended == null:
+		return ""
+	if ended.event_type != HistoryEvent.EventType.DEATH:
+		return _how_it_fell(ended, state) + "。"
+	if bool(ended.payload.get("assassinated", false)):
+		return "凶刃に倒れた。"
+	if bool(ended.payload.get("killed_in_battle", false)):
+		return "戦場に散った。"
+	if bool(ended.payload.get("executed", false)):
+		return "戦に敗れ、処刑された。"
+	var end := DeedTales.end_of(p)
+	return "%s。" % end.get_slice("。", 0) if end != "" else "%d歳で世を去った。" % p.age_years(p.death_tick)
+
+
 # ------------------------------------------------------------------------ 訃報
 
 static func _read_person(farewell: Dictionary, e: HistoryEvent, out: Dictionary) -> void:
@@ -502,6 +670,7 @@ static func _read_person(farewell: Dictionary, e: HistoryEvent, out: Dictionary)
 	out["focus"] = {"tab": "lineage", "person": p.person_id}
 	for great in greats:
 		out["facts"].append(["偉人", "%s「%s」" % [Greatness.field_label(great["field"]), great["title"]]])
+	_own_doing(p, out["facts"], true)
 	var left := _children_left(p)
 	if not left.is_empty():
 		out["facts"].append(["遺した子", "%d人" % left.size()])
@@ -581,6 +750,14 @@ static func _read_house(farewell: Dictionary, e: HistoryEvent, out: Dictionary) 
 			inheritors[heir].append(place)
 	if not lands.is_empty():
 		facts.append(["治めた地", _some(lands, 4, "地方")])
+	var standing: Array[String] = []
+	for id: StringName in GameState.world.settlements:
+		var s: SettlementState = GameState.world.settlements[id]
+		for l: Dictionary in s.landmarks:
+			if StringName(l.get("house", "")) == house.org_id:
+				standing.append("%s（%s）" % [l["name"], s.display_name])
+	if not standing.is_empty():
+		facts.append(["遺した物", _some(standing, 3, "か所")])
 	var last := GameState.get_person(StringName(e.payload.get("last_person", "")))
 	if last != null:
 		out["face"] = last.person_id

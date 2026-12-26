@@ -5,9 +5,7 @@ extends Node
 ##
 ##   godot --headless --path . res://tools/Book.tscn -- --seed=42 --years=600
 ##
-## The world is the test harness's eventful one; --quiet leaves it alone.
-## --keep=N saves the world to slot N once it has been run, and opens it from
-## there the next time, so that a change of wording can be read in seconds.
+## ToolWorld says what world it is and how to keep it.
 ## --eras writes only the chapters of the 時代 screen; --turns adds every turning
 ## point under its chapter, to see what a chapter passed over. --time says how
 ## long the book took and how its work was divided.
@@ -19,10 +17,9 @@ func _ready() -> void:
 	var flags := OS.get_cmdline_user_args()
 	for arg in flags:
 		var parts := arg.trim_prefix("--").split("=")
-		if parts.size() == 2:
+		if parts.size() == 2 and _args.has(parts[0]):
 			_args[parts[0]] = int(parts[1])
-	ContentRegistry.ensure_loaded()
-	_live(flags.has("--quiet"))
+	ToolWorld.live(_args, flags)
 	if flags.has("--eras") or flags.has("--turns"):
 		_eras(flags.has("--turns"))
 	else:
@@ -77,20 +74,6 @@ func _book(timed: bool) -> void:
 static func _worked() -> int:
 	var count := FileAccess.open("/proc/thread-self/schedstat", FileAccess.READ) if OS.has_feature("linux") else null
 	return int(count.get_line().get_slice(" ", 0).to_int() / 1000) if count != null else Time.get_ticks_usec()
-
-
-func _live(quiet: bool) -> void:
-	var slot: int = _args["keep"]
-	if slot >= 0 and SaveManager.has_save(slot) and SaveManager.load_game(slot):
-		return
-	var ticks: int = _args["years"] * SimConfig.TICKS_PER_YEAR
-	if quiet:
-		SimTestHarness.fresh_world(_args["seed"])
-		SimTestHarness.advance(ticks)
-	else:
-		SimTestHarness.eventful_world(_args["seed"], ticks)
-	if slot >= 0:
-		SaveManager.save_game(slot)
 
 
 func _eras(turns: bool) -> void:

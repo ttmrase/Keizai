@@ -110,7 +110,7 @@ static func moments_of(p: NotableIndividual) -> Array[Dictionary]:
 		out.append({"kind": "deed", "tick": int(d["tick"]), "deed": String(d["kind"]),
 			"outcome": String(d["outcome"]), "what": String(d["what"]), "thing": String(d["thing"]),
 			"place": _place(d["place"]), "capital": bool(d["capital"]), "dead": bool(d["dead"]),
-			"avenged": StringName(d.get("avenged", ""))})
+			"avenged": StringName(d.get("avenged", "")), "record": d})
 	_note_offices(p, out)
 	_note_seat_ends(p, out)
 	for entry in Greatness.entries_of(p.person_id):
@@ -374,7 +374,8 @@ static func _is_house(org_id: StringName) -> bool:
 ## telling, and never for a child.
 ##
 ## An epithet is the first thing somebody did that earns one, and nothing that
-## happened can be undone, so once earned it stays. It rests only on events that
+## happened can be undone, so once earned it stays. Of deeds few earn one: see
+## DeedTales.epithet_for. It rests only on events that
 ## are theirs, which is why it can be kept until there is another of them — or
 ## until a place, which may be in it, is given another name.
 static func epithet_of(id: StringName) -> String:
@@ -445,13 +446,9 @@ static func epithet_claims(p: NotableIndividual) -> Array:
 			"war_won":
 				out.append(["戦を制した", tick])
 			"deed":
-				if m["deed"] == "hunt":
-					out.append([{"fell": "魔物に散った", "driven": "魔物を退けた"}.get(m["outcome"], "魔物殺しの"), tick])
-				elif m["deed"] == "build":
-					out.append([{"bridge": "橋を架けた", "levee": "堤を築いた", "tower": "塔を建てた"}[m["thing"]], tick])
-				else:
-					out.append([{"open": "倉を開いた", "hoard": "倉を閉ざした", "stay": "病に背を向けぬ",
-						"flee": "都を捨てた" if m["capital"] else "民を捨てた"}[m["deed"]], tick])
+				var word := DeedTales.epithet_for(m["record"])
+				if word != "":
+					out.append([word, tick])
 			"merit":
 				if m["result"] == "victory" and m["office"] == "general":
 					out.append(["勝ち戦の", tick])
@@ -1644,7 +1641,9 @@ static func _ending(t: Telling) -> String:
 		return _fill(_pick(t, ["{year}、{foe}との戦に敗れて国は滅び、捕らえられて処刑された。{age}歳であった。",
 			"{foe}に敗れて国を失い、{year}、{age}歳で処刑された。",
 			"{year}、国は{foe}の前に滅んだ。捕らえられ、{age}歳で処刑された。"], "end", p.death_tick), words)
-	words["times"] = ChronicleText.death_times(String(facts.get("cause", "")), p.death_tick, p.person_id)
+	# Somebody whose last fight has just been told of need not be told of as going to it.
+	var told_already: bool = facts.get("cause", "") == "beast" and (t.told.has("deed_fell") or t.told.has("deed_both"))
+	words["times"] = "" if told_already else ChronicleText.death_times(String(facts.get("cause", "")), p.death_tick, p.person_id)
 	if main != null:
 		words["years"] = _years(main.start_tick, p.death_tick)
 		words["title"] = main.title
@@ -1808,7 +1807,8 @@ static func _plain_life(p: NotableIndividual) -> String:
 	var last := ""
 	if died:
 		last = _pick(t, ["%d歳で没した。", "%d歳で世を去った。", "没したのは%d歳のときである。"], "plain_end", p.death_tick) % age
-		last = ChronicleText.death_times(_cause_of(p), p.death_tick, p.person_id) + last
+		if not (t.told.has("deed_fell") or t.told.has("deed_both")):
+			last = ChronicleText.death_times(_cause_of(p), p.death_tick, p.person_id) + last
 	else:
 		last = "まだ生まれて間もない。" if age < 1 \
 			else _pick(t, ["いま%d歳になる。", "いまも存命で、%d歳。"], "plain_end", p.birth_tick) % age

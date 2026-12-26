@@ -38,6 +38,7 @@ static var SECTIONS: Array[Callable] = [
 	WorldBook._title_page,
 	WorldBook._chapters,
 	WorldBook._lives,
+	Farewells.reign_roll,
 	WorldBook._houses,
 	WorldBook._states,
 	Gazetteer.section,
@@ -159,6 +160,8 @@ func _prepare() -> void:
 	_read_first(Timeline.read_on, length * 0.8, func() -> float: return Timeline._cursor.at() / length)
 	_read_first(LifeIndex.read_on, length * 4.0, func() -> float: return LifeIndex._read / length)
 	_read_first(Sagas.read_on, length * 1.2, func() -> float: return Sagas._seen / kept)
+	_read_first(DeedTales.read_on, length * 0.05, func() -> float: return DeedTales._cursor.at() / length)
+	_read_first(StateLand.read_on, length * 0.3, func() -> float: return StateLand._read / kept)
 	for section in SECTIONS:
 		var weight := 1000.0
 		match section.get_method():
@@ -166,6 +169,8 @@ func _prepare() -> void:
 				weight = (EraBook.current_index() + 1) * 700.0
 			&"_lives":
 				weight = GameState.people_with_roles().size() * 60.0
+			&"reign_roll":
+				weight = EraBook.current_index() * 900.0
 			&"_houses":
 				weight = 4000.0
 		_left.append(["", _ask.bind(section, _parts.size()), _parts.size()])

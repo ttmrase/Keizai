@@ -19,6 +19,7 @@ func run() -> void:
 	_check_nobody_is_left_in_another_house()
 	_check_one_successor()
 	_check_epithets()
+	_check_which_deeds_give_a_name()
 	_check_houses()
 	_check_the_same_words_twice()
 	check_eq([JSON.stringify(GameState.to_dict()).sha256_text(),
@@ -111,11 +112,28 @@ func _check_kin_are_introduced() -> void:
 			if m["kind"] != "seat" or m["previous"] not in [p.father_id, p.mother_id] or m["previous"] == &"":
 				continue
 			var parent := GameState.get_person(m["previous"])
-			var at := text.find(parent.given_name)
+			var at := _named_at(text, parent.given_name)
 			# "家長ホドの長男", "ネシ家のホドの長男" or "父ホド".
 			if at > 0 and not (text[at - 1] in ["父", "母"] or text.substr(at + parent.given_name.length(), 1) == "の"):
 				strangers.append(text)
 	check_eq(strangers.slice(0, 3), [] as Array[String], "a parent should be introduced before being called by name")
+
+
+## Where somebody is first called by their given name: not in the name of a house or a
+## 氏 that is spelt like it (「イル家の家長イル」), nor inside a longer one.
+func _named_at(text: String, given: String) -> int:
+	var at := text.find(given)
+	while at >= 0:
+		var before := text.substr(at - 1, 1) if at > 0 else ""
+		var after := text.substr(at + given.length(), 1)
+		if not after in ["家", "氏"] and not _is_kana(before) and not _is_kana(after):
+			return at
+		at = text.find(given, at + 1)
+	return -1
+
+
+func _is_kana(letter: String) -> bool:
+	return letter != "" and letter != "・" and letter.unicode_at(0) >= 0x30a1 and letter.unicode_at(0) <= 0x30fc
 
 
 func _has_leftovers(text: String) -> bool:
@@ -260,12 +278,46 @@ func _check_epithets() -> void:
 			children += 1
 	check_eq(children, 0, "no child should be given one")
 	var share := float(called) / held
-	# With deeds giving names as well it is nearer one in five in this world.
-	check(share > 0.06 and share < 0.22, "between one in eight and one in five should have an epithet: %.1f%%" % (share * 100.0))
+	print("    %d of %d have an epithet: %.1f%%" % [called, held, share * 100.0])
+	check(share > 0.08 and share < 0.17, "between one in ten and one in six should have an epithet: %.1f%%" % (share * 100.0))
 	var most := 0
 	for word: String in by_word:
 		most = maxi(most, by_word[word])
 	check(most < called * 0.3, "and no single one should be most of them: %s" % by_word)
+
+
+## Most deeds are told of and give no name. Those that do are the ones DeedTales says:
+## held here against the record, whoever did them.
+func _check_which_deeds_give_a_name() -> void:
+	var named := 0
+	var plain := 0
+	for e in HistoryLog.buffer:
+		if e.event_type != HistoryEvent.EventType.DEED or e.subject_person_id == &"":
+			continue
+		var word := DeedTales.epithet_for(e.payload.merged({"event": String(e.event_id)}))
+		if word == "":
+			plain += 1
+		else:
+			named += 1
+		var p := e.payload
+		match String(p["kind"]):
+			"hunt":
+				# Everything of that beast written before this, found by reading it all.
+				var harmed := HistoryLog.buffer.any(func(other: HistoryEvent) -> bool:
+					return other.event_type == HistoryEvent.EventType.DEED and other.tick < e.tick \
+						and other.payload.get("beast", "") == p["beast"] and other.payload.get("settlement_id") == p["settlement_id"] \
+						and int(other.payload["beast_since"]) == int(p["beast_since"]) \
+						and (other.payload.has("village") or bool(other.payload.get("dead", false))))
+				check_eq(word != "", harmed and String(p["outcome"]) in ["slain", "both"],
+					"a name for ending a beast that had taken somebody, and for no other hunt: %s" % e.description)
+			"build":
+				check(word != "", "what stands under a name gives one")
+			"stay":
+				check_eq(word != "", bool(p.get("dead", false)), "staying with the sick, if it was the end")
+			"flee":
+				check_eq(word != "", bool(p.get("capital", false)), "leaving them, if it was the capital")
+	print("    %d deeds gave a name and %d did not" % [named, plain])
+	check(named > 0 and plain > named, "most deeds should give no name")
 
 
 ## Once earned, kept: played on, everybody is still called what they were.
@@ -367,9 +419,16 @@ func _check_an_old_record_can_be_read() -> void:
 
 
 func _check_a_new_name_is_used() -> void:
-	# One that founded its 氏, which goes by its name.
-	var house: Organization = GameState.organizations_of_kind(Organization.OrgKind.HOUSE).filter(
-		func(h: Organization) -> bool: return h.uji_id == h.org_id)[0]
+	# One that founded its 氏, which goes by its name: in a young world all of the first
+	# still stand, and centuries on there may be none.
+	SimTestHarness.fresh_world(SEED)
+	SimTestHarness.advance(40)
+	var founders := GameState.organizations_of_kind(Organization.OrgKind.HOUSE).filter(
+		func(h: Organization) -> bool: return h.uji_id == h.org_id)
+	check(not founders.is_empty(), "a young world should have its first houses")
+	if founders.is_empty():
+		return
+	var house: Organization = founders[0]
 	var head := house.leader_person_id
 	Biography.life_of(head)
 	check(NamingService.rename_organization(house.org_id, "カワラ家"), "the house should take a new name")

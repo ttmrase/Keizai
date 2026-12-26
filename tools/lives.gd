@@ -6,12 +6,12 @@ extends Node
 ##
 ##   godot --headless --path . res://tools/Lives.tscn -- --seed=42 --years=600 --lives=50 --houses=10
 ##
-## The world is the test harness's eventful one. --quiet leaves it alone;
-## --epithets lists everybody who has one. --with=coup,merit writes only the lives
-## that hold something of that kind (see Biography._ORDER), for wording that is
-## seldom needed.
+## ToolWorld says what world it is and how to keep it. --epithets lists everybody who
+## has one. --with=coup,merit writes only the lives that hold something of that kind
+## (see Biography._ORDER), for wording that is seldom needed. --deeds lists every deed
+## with what is on the record of it, to hold any telling of them against.
 
-var _args := {"seed": 42, "years": 600, "lives": 50, "houses": 10, "skip": 0}
+var _args := {"seed": 42, "years": 600, "lives": 50, "houses": 10, "skip": 0, "keep": -1}
 
 
 func _ready() -> void:
@@ -21,18 +21,14 @@ func _ready() -> void:
 		var parts := arg.trim_prefix("--").split("=")
 		if parts.size() == 2 and parts[0] == "with":
 			kinds = parts[1].split(",")
-		elif parts.size() == 2:
+		elif parts.size() == 2 and _args.has(parts[0]):
 			_args[parts[0]] = int(parts[1])
-	ContentRegistry.ensure_loaded()
-	var ticks: int = _args["years"] * SimConfig.TICKS_PER_YEAR
-	if flags.has("--quiet"):
-		SimTestHarness.fresh_world(_args["seed"])
-		SimTestHarness.advance(ticks)
-	else:
-		SimTestHarness.eventful_world(_args["seed"], ticks)
+	ToolWorld.live(_args, flags)
 	var started := Time.get_ticks_usec()
 	LifeIndex.count_of_person(&"")
 	print("索引: %d件を%.1fms" % [HistoryLog.buffer.size(), (Time.get_ticks_usec() - started) / 1000.0])
+	if flags.has("--deeds"):
+		_deeds()
 	_epithets(flags.has("--epithets"))
 	if kinds.is_empty():
 		_lives()
@@ -40,6 +36,12 @@ func _ready() -> void:
 		_lives_with(kinds)
 	_houses()
 	get_tree().quit()
+
+
+func _deeds() -> void:
+	for e in HistoryLog.buffer:
+		if e.event_type == HistoryEvent.EventType.DEED:
+			print("%d年 %s %s\n    %s" % [ChronicleText.year_of(e.tick), e.event_id, e.description, e.payload])
 
 
 func _epithets(all: bool) -> void:

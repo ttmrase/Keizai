@@ -437,8 +437,14 @@ func _check_readers() -> void:
 		if girl == null and p.is_adult(SimClock.current_tick) and p.role_history.is_empty() and p.office_history.is_empty():
 			girl = p
 	check_eq(Biography.epithet_word(girl.person_id), "", "nobody yet")
+	for p in GameState.living_people():
+		if p != girl and p.is_adult(SimClock.current_tick) and p.role_history.is_empty() and p.office_history.is_empty() \
+				and ChronicleText.kin(p, girl) == "":
+			_hunt(p, "fell")
+			check_eq(Biography.epithet_word(p.person_id), "", "a beast that won gives nobody a name")
+			break
 	var hunt := _hunt(girl, "slain")
-	check_eq(Biography.epithet_of(girl.person_id), "魔物殺しの" + girl.given_name, "a beast killed is a name earned")
+	check_eq(Biography.epithet_of(girl.person_id), "魔物殺しの" + girl.given_name, "a beast that had killed, killed, is a name earned")
 	check(Biography.life_of(girl.person_id).contains(hunt.payload["beast"]), "and the thing her life tells: %s"
 		% Biography.life_of(girl.person_id))
 	check(Biography.annals_of(girl).any(func(r: Dictionary) -> bool: return String(r["text"]).begins_with("事績：")),
@@ -511,14 +517,19 @@ func _check_the_record_is_bounded() -> void:
 	SimTestHarness.fresh_world(SEED)
 	SimTestHarness.advance(9)
 	var nobody: NotableIndividual = null
+	var kin: NotableIndividual = null
 	for p in GameState.living_people():
-		if not p.ever_held_office() and p.is_adult(SimClock.current_tick):
-			nobody = p
+		for q in GameState.living_people():
+			if nobody == null and not p.ever_held_office() and not q.ever_held_office() and p.is_adult(SimClock.current_tick) \
+					and ChronicleText.kin(q, p) != "":
+				nobody = p
+				kin = q
+	_hunt(kin, "fell")
 	check(not _hunt(nobody, "slain").is_lineage_critical, "the deed of somebody of no seat may be folded away")
 	check(_hunt(_lord(&"martial", 1), "slain", 1).is_lineage_critical, "a head's is kept")
 	SimTestHarness.advance(SimConfig.HISTORY_HOT_WINDOW_TICKS + 100)
 	HistoryLog.compact(SimClock.current_tick)
-	check_eq(Biography.epithet_of(nobody.person_id), "魔物殺しの" + nobody.given_name,
+	check_eq(Biography.epithet_of(nobody.person_id), "仇を討った" + nobody.given_name,
 		"but the name stays when the entry is gone")
 	check(HistoryLog.buffer.any(func(e: HistoryEvent) -> bool: return e.description.contains("逸話が")),
 		"and the summary says what was folded")
