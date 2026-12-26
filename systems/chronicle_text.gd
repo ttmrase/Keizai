@@ -907,6 +907,41 @@ static func land_inherited(house: Organization, fallen: Organization, settlement
 		"{house}は主家{fallen}の最後を見届け、{land}の新しい領主となった。"], words, tick, house.org_id)
 
 
+## Land whose lords have died out, with no household there to rise in their place:
+## it goes to a noble house of the realm, or to nobody where there is none.
+static func escheat(house: Organization, fallen: Organization, settlement: SettlementState,
+		tick: int) -> String:
+	var words := {"house": house.formal_name() if house != null else "", "land": settlement.display_name,
+		"fallen": fallen.formal_name() if fallen != null else ""}
+	if house == null:
+		if fallen == null:
+			return "{land}を治める家は、もうどこにもなかった。".format(words)
+		return _tell(["{fallen}が絶え、{land}を継ぐべき貴族は国のどこにも残っていなかった。{land}は領主を失った。",
+			"{land}の領主{fallen}は絶えた。跡に立つ貴族の家は一つもなく、{land}は主のない地となった。"],
+			words, tick, settlement.id)
+	if fallen == null:
+		return _tell(["治める家のなかった{land}は、{house}の領に加えられた。",
+			"主のない地であった{land}を、{house}が治めることとなった。"], words, tick, settlement.id)
+	# Its own land come back to it, lost by it long since.
+	var lost := _last_lost(house.org_id, settlement.id)
+	if lost >= 0 and _years_between(lost, tick) >= 1:
+		words["years"] = _years_between(lost, tick)
+		return _tell(["{fallen}が絶え、{land}は{years}年ぶりに{house}の手に戻った。",
+			"{land}は、かつて治めた{house}に返された。{fallen}が絶え、{years}年ぶりのことである。"],
+			words, tick, settlement.id)
+	if house.parent_org_id == fallen.org_id:
+		return _tell(["本家{fallen}が絶え、{land}は分家の{house}が継いだ。",
+			"{land}を治めた{fallen}は絶えた。領は、その血を分けた{house}に渡った。"], words, tick, settlement.id)
+	if fallen.parent_org_id == house.org_id:
+		return _tell(["分家の{fallen}が絶え、{land}は本家の{house}に帰した。",
+			"{land}を治めた{fallen}は絶えた。領は、本家にあたる{house}が引き取った。"], words, tick, settlement.id)
+	return _tell(["{fallen}の絶えた{land}は、{house}の領に加えられた。",
+		"主を失った{land}は、{house}に与えられた。{fallen}が治めてきた地である。",
+		"{fallen}が絶え、{land}には継ぐ者がなかった。領は{house}に預けられた。",
+		"{land}の新しい領主は{house}と定まった。先の領主{fallen}に、跡を継ぐ者は残っていなかった。"],
+		words, tick, settlement.id)
+
+
 ## A household whose master is gone finding another.
 static func new_master(house: Organization, fallen: Organization, master: Organization,
 		tick: int) -> String:

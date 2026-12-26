@@ -191,7 +191,7 @@ func _on_recalculated(tick: int) -> void:
 func _sync_badges() -> void:
 	var close := false
 	for entry in Incidents.pressures():
-		if float(entry["pressure"]) >= BADGE_PRESSURE:
+		if float(entry["ready"]) >= BADGE_PRESSURE:
 			close = true
 	for i in TABS.size():
 		if TABS[i]["id"] == "incidents":

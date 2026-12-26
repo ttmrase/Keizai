@@ -443,6 +443,11 @@ static func classify(e: HistoryEvent) -> Dictionary:
 				if e.payload.has("defector_house_id"):
 					return _item(e, Weight.NOTABLE, "寝返り", Palette.HOUSE, &"banner", "incidents")
 				return none
+			if bool(e.payload.get("escheat", false)):
+				# The end of the family was the news. Who has its land is told only of a
+				# capital — and, of any place, to whoever watches either house.
+				return _item(e, Weight.NOTABLE, "都の領主", Palette.HOUSE, &"banner", "map") \
+					if bool(e.payload.get("capital", false)) else none
 			if bool(e.payload.get("regime_change", false)):
 				return _item(e, Weight.MAJOR, "政変", Palette.POLITY, &"crown", "power")
 			if bool(e.payload.get("house_rising", false)):
@@ -587,10 +592,10 @@ func _show_banner(item: Dictionary) -> void:
 	if said.is_empty():
 		_tell(item, rows)
 	else:
-		rows.add_child(FarewellSheet.card(said, func(id: StringName):
+		rows.add_child(FarewellSheet.card(said, func(focus: Dictionary):
 			_leave_farewells()
 			_close_banner(0.0)
-			follow_requested.emit(FarewellSheet.focus_of(id))))
+			follow_requested.emit(focus)))
 
 	# Whatever on the card it was that stopped the clock, and it may come later.
 	_pause_note = Palette.label("時は止められている。読み終えたら再び流そう。", Palette.FONT_CAPTION, Palette.TEXT_MUTED)

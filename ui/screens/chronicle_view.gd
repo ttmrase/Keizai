@@ -1169,7 +1169,9 @@ func _moment(e: HistoryEvent) -> Control:
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(text)
-	var subject := StringName(news.get("subject", NewsFeed.subject_of(e)))
+	# A thought is what its line is about, not whoever headed the state that took it up.
+	var subject := StringName(e.payload.get("doctrine_id", "")) if e.event_type == HistoryEvent.EventType.DOCTRINE \
+		else StringName(news.get("subject", NewsFeed.subject_of(e)))
 	if subject != &"":
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.custom_minimum_size.y = Palette.TOUCH_MIN

@@ -255,11 +255,10 @@ func _about_house(org: Organization) -> Array[Dictionary]:
 	for settlement_id in org.held_settlement_ids:
 		var s: SettlementState = GameState.world.settlements.get(settlement_id)
 		if s != null:
-			places.append({"id": settlement_id, "text": s.display_name, "sub": "%sの地・人口%d" % [
-				Industry.label(s.industry), int(s.population)],
+			places.append({"id": settlement_id, "text": s.display_name, "sub": LandRecord.held_since(settlement_id, org.org_id),
 				"focus": {"tab": "map", "settlement": settlement_id}})
 	if not places.is_empty():
-		out.append(links_block("所領", places))
+		out.append(links_block("所領" if org.is_active() else "絶えるまで治めた地", places))
 	var seats: Array[Dictionary] = []
 	for seat in GameState.offices_of_house(org.org_id):
 		var held: Organization = seat["org"]

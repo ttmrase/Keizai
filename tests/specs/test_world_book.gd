@@ -42,7 +42,7 @@ func _check_the_binding(book: WorldBook) -> void:
 	for i in 8:
 		check(String(titles[i + 1]).begins_with("第%d章　" % (i + 1)), "then the ages in order: %s" % titles[i + 1])
 		check(String(titles[i + 1]).ends_with(EraBook.title_of(i)), "by their names")
-	var order := ["列伝", "諸家の系譜", "国々の系譜", "因縁の記", "神の記録", "奥付"]
+	var order := ["列伝", "諸家の系譜", "国々の系譜", "地誌", "因縁の記", "神の記録", "奥付"]
 	var last := 0
 	for title: String in order:
 		check(titles.has(title), "it has %s" % title)

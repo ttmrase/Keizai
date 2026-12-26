@@ -10,7 +10,8 @@ const LIKENESS := 108.0
 const ROW := 68.0
 
 
-## The whole card. `on_followed` is called with the id of whoever is tapped in it.
+## The whole card. `on_followed` is called with where whatever is tapped in it
+## leads, as a focus: to somebody, or to the land a house left.
 static func card(said: Dictionary, on_followed: Callable) -> VBoxContainer:
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 12)
@@ -36,8 +37,10 @@ static func card(said: Dictionary, on_followed: Callable) -> VBoxContainer:
 	if said["watched"] != "":
 		rows.add_child(_said_aloud(said["watched"], &"eye", Watching.COLOUR))
 	for one: Dictionary in said["after"]:
-		var id: StringName = one["id"]
-		rows.add_child(link(id, one["caption"], one["text"], func(): on_followed.call(id)))
+		var focus: Dictionary = one.get("focus", focus_of(one["id"]))
+		var row := link(one["id"], one["caption"], one["text"], func(): on_followed.call(focus))
+		row.set_meta(&"leads_to", focus)
+		rows.add_child(row)
 	# About whoever came next, so it stands with them.
 	if said["note"] != "":
 		rows.add_child(_said_aloud(said["note"], &"crown", Palette.ACCENT))
@@ -249,13 +252,14 @@ static func open(host: Control, farewell: Dictionary, on_left := Callable()) -> 
 		if on_left.is_valid():
 			on_left.call()
 		go(host, focus)
-	sheet.body.add_child(card(said, func(id: StringName): leave.call(focus_of(id))))
+	sheet.body.add_child(card(said, leave))
 	var answers := VBoxContainer.new()
 	answers.add_theme_constant_override("separation", 10)
 	sheet.body.add_child(answers)
 	var see := Button.new()
 	see.text = "系譜で見る"
 	Palette.style_action(see, true)
+	see.set_meta(&"leads_to", said["focus"])
 	see.pressed.connect(func(): leave.call(said["focus"]))
 	answers.add_child(see)
 	var subject: StringName = farewell["subject"]

@@ -112,6 +112,18 @@ const FORBIDDEN := [
 	".beast =",
 	".villages_lost.append(",
 	".last_deeds[",
+	# Who has a place is settled by the houses and written down, in one entry; a
+	# screen reads it from LandRecord.
+	"RegionalStanding.refresh_all(",
+	"RegionalStanding._verify_ruling_house(",
+	"RegionalStanding._escheat(",
+	"_apply_escheat(",
+	".ruling_house_id = ",
+	".held_settlement_ids = ",
+	".held_settlement_ids.append(",
+	".held_settlement_ids.erase(",
+	".held_settlement_ids.clear(",
+	"\"escheat\": true",
 ]
 
 ## Anything on GodPowerAPI naming one of these would be a way to command society
@@ -127,7 +139,28 @@ func run() -> void:
 	_check_oracle_never_writes_simulation_state()
 	_check_god_powers_take_no_political_target()
 	_check_nothing_knows_who_is_watched()
+	_check_land_passes_only_on_the_record()
 	finish()
+
+
+## Who has a place is a fact of the record: it is set when the world is made and
+## loaded, and after that only by an entry being applied.
+func _check_land_passes_only_on_the_record() -> void:
+	var write := RegEx.create_from_string("ruling_house_id\\s*=[^=]")
+	var applied := 0
+	for path in _gd_files("res://systems") + _gd_files("res://autoload") + _gd_files("res://data_model"):
+		if path.get_file() in ["world_generator.gd", "settlement_state.gd"]:
+			continue
+		var within := ""
+		for line in FileAccess.get_file_as_string(path).split("\n"):
+			if line.begins_with("func ") or line.begins_with("static func "):
+				within = line
+			if write.search(line.get_slice("#", 0)) == null:
+				continue
+			applied += 1
+			check(path.get_file() == "game_state.gd" and within.begins_with("func _apply_"),
+				"%s gives land away outside GameState.apply: %s" % [path, line.strip_edges()])
+	check_gt(float(applied), 0.0, "the entries that pass land on should be found")
 
 
 func _check_ui_never_writes_simulation_state() -> void:

@@ -61,7 +61,14 @@ static func forget() -> void:
 	EraBook._renamings = 0
 	EraBook._titles = {}
 	EraBook._reigns = [] as Array[Dictionary]
-	EraBook._lords = {}
+	LandRecord._world = null
+	LandRecord._seen = 0
+	LandRecord._last = &""
+	LandRecord._held = {}
+	LandRecord._vacant = {}
+	LandRecord._raised = {}
+	LandRecord._heads = {}
+	LandRecord._told = {}
 	Timeline._cursor = RecordCursor.new()
 	Timeline._facts = {}
 	ChroniclePage._turning_cursor = RecordCursor.new()

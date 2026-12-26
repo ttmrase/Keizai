@@ -566,6 +566,7 @@ static func _read_house(farewell: Dictionary, e: HistoryEvent, out: Dictionary) 
 		facts.append(["偉人", _some(greats, 3, "人")])
 	var lands: Array[String] = []
 	var inheritors: Dictionary[StringName, Array] = {}     # house -> the places it had from this one
+	var left: Dictionary[StringName, StringName] = {}      # house -> the first of them
 	for id: StringName in GameState.world.settlements:
 		var place: String = (GameState.world.settlements[id] as SettlementState).display_name
 		var to_the_end := house.held_settlement_ids.has(id)
@@ -576,6 +577,7 @@ static func _read_house(farewell: Dictionary, e: HistoryEvent, out: Dictionary) 
 		if heir != &"":
 			if not inheritors.has(heir):
 				inheritors[heir] = []
+				left[heir] = id
 			inheritors[heir].append(place)
 	if not lands.is_empty():
 		facts.append(["治めた地", _some(lands, 4, "地方")])
@@ -589,7 +591,7 @@ static func _read_house(farewell: Dictionary, e: HistoryEvent, out: Dictionary) 
 		var heir := GameState.get_organization(id)
 		if heir != null:
 			out["after"].append({"id": id, "caption": "%sを継いだ家" % "・".join(inheritors[id]),
-				"text": heir.formal_name()})
+				"text": heir.formal_name(), "focus": {"tab": "map", "settlement": left[id]}})
 	var branch := _living_branch(house)
 	if branch != null and not inheritors.has(branch.org_id):
 		out["after"].append({"id": branch.org_id, "caption": "血の残る分家", "text": branch.formal_name()})
@@ -598,32 +600,8 @@ static func _read_house(farewell: Dictionary, e: HistoryEvent, out: Dictionary) 
 
 ## Who had a place next, after a house that held it to its own end; &"" while
 ## nobody has.
-##
-## Land left without an heir goes to the strongest house of the realm, and no entry
-## says so. But nobody parts with land in silence: whoever had it next either lost it
-## by an entry that names them, or ended still holding it, or has it now. So the
-## first parting with the place after this house's end tells whose it had become.
 static func lord_after(place: StringName, house: Organization) -> StringName:
-	var ended := house.dissolved_tick
-	var taken_at := -1
-	var next := &""
-	for e in HistoryLog.backbone:
-		if e.tick < ended or e.event_type != HistoryEvent.EventType.POWER_TRANSFER \
-				or e.subject_org_id == house.org_id or LandRecord._taken(e, String(place), &"").is_empty():
-			continue
-		var from := StringName(e.payload.get("from_house_id", ""))
-		taken_at = e.tick
-		# Taken from nobody: an old servant's house stepping into the empty place.
-		next = from if from != &"" and from != house.org_id else e.subject_org_id
-		break
-	for other in GameState.organizations_of_kind(Organization.OrgKind.HOUSE, false):
-		if other != house and other.dissolved_tick > ended and other.held_settlement_ids.has(place) \
-				and (taken_at < 0 or other.dissolved_tick <= taken_at):
-			taken_at = other.dissolved_tick
-			next = other.org_id
-	if taken_at < 0:
-		next = (GameState.world.settlements[place] as SettlementState).ruling_house_id
-	return next if next != house.org_id else &""
+	return LandRecord.heir_to(place, house.org_id)
 
 
 static func _some(names: Array[String], shown: int, unit: String) -> String:

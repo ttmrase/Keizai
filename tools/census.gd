@@ -206,6 +206,8 @@ func _report(world_seed: int, ms: int, ticks: int) -> void:
 			HistoryEvent.EventType.POWER_TRANSFER:
 				if bool(e.payload.get("regime_change", false)):
 					counts["regime_change"] = int(counts.get("regime_change", 0)) + 1
+				if bool(e.payload.get("escheat", false)):
+					counts["escheat"] = int(counts.get("escheat", 0)) + 1
 				if e.payload.has("battle"):
 					counts["battles"] = int(counts.get("battles", 0)) + 1
 				if e.payload.has("defector_house_id"):

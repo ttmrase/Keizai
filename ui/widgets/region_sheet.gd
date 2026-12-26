@@ -27,6 +27,8 @@ const FULL_LEAVES := 68.0
 const EVENTS_SHOWN := 5
 const LORDS_SHOWN := 6
 const LOSSES_SHOWN := 4
+## Of those who went after the beast abroad and did not come back, the latest.
+const FALLEN_SHOWN := 3
 ## A town's last readings are held against now to say which way it is going: one
 ## is kept for each reckoning, and the arrow looks this many back.
 const TREND_SAMPLES := 4
@@ -234,7 +236,7 @@ func _what_it_shows(s: SettlementState) -> Array:
 	return [s.id, s.ruling_house_id, person.person_id if person != null else &"", lord.get("title", ""),
 		s.controlling_org_id, s.religion_id, s.dominant_guild_id, s.faction_lean_id, s.starving,
 		running, war.war_id if war != null else &"", _all_lords,
-		s.landmarks.size(), _beast_abroad(s).get("name", "")]
+		s.landmarks.size(), _beast_abroad(s).get("name", ""), _beast_abroad(s).get("event", "")]
 
 
 # ------------------------------------------------------------------- the grip
@@ -711,10 +713,7 @@ func _fill_now(s: SettlementState) -> void:
 			"蓄えが尽き、人が減り、不満がたまっている", Palette.DANGER.lightened(0.15)))
 	var beast := _beast_abroad(s)
 	if not beast.is_empty():
-		var fell := (beast["fell"] as Array).size()
-		_now_box.add_child(_now_line(&"beast", String(beast["name"]), "%sから荒らしている%s" % [
-			ChronicleText.year(int(beast["since"])), "。挑んだ%d人が戻らない" % fell if fell > 0 else ""],
-			Palette.DANGER.lightened(0.15)))
+		_now_box.add_child(_beast_row(beast))
 	var war := CivilWar.war_of(s.controlling_org_id)
 	if war != null:
 		var card := _row_card(func(): focus_requested.emit({"tab": "incidents", "war": war.war_id}))
@@ -736,6 +735,29 @@ func _fill_now(s: SettlementState) -> void:
 		row.add_child(_arrow())
 		_now_box.add_child(card)
 	_now_box.visible = _now_box.get_child_count() > 0
+
+
+## The beast abroad: it leads to the last that was written of it.
+func _beast_row(beast: Dictionary) -> Control:
+	var fell := (beast["fell"] as Array).size()
+	return _standing_row(&"beast", Palette.DANGER.lightened(0.15), String(beast["name"]), "%sから荒らしている%s" % [
+		ChronicleText.year(int(beast["since"])), "。挑んだ%d人が戻らない" % fell if fell > 0 else ""],
+		{"tab": "chronicle", "event": StringName(beast["event"]), "settlement": settlement_id})
+
+
+## Somebody who went after it and did not come back.
+func _fallen_row(person: NotableIndividual, beast: Dictionary) -> Control:
+	var card := _row_card(func(): focus_requested.emit({"tab": "lineage", "person": person.person_id}))
+	var row: HBoxContainer = card.get_meta(&"row")
+	var face := PortraitIcon.make(person.person_id, 50)
+	face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(face)
+	var words := _words(row)
+	words.add_child(_line(person.full_name, Palette.FONT_BODY, Palette.TEXT))
+	words.add_child(_line("%sに%sを追い、戻らなかった" % [ChronicleText.year(person.death_tick), beast["name"]],
+		Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	row.add_child(_arrow())
+	return card
 
 
 ## What the god's hand is doing here, in the words the card promised it in.
@@ -791,17 +813,69 @@ func _fill_more(s: SettlementState) -> void:
 			_all_lords = true
 			refresh())
 		_more.add_child(rest)
+	_fill_roads(s)
 	_fill_standing(s)
 	var end := Control.new()
 	end.custom_minimum_size = Vector2(0, 16)
 	_more.add_child(end)
 
 
+## 街道の先: every town a road leads to, and what went along it last year.
+func _fill_roads(s: SettlementState) -> void:
+	var roads := Trade.roads_of(s.id)
+	if roads.is_empty():
+		return
+	_more.add_child(_heading("街道の先"))
+	for road in roads:
+		var other: SettlementState = GameState.world.get_settlement(road["b"] if road["a"] == s.id else road["a"])
+		if other != null:
+			_more.add_child(_road_row(s, other))
+
+
+func _road_row(s: SettlementState, other: SettlementState) -> Control:
+	var card := _row_card(func(): focus_requested.emit({"tab": "map", "settlement": other.id}))
+	card.set_meta(&"leads_to", {"settlement": other.id})
+	var row: HBoxContainer = card.get_meta(&"row")
+	var arms := CrestIcon.make(other.ruling_house_id, 38)
+	arms.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(arms)
+	# Whose it is may change while the sheet stays open.
+	_counting.append(func():
+		if arms.house_id != other.ruling_house_id:
+			arms.house_id = other.ruling_house_id
+			arms.queue_redraw())
+	var words := _words(row)
+	words.add_child(_line(other.display_name, Palette.FONT_BODY, Palette.TEXT))
+	words.add_child(_counting_line(func() -> String: return road_line(s.id, other.id), Palette.FONT_CAPTION,
+		Palette.TEXT_MUTED))
+	row.add_child(_arrow())
+	return card
+
+
+## "入 麦54　・　出 鉱石34", or why nothing passes.
+static func road_line(from: StringName, to: StringName) -> String:
+	for road in Trade.ledger(from):
+		if road["other"] != to:
+			continue
+		if road["cut"] != "":
+			return "%sで閉ざされている" % Trade.CUT_LABELS[road["cut"]]
+		var parts: Array[String] = []
+		for way: Array in [["in", "入"], ["out", "出"]]:
+			var goods: Array[String] = []
+			for good in Trade.GOODS:
+				var amount := roundi(float((road[way[0]] as Dictionary).get(good, 0.0)))
+				if amount > 0:
+					goods.append("%s%d" % [MapCaravans.LABELS[good], amount])
+			if not goods.is_empty():
+				parts.append("%s %s" % [way[1], "・".join(goods)])
+		return "　".join(parts) if not parts.is_empty() else "去年は荷が通っていない"
+	return "まだ荷が通っていない"
+
+
 ## The beast nobody has killed yet, while there are monsters enough about for it
 ## to be anything but a story.
 static func _beast_abroad(s: SettlementState) -> Dictionary:
-	var beast := Deeds.beast_at(s, SimClock.current_tick)
-	return beast if not beast.is_empty() and Deeds.are_monsters_about(s, SimClock.current_tick) else {}
+	return LandRecord.beast_abroad(s)
 
 
 ## What stands here under somebody's name, and what monsters did here.
@@ -814,8 +888,16 @@ func _fill_standing(s: SettlementState) -> void:
 			"%s　%sが築く" % [ChronicleText.year(int(l["tick"])),
 				builder.full_name if builder != null else "名の伝わらぬ者"],
 			{"tab": "lineage", "person": StringName(l["person"])} if builder != null else {}))
-	if not _losses.is_empty():
+	var beast := _beast_abroad(s)
+	var fell: Array = beast.get("fell", [])
+	if not _losses.is_empty() or not fell.is_empty():
 		_more.add_child(_heading("魔物の害"))
+	# The latest first, like everything else here.
+	var latest := fell.slice(-FALLEN_SHOWN)
+	latest.reverse()
+	for id: Variant in latest:
+		if GameState.get_person(StringName(str(id))) != null:
+			_more.add_child(_fallen_row(GameState.get_person(StringName(str(id))), beast))
 	for e in _losses.slice(0, LOSSES_SHOWN):
 		var village: bool = e.payload.has("village")
 		_more.add_child(_standing_row(&"ruin" if village else &"beast", Palette.DANGER.lightened(0.15),
@@ -888,7 +970,7 @@ func _lord_row(lord: Dictionary, current: bool) -> Control:
 	arms.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(arms)
 	var words := _words(row)
-	words.add_child(_line(house.formal_name() if house != null else "名の残らない家",
+	words.add_child(_line(house.formal_name() if house != null else "治める家なし",
 		Palette.FONT_BODY, Palette.TEXT if current else Palette.TEXT.darkened(0.15)))
 	words.add_child(_counting_line(func() -> String: return lord_line(lord, current),
 		Palette.FONT_CAPTION, Palette.TEXT_MUTED))
@@ -914,9 +996,7 @@ static func lord_line(lord: Dictionary, current: bool) -> String:
 		parts.append("いまの領主")
 	elif until >= 0:
 		parts.append("〜%s" % ChronicleText.year(until))
-	var from_house := GameState.get_organization(lord["from"])
-	var how: String = LandRecord.HOW_LABELS[lord["how"]]
-	parts.append("%sから%s" % [from_house.short_name(), how] if from_house != null else how)
+	parts.append(LandRecord.how_said(lord))
 	if int(lord["heads"]) > 1:
 		parts.append("当主%d代" % int(lord["heads"]))
 	return "　・　".join(parts)

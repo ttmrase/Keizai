@@ -40,6 +40,7 @@ static var SECTIONS: Array[Callable] = [
 	WorldBook._lives,
 	WorldBook._houses,
 	WorldBook._states,
+	Gazetteer.section,
 	WorldBook._doctrines,
 	WorldBook._feuds,
 	WorldBook._gods_ledger,

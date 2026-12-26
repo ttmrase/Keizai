@@ -16,6 +16,7 @@ extends Node
 ## --only=economy the roads, the 交易 colouring and what a town lives by.
 ## --only=watch draws those being watched, the farewells and their list.
 ## --only=views draws 関係, 勢力 and 事件.
+## --only=land who held a place, wherever that is told.
 ##
 ## --cache keeps the fast-forwarded world between runs, so looking at a change
 ## to a screen does not mean waiting for six centuries again.
@@ -110,6 +111,11 @@ func _ready() -> void:
 		return
 	if _only == "deeds":
 		await _capture_deeds(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
+	if _only == "land":
+		await _capture_land(shell)
 		print("captured to %s" % _out_dir)
 		get_tree().quit(0)
 		return
@@ -617,6 +623,77 @@ func _capture_deeds(shell: Control) -> void:
 	await _settle()
 	await _capture("%s/deeds_glyphs.png" % _out_dir)
 	sheet.queue_free()
+
+
+## The land of a family that ended, wherever it is told who has it now: the place
+## itself, the tombstone, the chronicle, the story of two houses and the book.
+func _capture_land(shell: Control) -> void:
+	shell._on_dock("map")
+	await _settle()
+	var sheet: RegionSheet = shell._screens["map"]._detail
+	var place := &""
+	for id: StringName in GameState.world.settlements:
+		if place == &"" or LandRecord.lords_of(id).filter(func(l: Dictionary) -> bool: return l["how"] == "escheat").size() \
+				> LandRecord.lords_of(place).filter(func(l: Dictionary) -> bool: return l["how"] == "escheat").size():
+			place = id
+	shell._screens["map"]._open_town(place, RegionSheet.Height.FULL)
+	sheet._all_lords = true
+	sheet._stale = true
+	sheet.refresh()
+	for i in 4:
+		sheet._scroll.scroll_vertical = i * 900
+		await _settle()
+		await _capture("%s/land_place_%d.png" % [_out_dir, i])
+	shell._screens["map"]._close_detail()
+
+	for farewell in Farewells.all():
+		if (Farewells.read(farewell)["after"] as Array).any(func(one: Dictionary) -> bool: return one.has("focus")):
+			var stone := FarewellSheet.open(shell, farewell)
+			await _settle()
+			await _capture("%s/land_tombstone.png" % _out_dir)
+			stone.close()
+			await _settle()
+			break
+
+	for i in range(HistoryLog.backbone.size() - 1, -1, -1):
+		var e := HistoryLog.backbone[i]
+		if not bool(e.payload.get("escheat", false)):
+			continue
+		shell.reveal({"tab": "chronicle", "event": e.event_id})
+		await _settle()
+		await _settle()
+		await _capture("%s/land_entry.png" % _out_dir)
+		for open in get_tree().get_nodes_in_group(Sheet.GROUP):
+			(open as Sheet).close()
+		for chip: StringName in [&"about", &"career"]:
+			shell.reveal({"tab": "lineage", "org": e.subject_org_id, "chip": chip, "stage": DetailSheet.Stage.FULL})
+			await _settle()
+			await _capture("%s/land_taker_%s.png" % [_out_dir, chip])
+		break
+
+	var pair: Array = Sagas.longest(1)[0]
+	shell._on_dock("relations")
+	await _settle()
+	var story := SagaSheet.open(shell._screens["relations"], pair[0], pair[1])
+	await _settle()
+	await _settle()
+	await _capture("%s/land_story.png" % _out_dir)
+	story.close()
+
+	shell._on_dock("chronicle")
+	await _settle()
+	var reader: BookReader = shell._screens["chronicle"].open_book()
+	while not reader.book.is_finished():
+		await get_tree().process_frame
+	for i in reader.book.sections.size():
+		if reader.book.sections[i]["title"] == "地誌":
+			reader.turn_to(i)
+			await _settle()
+			await _capture("%s/land_book.png" % _out_dir)
+			reader.sheet._scroll.scroll_vertical = 1200
+			await _settle()
+			await _capture("%s/land_book_2.png" % _out_dir)
+	reader.sheet.close()
 
 
 ## A god part-way through its work: an oath kept, another broken, and two

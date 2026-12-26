@@ -15,9 +15,9 @@ static func open(host: Control, house_a: StringName, house_b: StringName) -> She
 	var saga := Sagas.between(house_a, house_b)
 	var beats: Array[Dictionary] = saga["beats"]
 	var sheet := Sheet.open(host, saga["title"] if saga["title"] != "" else "因縁",
-		"丸の色は、その時に上手を取った家。人や家に触れると系譜へ。" if not beats.is_empty() else "")
+		"丸の色は、その時に上手を取った家。人や家に触れると系譜へ、出来事に触れると年代記へ。" if not beats.is_empty() else "")
 	sheet.body.add_theme_constant_override("separation", 0)
-	var follow := func(id: StringName) -> void:
+	var follow := func(id: Variant) -> void:
 		if host.has_signal(&"reveal_requested"):
 			host.emit_signal(&"reveal_requested", id)
 			sheet.close()
@@ -82,12 +82,7 @@ static func _beat_row(beat: Dictionary, first: bool, last: bool, follow: Callabl
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	words.add_theme_constant_override("separation", 2)
-	words.add_child(_words("%s　%s" % [ChronicleText.year(beat["tick"]), beat["label"]],
-		Palette.FONT_CAPTION if beat["name"] != "" else Palette.FONT_BODY,
-		Palette.TEXT_MUTED if beat["name"] != "" else Palette.ACCENT))
-	if beat["name"] != "":
-		words.add_child(_words(beat["name"], Palette.FONT_TITLE, Palette.ACCENT))
-	words.add_child(_words(beat["text"], Palette.FONT_BODY, Palette.TEXT))
+	words.add_child(_entry(beat, follow))
 	var people: Array[Dictionary] = beat["people"]
 	if not people.is_empty():
 		words.add_child(_gap(6))
@@ -99,6 +94,42 @@ static func _beat_row(beat: Dictionary, first: bool, last: bool, follow: Callabl
 	words.add_child(_gap(24))
 	row.add_child(words)
 	return row
+
+
+## What happened, in words, which open the entry in the chronicle. It is kept apart
+## from the faces under it: those lead to the people.
+static func _entry(beat: Dictionary, follow: Callable) -> Control:
+	var e: HistoryEvent = beat["event"]
+	var entry := HBoxContainer.new()
+	entry.add_theme_constant_override("separation", 6)
+	entry.custom_minimum_size.y = Palette.TOUCH_MIN
+	entry.mouse_filter = Control.MOUSE_FILTER_PASS
+	entry.set_meta(&"leads_to", {"event": e.event_id})
+	entry.gui_input.connect(func(event: InputEvent) -> void:
+		if Touch.tapped(entry, event):
+			follow.call({"tab": "chronicle", "event": e.event_id}))
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.add_theme_constant_override("separation", 2)
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	words.add_child(_words("%s　%s" % [ChronicleText.year(beat["tick"]), beat["label"]],
+		Palette.FONT_CAPTION if beat["name"] != "" else Palette.FONT_BODY,
+		Palette.TEXT_MUTED if beat["name"] != "" else Palette.ACCENT))
+	if beat["name"] != "":
+		words.add_child(_words(beat["name"], Palette.FONT_TITLE, Palette.ACCENT))
+	words.add_child(_words(beat["text"], Palette.FONT_BODY, Palette.TEXT))
+	for child in words.get_children():
+		(child as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	entry.add_child(words)
+	# Clear of the bar the sheet scrolls by, and in the colour of what can be followed.
+	var arrow := MarginContainer.new()
+	arrow.add_theme_constant_override("margin_right", 12)
+	arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mark := Palette.label("›", Palette.FONT_HEAD, Palette.ACCENT)
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	arrow.add_child(mark)
+	entry.add_child(arrow)
+	return entry
 
 
 ## Somebody as they were then, and whose side they were on.

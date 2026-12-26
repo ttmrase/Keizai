@@ -200,7 +200,12 @@ static func _raised(e: HistoryEvent, id: StringName) -> Dictionary:
 				"resolve":
 					told = ["政争の終わり", Palette.HOUSE, &"dagger", "incidents"]
 		HistoryEvent.EventType.POWER_TRANSFER:
-			if e.payload.has("person_fate"):
+			if bool(e.payload.get("escheat", false)):
+				# To the house that ended it is what it left; to whoever else is watched —
+				# the house that has it now, or the head of that house — it is a gain.
+				told = ["遺領" if String(id) == String(e.payload.get("from_house_id", "")) else "加増",
+					Palette.HOUSE, &"banner", "map"]
+			elif e.payload.has("person_fate"):
 				told = ["その後", Palette.TEXT_MUTED, &"people", "chronicle"]
 		HistoryEvent.EventType.FOUNDING, HistoryEvent.EventType.IDEOLOGY_SHIFT, \
 				HistoryEvent.EventType.RENAMED, HistoryEvent.EventType.EPOCH_SUMMARY, \

@@ -617,7 +617,7 @@ func _breakdown(org: Organization) -> Control:
 	var places: Array = []
 	for id: StringName in GameState.world.settlements:
 		var s: SettlementState = GameState.world.settlements[id]
-		if org.held_settlement_ids.has(id) or s.religion_id == org.org_id:
+		if s.ruling_house_id == org.org_id or s.religion_id == org.org_id:
 			places.append([s.display_name, Heraldry.of_org(org), {"tab": "map", "settlement": id}])
 	_add_chips(rows, "信じる地" if org.kind == Organization.OrgKind.RELIGION else "所領", places)
 	rows.add_child(_ways(org))

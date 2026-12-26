@@ -41,8 +41,6 @@ const _DEAD_OF := {"plague": "plague", "famine": "drought", "monsters": "monster
 ## and a list of events under each of SORTS}. Read once, then added to.
 static var _cursor := RecordCursor.new()
 static var _noted: Array[Dictionary] = []
-## Who has held each place, in order: place -> [[tick, house, whom from], ...].
-static var _lords: Dictionary[StringName, Array] = {}
 ## How often a house or a place has been given another name.
 static var _renamings := 0
 ## The chapters as written and what they are called, by index. One that is over
@@ -111,9 +109,10 @@ static func chapter(index: int) -> Dictionary:
 ## Reads the record on from where it was left; false if `until` (in ticks of
 ## Time.get_ticks_usec) came first. Whoever wants it all at once leaves it out.
 static func read_on(until := -1) -> bool:
+	if not LandRecord.read_on(until):
+		return false
 	if not _cursor.stands():
 		_noted = []
-		_lords = {}
 		_renamings = 0
 		_cursor.start_over()
 	while _noted.size() <= current_index():
@@ -136,7 +135,6 @@ static func _nothing_noted() -> Dictionary:
 
 
 static func _note(e: HistoryEvent) -> void:
-	_note_land(e)
 	# The founders were born before there was anything to write.
 	if e.tick < 0:
 		return
@@ -226,23 +224,6 @@ static func noted() -> Array[Dictionary]:
 	return _noted
 
 
-## The land as it changed hands, by what is written of it (as LandRecord reads
-## it). What passed without a word is not told.
-static func _note_land(e: HistoryEvent) -> void:
-	if e.event_type == HistoryEvent.EventType.FOUNDING and e.tick <= 0:
-		for id: Variant in (e.payload.get("organization", {}) as Dictionary).get("held_settlement_ids", []):
-			_lords[StringName(str(id))] = [[e.tick, e.subject_org_id, &""]]
-	elif e.event_type == HistoryEvent.EventType.POWER_TRANSFER:
-		for place: StringName in GameState.world.settlements:
-			var held: Array = _lords.get(place, [])
-			var holder: StringName = held.back()[1] if not held.is_empty() else &""
-			if e.subject_org_id != holder and LandRecord._taken(e, String(place), holder) != "":
-				# Whom it says it was taken from may have had it without a word.
-				var from := StringName(e.payload.get("from_house_id", ""))
-				held.append([e.tick, e.subject_org_id, from if from != &"" else holder])
-				_lords[place] = held
-
-
 static func _settle() -> void:
 	var now := [HistoryLog.total_recorded, SimClock.current_tick]
 	if _names_at != [GameState.world.get_instance_id(), _renamings]:
@@ -277,10 +258,18 @@ static func reigns() -> Array[Dictionary]:
 	return _reigns
 
 
-## Who has held a place: [[tick, house, whom from], ...], the first of them first.
+## Who has held a place, as LandRecord tells it: [[tick, house, whom from], ...],
+## the first of them first. A change nobody can date is left out, and so are the
+## times without a lord.
 static func lords(place: StringName) -> Array:
-	read_on()
-	return _lords.get(place, [])
+	var out: Array = []
+	var before := &""
+	for lord in LandRecord.lords_of(place):
+		if int(lord["tick"]) >= 0 and lord["house"] != &"":
+			out.append([lord["tick"], lord["house"], before])
+		if lord["house"] != &"":
+			before = lord["house"]
+	return out
 
 
 # =================================================================== writing

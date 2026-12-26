@@ -626,6 +626,9 @@ func _apply_power_transfer(e: HistoryEvent) -> void:
 	var to_org: Organization = organizations.get(e.subject_org_id)
 	var from_org: Organization = organizations.get(StringName(e.payload.get("from_org_id", "")))
 	var settlement_id := StringName(e.payload.get("settlement_id", ""))
+	if bool(e.payload.get("escheat", false)):
+		_apply_escheat(to_org, e)
+		return
 	if to_org == null:
 		return
 	if e.payload.has("war_id"):
@@ -648,6 +651,19 @@ func _apply_power_transfer(e: HistoryEvent) -> void:
 			to_org.governs_settlement_ids.append(settlement_id)
 	if from_org != null:
 		from_org.legitimacy = clampf(from_org.legitimacy - float(e.payload.get("legitimacy_cost", 0.1)), 0.0, 1.0)
+
+
+## Land whose lords have died out passing to another house, or to nobody at all
+## when there is no noble house to have it. The family that ended keeps its list
+## of what it held: that is what it ruled when it ended.
+func _apply_escheat(taker: Organization, e: HistoryEvent) -> void:
+	for raw_id in e.payload.get("settlement_ids", []):
+		var settlement_id := StringName(raw_id)
+		var s: SettlementState = world.settlements.get(settlement_id)
+		if s != null:
+			s.ruling_house_id = taker.org_id if taker != null else &""
+		if taker != null and not taker.held_settlement_ids.has(settlement_id):
+			taker.held_settlement_ids.append(settlement_id)
 
 
 ## A retainer family becomes a noble one — by force, by blood, or by favour. The

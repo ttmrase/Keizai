@@ -20,10 +20,25 @@ var _host: Node
 var _viewport: SubViewport
 var _shell: Control
 var _walked := {}
+## The sheets whose every link was come to.
+var _followed := {}
+var _errors := ScriptErrors.new()
+
+
+## A walk that dies on a script error stops where it is and lets the spec go on, so
+## the links it had yet to follow would pass for followed.
+class ScriptErrors extends Logger:
+	var said: Array[String] = []
+
+	func _log_error(_function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ErrorType.ERROR_TYPE_SCRIPT:
+			said.append("%s:%d %s" % [file, line, rationale if not rationale.is_empty() else code])
 
 
 func run_in_tree(host: Node) -> void:
 	_host = host
+	OS.add_logger(_errors)
 	ContentRegistry.ensure_loaded()
 	SimTestHarness.eventful_world(42, 1200)
 	SimClock.set_time_scale(0.0)
@@ -52,7 +67,13 @@ func run_in_tree(host: Node) -> void:
 	await _from_the_map()
 	await _from_the_strip_and_the_legend()
 	await _from_the_chronicle()
+	await _from_the_ages()
+	await _from_the_book()
+	await _from_the_farewells()
+	await _from_what_was_heard()
+	await _from_a_story()
 	await _from_the_incidents()
+	_the_mark_says_what_is_shown()
 	await _what_brews_leads_somewhere()
 	await _stories_reopen()
 	await _a_war_is_news_at_once()
@@ -64,11 +85,17 @@ func run_in_tree(host: Node) -> void:
 		check((_walked.get(tab, {}) as Dictionary).size() > 0, "%s should lead somewhere" % tab)
 		print("    from %s: %s" % [tab, ", ".join(PackedStringArray(_walked.get(tab, {}).keys()))])
 	# The kinds that once went unfollowed without anybody noticing.
-	for kind: Array in [["lineage", "incidents:org/1"], ["relations", "incidents:org/1"], ["power", "lineage:doctrine"],
+	for kind: Array in [["map", "map:settlement"], ["map", "chronicle:settlement+event"], ["map", "lineage:person"],
+			["farewell", "map:settlement"], ["farewell", "lineage:person"], ["saga", "chronicle:event"], ["saga", "lineage:person"],
+			["lineage", "incidents:org/1"], ["relations", "incidents:org/1"], ["power", "lineage:doctrine"],
 			["incidents", "map:settlement+war"], ["chronicle", "incidents:war+event"]]:
 		check((_walked.get(kind[0], {}) as Dictionary).has(kind[1]), "%s → %s was followed" % kind)
+	for page: Dictionary in WatchSheet.PAGES:
+		check(_followed.has("heard:%s" % page["id"]), "the page %s was walked to its end" % page["id"])
 	_viewport.queue_free()
 	await _frames(2)
+	OS.remove_logger(_errors)
+	check_eq(_errors.said, [] as Array[String], "nothing broke on the way")
 	finish()
 
 
@@ -245,7 +272,9 @@ func _links(node: Node) -> Array[Control]:
 		if control == null or not control.visible or control.is_queued_for_deletion():
 			continue
 		if control is Button:
-			if not control.text in ["名を改める", "改名", "閉じる", "この地に下す"]:
+			# A pill that takes no touch is a word, not a button.
+			if not control.text in ["名を改める", "改名", "閉じる", "この地に下す"] \
+					and control.mouse_filter != Control.MOUSE_FILTER_IGNORE:
 				out.append(control)
 			continue
 		if not control is ScrollContainer and not control is RichTextLabel and control.gui_input.get_connections().size() > 0 \
@@ -354,6 +383,8 @@ func _a_country_has_a_creed() -> void:
 func _marriages_are_moves_that_happened() -> void:
 	var rows := 0
 	var twice := 0
+	var brought := 0
+	var behind := 0
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 		var founded := HistoryLog.find_event(house.origin_event_id)
 		var left_with: Array = founded.payload.get("moved_person_ids", []) if founded != null else []
@@ -381,15 +412,41 @@ func _marriages_are_moves_that_happened() -> void:
 				# Whoever they went to was of that house already: they did not move as well.
 				var into := GameState.get_organization(mover.house_org_id)
 				var spouses := mover.spouse_ids.map(func(id: StringName) -> NotableIndividual: return GameState.get_person(id))
-				check(spouses.any(func(one: NotableIndividual) -> bool: return HouseNaming.is_of_the_blood(one, into)),
+				check(spouses.any(func(one: NotableIndividual) -> bool: return HouseNaming.is_of_the_blood(one, into) or _moved_by(mover, one) != &""),
 					"%s married somebody of that house" % mover.full_name)
+				check(int(link["tick"]) >= into.founding_tick, "%s was not of that house before it was founded" % mover.full_name)
 				twice += int((link["sub"] as String).contains("再婚"))
 				if mover.is_alive() and Demography.living_spouse(mover) != null:
 					lasting[other] = int(lasting.get(other, 0)) + 1
 		for other: StringName in said:
 			check(said[other] <= int(lasting.get(other, 0)), "marriages that go on have two living in them")
+		# Nobody is left out: whoever a match brought here, whether the partner was born
+		# to the house or had married into it themselves.
+		var listed: Array = HouseTies.marriages(house).filter(func(block: Dictionary) -> bool:
+			return block.get("heading", "") == "この家に入った者").map(func(block: Dictionary) -> Array:
+				return block["links"].map(func(link: Dictionary) -> StringName: return link["id"]))
+		for p in GameState.house_members(house.org_id):
+			for id in p.spouse_ids:
+				if p.birth_house_org_id != &"" and p.birth_house_org_id != house.org_id and not HouseTies._belongs(p, house) \
+						and _moved_by(p, GameState.get_person(id)) == house.org_id:
+					brought += 1
+					var partner := GameState.get_person(id)
+					behind += int(not HouseTies._belongs(partner, house))
+					check(not listed.is_empty() and listed[0].has(p.person_id), "%s married into %s" % [p.full_name, house.formal_name()])
 	check_gt(rows, 50, "there are marriages to read")
+	check_gt(brought, 20, "and people brought by them")
+	print("    %d brought into a house by a match, %d of them behind somebody who had married in" % [brought, behind])
 	print("    %d rows of marriages, %d of them of somebody who married again" % [rows, twice])
+
+
+## The house a match took somebody to, by the record; &"" if they stayed where they were.
+func _moved_by(mover: NotableIndividual, partner: NotableIndividual) -> StringName:
+	for e in LifeIndex.events_of_person(mover.person_id):
+		if e.event_type == HistoryEvent.EventType.MARRIAGE and e.related_person_ids.has(partner.person_id):
+			var before := Biography._house_before(mover, e)
+			var after := Biography._goes_to(mover, partner, before, Biography._house_before(partner, e), e.tick)
+			return after if after != before else &""
+	return &""
 
 
 func _from_the_field() -> void:
@@ -593,10 +650,82 @@ func _from_the_ranking() -> void:
 	power._growing = false
 
 
+## Every row of the sheet of a place, drawn up to the top with all its lords told:
+## what stands there, the beast and who fell to it, the roads, the lost villages.
 func _from_the_map() -> void:
-	var body := func() -> Node: return _shell._screens["map"]._detail._body
-	for id: StringName in GameState.world.settlements.keys().slice(0, 2):
-		await _walk("map", _on_tab("map", {"settlement": id, "height": RegionSheet.Height.FULL}), body)
+	var sheet: RegionSheet = _shell._screens["map"]._detail
+	GodPowerAPI.set_monster_spawn_rate(2.2)
+	for id: StringName in [_a_storied_place(), GameState.world.settlements.keys()[0]]:
+		var opened := func() -> void:
+			await _on_tab("map", {"settlement": id, "height": RegionSheet.Height.FULL}).call()
+			sheet._all_lords = true
+			sheet._stale = true
+			sheet.refresh()
+		await opened.call()
+		await _walk("map", opened, func() -> Node: return sheet._body)
+		var s: SettlementState = GameState.world.settlements[id]
+		# And each row that names something leads to that very thing.
+		for l: Dictionary in s.landmarks:
+			await _row_leads(opened, sheet._body, String(l["name"]), {"person": StringName(l["person"])})
+		for e in LandRecord.losses_of(id).slice(0, RegionSheet.LOSSES_SHOWN):
+			await _row_leads(opened, sheet._body, "失われた%s" % e.payload["village"] if e.payload.has("village") else
+				"%s　%s" % [ChronicleText.year(e.tick), e.payload["beast"]], {"event": e.event_id})
+		for road in Trade.roads_of(id):
+			var other: SettlementState = GameState.world.settlements[road["b"] if road["a"] == id else road["a"]]
+			await _row_leads(opened, sheet._body, other.display_name + "\n", {"settlement": other.id})
+		for lord in LandRecord.lords_of(id):
+			await _row_leads(opened, sheet._body, RegionSheet.lord_line(lord, lord == LandRecord.lords_of(id).back()),
+				{"org": lord["house"]})
+		var beast := LandRecord.beast_abroad(s)
+		if not beast.is_empty():
+			await _row_leads(opened, sheet._body, "荒らしている", {"event": StringName(beast["event"])})
+			for person: Variant in beast["fell"]:
+				await _row_leads(opened, sheet._body, GameState.get_person(StringName(str(person))).full_name,
+					{"person": StringName(str(person))})
+
+
+## A row with these words in it opens what it is about.
+func _row_leads(open: Callable, body: Control, words: String, to: Dictionary) -> void:
+	await open.call()
+	await _frames(2)
+	var rows := _links(body).filter(func(link: Control) -> bool: return _texts(link).contains(words))
+	check(not rows.is_empty(), "there is a row for '%s'" % words.strip_edges())
+	if rows.is_empty():
+		return
+	var screen: Control = _shell._screens["map"]
+	var said: Array = []
+	var listen := func(target: Variant) -> void: said.append(target)
+	screen.reveal_requested.disconnect(_shell.reveal)
+	screen.reveal_requested.connect(listen)
+	_press(rows.back())
+	screen.reveal_requested.disconnect(listen)
+	screen.reveal_requested.connect(_shell.reveal)
+	check(not said.is_empty(), "'%s' leads somewhere" % words.strip_edges())
+	for target: Variant in said:
+		for key: String in to:
+			check_eq(String(_shell._as_focus(target).get(key, "")), String(to[key]), "'%s' leads to its %s" % [words.strip_edges(), key])
+
+
+## The place with most to tell, given whatever this world did not give it: a beast
+## still abroad that somebody went after and did not come back from.
+func _a_storied_place() -> StringName:
+	var best: SettlementState = null
+	var most := -1
+	for s: SettlementState in GameState.world.settlements.values():
+		var tales := s.landmarks.size() * 4 + LandRecord.losses_of(s.id).size()
+		if tales > most:
+			most = tales
+			best = s
+	check(not best.landmarks.is_empty(), "something was built in this world")
+	var dead := GameState.get_organization(best.ruling_house_id)
+	var hunter: NotableIndividual = null
+	for p: NotableIndividual in GameState.people.values():
+		if not p.is_alive() and p.house_org_id == dead.org_id:
+			hunter = p
+	var told: Array[HistoryEvent] = HistoryLog.buffer.filter(func(e: HistoryEvent) -> bool: return e.event_type == HistoryEvent.EventType.DEED)
+	best.beast = {"name": "黒き獣", "since": SimClock.current_tick - 40, "last": SimClock.current_tick,
+		"event": String(told.back().event_id), "fell": [String(hunter.person_id)], "called": false}
+	return best.id
 
 
 ## The line of what is brewing at the head of the map, the list behind it, and the
@@ -667,6 +796,228 @@ func _from_the_chronicle() -> void:
 			func() -> Node: return _shell._screens["chronicle"]._timeline._record)
 
 
+## Follows every row of a sheet that lies over the shell itself, two of a sort. Such
+## a sheet goes where it leads at once, so each is pressed, looked after, and the way
+## back taken. What only opens another sheet, or changes this one, may do that.
+func _walk_over(kind: String, open: Callable) -> void:
+	_shut_sheets()
+	_shell._on_dock("map")
+	_shell._forget_trail()
+	await _frames(4)
+	var kept: Array[Dictionary] = Watchlist.entries.duplicate(true)
+	var body: Control = open.call()
+	await _frames(4)
+	var count := _links(body).size()
+	check_gt(count, 0, "there is something to press in %s" % kind)
+	var sorts := {}
+	for i in count:
+		if not is_instance_valid(body) or not body.is_inside_tree() or _open_sheet() == null:
+			body = open.call()
+			await _frames(3)
+		var links := _links(body)
+		if i >= links.size():
+			break
+		var link := links[i]
+		var words := _words_on(link)
+		var wanted := _promised(link)
+		var sort: String = link.get_class() + (str(wanted.keys()) if not wanted.is_empty() else (words if link is Button else ""))
+		sorts[sort] = int(sorts.get(sort, 0)) + 1
+		if sorts[sort] > OF_A_SORT and link is Button:
+			continue
+		var looked := _state_of(body)
+		# Asked before: a press may lay the page out anew, and the pill with it.
+		var chosen := link is Button and (link as Button).toggle_mode and _is_chosen(kind, words)
+		_press(link)
+		await _frames(8)
+		var went: bool = _shell.current_tab() != "map" or _shell._names_something(_shell._here())
+		var name := "%s: '%s'" % [kind, words]
+		if went:
+			var here: Dictionary = _shell._here()
+			for key: String in wanted:
+				if key != "tab":
+					check_eq(String(here.get(key, "")), String(wanted[key]), "%s leads to the %s it shows" % [name, key])
+			if wanted.is_empty():
+				# What it opens may show somebody beside what was named: the state, and who
+				# heads it.
+				check(["person", "org", "doctrine", "event", "settlement"].any(func(key: String) -> bool:
+					return here.has(key) and _is_spoken_of({key: here[key]}, words))
+					or here["tab"] == "god" and words.contains("史録"), "%s says where it leads (%s)" % [name, here])
+			_walked.get_or_add(kind, {})[_sort_of(here)] = true
+			check(_open_sheet() == null, "%s puts the sheet away" % name)
+			_shut_sheets()
+			_shell.go_back()
+			await _frames(10)
+			check_eq(_shell.current_tab(), "map", "%s: back returns" % name)
+			_shell._screens["map"]._close_detail()
+			_shell._on_dock("map")
+			_shell._forget_trail()
+			await _frames(2)
+			continue
+		check(wanted.is_empty(), "%s leads nowhere" % name)
+		check(_state_of(body) != looked or chosen, "%s does nothing" % name)
+		_shut_sheets()
+		if Watchlist.entries != kept:
+			Watchlist.entries = kept.duplicate(true)
+		await _frames(3)
+	_shut_sheets()
+	await _frames(3)
+	_followed[kind] = true
+	print("      %s: %d links" % [kind, count])
+
+
+## The pill of what is on the page already.
+func _is_chosen(kind: String, words: String) -> bool:
+	return kind == "heard:memory" and words == WatchSheet.KINDS[0][1]
+
+
+## Whatever a press on a sheet may change: what is on it, what lies over it, a
+## switch, or who is watched.
+func _state_of(body: Control) -> int:
+	var on := ""
+	if is_instance_valid(body) and body.is_inside_tree():
+		on = _texts(body)
+		for button in body.find_children("*", "Button", true, false):
+			on += (button as Button).text
+	return hash([on, _host.get_tree().get_nodes_in_group(Sheet.GROUP).size(), Watching.pauses(), Watching.pauses_for_rulers(),
+		Watchlist.entries])
+
+
+## One card of each kind of farewell: whoever came next, the last of a house, and
+## the land it left, which opens on the map.
+func _from_the_farewells() -> void:
+	var by_kind := {}
+	for farewell in Farewells.all():
+		var said := Farewells.read(farewell)
+		var best: Array = by_kind.get(farewell["kind"], [-1])
+		var leads: int = (said["after"] as Array).size() \
+			+ 4 * int((said["after"] as Array).any(func(one: Dictionary) -> bool: return one.has("focus")))
+		if leads > int(best[0]):
+			by_kind[farewell["kind"]] = [leads, farewell]
+	check(by_kind.has(Farewells.REIGN) and by_kind.has(Farewells.HOUSE), "rulers and houses have gone")
+	for kind: StringName in by_kind:
+		var farewell: Dictionary = by_kind[kind][1]
+		for one: Dictionary in Farewells.read(farewell)["after"]:
+			if one.has("focus"):
+				var place: StringName = one["focus"]["settlement"]
+				check((one["caption"] as String).contains((GameState.world.settlements[place] as SettlementState).display_name),
+					"the land it opens is named: %s" % one["caption"])
+				check_eq(one["id"], LandRecord.heir_to(place, farewell["subject"]), "and whoever had it next")
+		await _walk_over("farewell", func() -> Control: return FarewellSheet.open(_shell, farewell).body)
+
+
+## 見聞: the news, whoever is watched — one of them gone — and 追憶.
+func _from_what_was_heard() -> void:
+	Watchlist.watch(_embroiled().org_id)
+	Watchlist.watch(HouseRank.dominant_realm().leader_person_id)
+	for page: Dictionary in WatchSheet.PAGES:
+		await _walk_over("heard:%s" % page["id"], func() -> Control: return WatchSheet.open(_shell, page["id"])._sheet.body)
+	for entry: Dictionary in Watchlist.entries.duplicate():
+		Watchlist.unwatch(entry["id"])
+
+
+## The moments under a chapter, on the page of ages.
+func _from_the_ages() -> void:
+	var chronicle: Control = _shell._screens["chronicle"]
+	await _walk("chronicle", func() -> void:
+		_shell._on_dock("chronicle")
+		await _frames(2)
+		chronicle.open_mode(&"eras")
+		for i in 600:
+			if chronicle._next_chapter < 0:
+				break
+			await _frames(1),
+		func() -> Node: return chronicle._list)
+	check_gt(chronicle._list.find_children("*", "HBoxContainer", true, false).filter(func(row: Control) -> bool:
+		return row.gui_input.get_connections().size() > 0).size(), 5, "there were moments to follow")
+
+
+## The contents of 世界の書: every line opens its own page, and the arrows turn it.
+func _from_the_book() -> void:
+	var reader := (_shell._screens["chronicle"] as Control).call("open_book") as BookReader
+	for i in 2000:
+		if reader.book.is_finished() and reader._to_lay.is_empty():
+			break
+		await _frames(1)
+	check(reader.book.is_finished(), "the book is written")
+	reader.turn_to(-1)
+	var titles := reader.book.sections.map(func(s: Dictionary) -> String: return s["title"])
+	check_eq(_links(reader.sheet.body).size(), titles.size(), "every section has its line")
+	for i in titles.size():
+		reader.turn_to(-1)
+		await _frames(1)
+		var line := _links(reader.sheet.body)[i] as Button
+		check(line.text.contains(titles[i]), "%s is in the contents" % titles[i])
+		_press(line)
+		await _frames(1)
+		check_eq(reader.at, i, "its line opens %s" % titles[i])
+		check(_texts(reader.sheet.body).contains(titles[i]), "at its page")
+	var last := reader.at
+	_press(reader._back)
+	check_eq(reader.at, last - 1, "‹ turns back")
+	_press(reader._on)
+	check_eq(reader.at, last, "› turns on")
+	reader.sheet.close()
+	await _frames(20)
+
+
+## What passed between two houses: each entry opens its article, and each face the
+## person.
+func _from_a_story() -> void:
+	var house := _embroiled()
+	var other := _resented_by(house)
+	var pair := [house.org_id, other.org_id]
+	var beats: Array = Sagas.between(pair[0], pair[1])["beats"]
+	var open := func() -> void: await _on_tab("relations", {"org": house.org_id, "saga": pair}).call()
+	_shut_sheets()
+	await _wait(0.3)
+	await open.call()
+	await _frames(4)
+	check(_texts(_open_sheet()).contains(Sagas.between(pair[0], pair[1])["title"]), "the story lies open")
+	var entries := 0
+	var faces := 0
+	var count := _links(_open_sheet().body).size()
+	for i in count:
+		_shut_sheets()
+		# A story is put away over a few frames; asked for again before then it is lost.
+		await _wait(0.3)
+		await open.call()
+		await _frames(4)
+		var link := _links(_open_sheet().body)[i]
+		var wanted := _promised(link)
+		var words := _words_on(link)
+		if wanted.has("event"):
+			entries += 1
+		else:
+			faces += 1
+		if (entries if wanted.has("event") else faces) > 4:
+			continue
+		_press(link)
+		await _wait(0.4)
+		var here: Dictionary = _shell._here()
+		if wanted.has("event"):
+			check_eq(_shell.current_tab(), "chronicle", "'%s' opens in the chronicle" % words)
+			check_eq(String(here.get("event", "")), String(wanted["event"]), "at its article")
+		else:
+			check(_shell.current_tab() == "lineage" and _is_spoken_of(here, words), "'%s' leads to them (%s)" % [words, here])
+		_walked.get_or_add("saga", {})["chronicle:event" if wanted.has("event") else _sort_of(here)] = true
+		_shell.go_back()
+		await _frames(12)
+		check(_shell.current_tab() == "relations" and _open_sheet() != null, "'%s': and back to the story" % words)
+	check_eq(entries, beats.size(), "every entry of a story can be opened")
+	_shut_sheets()
+	await _wait(0.3)
+
+
+## The dock is marked by what the 事件 page shows, not by the figure behind the terms
+## of a prophecy.
+func _the_mark_says_what_is_shown() -> void:
+	_shell._sync_badges()
+	var close := Incidents.pressures().any(func(entry: Dictionary) -> bool: return entry["ready"] >= _shell.BADGE_PRESSURE)
+	for i in _shell.TABS.size():
+		if _shell.TABS[i]["id"] == "incidents":
+			check_eq((_shell._dock.get_child(i)).badge, close, "the mark on 事件")
+
+
 func _from_the_incidents() -> void:
 	await _walk("incidents", _on_tab("incidents", {"scroll": 0}),
 		func() -> Node: return _shell._screens["incidents"]._rows)
@@ -722,8 +1073,8 @@ func _stories_reopen() -> void:
 		var pressed := false
 		for link in _links(sheet.body):
 			if not pressed and GameState.get_organization(house.org_id) != null:
-				# The two houses come first; the third is the first face.
-				if _links(sheet.body).find(link) == 2:
+				# The two houses come first; what is under them that is no entry is a face.
+				if _links(sheet.body).find(link) >= 2 and not _promised(link).has("event"):
 					_press(link)
 					pressed = true
 		await _frames(20)

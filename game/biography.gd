@@ -1932,6 +1932,9 @@ static func moments_of_house(id: StringName) -> Array[Dictionary]:
 					out.append({"kind": "lowered" if down else "robbed", "tick": e.tick, "event": e,
 						"by": e.subject_org_id, "reason": String(p.get("reason", "")),
 						"place": _place(p.get("seized_settlement", ""))})
+				elif bool(p.get("escheat", false)) and e.subject_org_id == id:
+					out.append({"kind": "granted", "tick": e.tick, "event": e,
+						"from": StringName(p.get("from_house_id", "")), "place": _place(p["settlement_ids"][0])})
 				elif bool(p.get("lost_standing", false)) and e.subject_org_id == id:
 					standing = Organization.Standing.COMMONER
 					out.append({"kind": "masterless", "tick": e.tick, "event": e})
@@ -2117,6 +2120,8 @@ static func annals_of_house(id: StringName) -> Array[Dictionary]:
 					else "%sに屈し、貴族の列を外れる") % _name(m["by"])
 			"robbed":
 				text = "%sに%sを奪われる" % [_name(m["by"]), m["place"] if m["place"] != "" else "所領の一部"]
+			"granted":
+				text = "%s%sを領に加える" % ["絶えた%sの" % _name(m["from"]) if m["from"] != &"" else "主のない", m["place"]]
 			"masterless":
 				text = "仕える家を失い、士分を離れる"
 			"attainted":

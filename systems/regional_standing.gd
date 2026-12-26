@@ -21,7 +21,7 @@ static func refresh_all(tick: int) -> void:
 	for id in GameState.world.settlements:
 		var s: SettlementState = GameState.world.settlements[id]
 		s.dominant_guild_id = _dominant_guild(s)
-		_verify_ruling_house(s)
+		_verify_ruling_house(s, tick)
 
 
 static func _dominant_guild(settlement: SettlementState) -> StringName:
@@ -41,7 +41,7 @@ static func _dominant_guild(settlement: SettlementState) -> StringName:
 
 ## A region is held by a house. If that house has died out, the strongest house
 ## with a claim nearby takes it over — land does not go unheld for long.
-static func _verify_ruling_house(settlement: SettlementState) -> void:
+static func _verify_ruling_house(settlement: SettlementState, tick: int) -> void:
 	var holder := GameState.get_organization(settlement.ruling_house_id)
 	if holder != null and holder.is_active():
 		if not holder.held_settlement_ids.has(settlement.id):
@@ -67,12 +67,47 @@ static func _verify_ruling_house(settlement: SettlementState) -> void:
 		if claim > best_claim:
 			best_claim = claim
 			best = house
-	if best == null:
-		settlement.ruling_house_id = &""
-		return
-	settlement.ruling_house_id = best.org_id
-	if not best.held_settlement_ids.has(settlement.id):
-		best.held_settlement_ids.append(settlement.id)
+	# With no noble house left in the world the place stands without a lord, which
+	# is told once, on the day it happens.
+	if best != null or settlement.ruling_house_id != &"":
+		_escheat(settlement, holder, best, tick)
+
+
+## Puts on the record that a place whose lords have ended goes to another house,
+## or to nobody. GameState.apply is what gives it to them.
+static func _escheat(settlement: SettlementState, fallen: Organization, taker: Organization,
+		tick: int) -> void:
+	var facts := {
+		"escheat": true,
+		"settlement_ids": [String(settlement.id)],
+		"from_house_id": String(fallen.org_id) if fallen != null else "",
+	}
+	# Written down with it, because the seat of a country moves with its people: who
+	# was given a capital is news, and has to be the same news when read again.
+	if CivilWar.capital_of(GameState.get_organization(settlement.controlling_org_id)) == settlement:
+		facts["capital"] = true
+	HistoryLog.emit_event(
+		HistoryEvent.EventType.POWER_TRANSFER,
+		tick,
+		ChronicleText.escheat(taker, fallen, settlement, tick),
+		facts,
+		taker.org_id if taker != null else &"",
+		taker.leader_person_id if taker != null else &"",
+		_end_of(fallen))
+
+
+## The entry a house's end is told in. It is a few lines back: land passes on at
+## the same reckoning that finds the family gone.
+static func _end_of(house: Organization) -> StringName:
+	if house == null:
+		return &""
+	for i in range(HistoryLog.backbone.size() - 1, -1, -1):
+		var e: HistoryEvent = HistoryLog.backbone[i]
+		if e.tick < house.dissolved_tick:
+			break
+		if e.event_type == HistoryEvent.EventType.DISSOLVED and e.subject_org_id == house.org_id:
+			return e.event_id
+	return &""
 
 
 ## The head of the house holding this region, under the title its government uses.

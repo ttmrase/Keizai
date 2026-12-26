@@ -158,10 +158,38 @@ static func _born_to(p: NotableIndividual) -> StringName:
 
 
 ## Whether it was by marrying this partner that somebody came to be of the house
-## they are of: they came to it from outside, and the partner did not.
+## they are of: they came to it from outside, and the partner did not — or had
+## married into it before them.
 static func _went_to(mover: NotableIndividual, partner: NotableIndividual) -> bool:
 	var into := _house(mover.house_org_id)
-	return into != null and _born_to(mover) != &"" and not _belongs(mover, into) and _belongs(partner, into)
+	return into != null and _born_to(mover) != &"" and not _belongs(mover, into) \
+		and (_belongs(partner, into) or _taken_in_by(mover, partner, into))
+
+
+## Whether the match itself moved somebody to the house, or to the one it came out
+## of since. Read off the record, for a partner who was not born there either.
+static func _taken_in_by(mover: NotableIndividual, partner: NotableIndividual, into: Organization) -> bool:
+	var wed := _wedding_of(mover, partner)
+	if wed == null:
+		return false
+	var before := Biography._house_before(mover, wed)
+	var after := Biography._goes_to(mover, partner, before, Biography._house_before(partner, wed), wed.tick)
+	if after == before:
+		return false
+	var walk := into
+	while walk != null:
+		if walk.org_id == after:
+			return partner.house_org_id == into.org_id
+		if not _left_with(mover, walk):
+			return false
+		walk = _house(walk.parent_org_id)
+	return false
+
+
+static func _left_with(person: NotableIndividual, house: Organization) -> bool:
+	var founding := HistoryLog.find_event(house.origin_event_id)
+	return founding != null and (founding.subject_person_id == person.person_id
+		or (founding.payload.get("moved_person_ids", []) as Array).has(String(person.person_id)))
 
 
 ## Whether somebody is of a house without having married into it: born to it, or
@@ -174,23 +202,42 @@ static func _belongs(person: NotableIndividual, house: Organization) -> bool:
 	while walk != null and left_with_it:
 		if walk.org_id == born:
 			return true
-		var founding := HistoryLog.find_event(walk.origin_event_id)
-		left_with_it = founding != null and (founding.subject_person_id == person.person_id
-			or (founding.payload.get("moved_person_ids", []) as Array).has(String(person.person_id)))
+		left_with_it = _left_with(person, walk)
 		walk = _house(walk.parent_org_id)
 	return false
 
 
-static func _wed_at(a: NotableIndividual, b: NotableIndividual) -> int:
+static func _wedding_of(a: NotableIndividual, b: NotableIndividual) -> HistoryEvent:
 	for e in LifeIndex.events_of_person(a.person_id):
 		if e.event_type == HistoryEvent.EventType.MARRIAGE and (e.subject_person_id == b.person_id
 				or e.related_person_ids.has(b.person_id)):
+			return e
+	return null
+
+
+static func _wed_at(a: NotableIndividual, b: NotableIndividual) -> int:
+	var wed := _wedding_of(a, b)
+	return wed.tick if wed != null else -(1 << 40)
+
+
+## When somebody came to the house they are of behind a partner they had already
+## married elsewhere — it branched off, or took the two of them in; -1 if the
+## match itself brought them.
+static func _followed_at(mover: NotableIndividual, partner: NotableIndividual, wed: int) -> int:
+	var into := _house(mover.house_org_id)
+	if into == null:
+		return -1
+	if into.founding_tick > wed:
+		return into.founding_tick
+	for e in LifeIndex.events_of_person(partner.person_id):
+		if e.tick > wed and e.event_type == HistoryEvent.EventType.POWER_TRANSFER and e.subject_org_id == into.org_id \
+				and e.subject_person_id == partner.person_id and bool(e.payload.get("shelter", false)):
 			return e.tick
-	return -(1 << 40)
+	return -1
 
 
-## One who went, by the marriage that took them there; a later one in the same
-## house is added.
+## One who went, by the marriage that took them there and the year they came to be
+## of that house; a later one in the same house is added.
 static func _marriage_row(mover: NotableIndividual, partners: Array, other: StringName,
 		way: String) -> Dictionary:
 	partners.sort_custom(func(a: NotableIndividual, b: NotableIndividual) -> bool:
@@ -202,7 +249,11 @@ static func _marriage_row(mover: NotableIndividual, partners: Array, other: Stri
 	var house := _house(other)
 	var said: Array[String] = ["%s%s" % [house.formal_name() if house != null else "絶えた家", way],
 		"%sの%s" % [partner.given_name, ChronicleText.kin(mover, partner)]]
-	if tick > -(1 << 40):
+	var followed := _followed_at(mover, partner, tick)
+	if followed >= 0:
+		tick = followed
+		said.append("%sに連れ立って移る" % ChronicleText.year(tick))
+	elif tick > -(1 << 40):
 		said.append(ChronicleText.year(tick))
 	if partners.size() > 1:
 		said.append("のち%sと再婚" % (partners.back() as NotableIndividual).given_name)

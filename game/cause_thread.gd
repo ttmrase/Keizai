@@ -144,6 +144,9 @@ static func _origin_word(e: HistoryEvent) -> String:
 			return "その始まり"
 		HistoryEvent.EventType.DEATH:
 			return "先代の死"
+		HistoryEvent.EventType.DISSOLVED:
+			var gone := GameState.get_organization(origin.subject_org_id)
+			return "%sの断絶" % gone.formal_name() if gone != null else "先の領主の断絶"
 		HistoryEvent.EventType.INTRIGUE:
 			return "この政争"
 		HistoryEvent.EventType.DISASTER_OCCURRED:
