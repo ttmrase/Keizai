@@ -137,6 +137,10 @@ func _check_forced_wars() -> void:
 
 		var guard := 0
 		while not CivilWar.wars().is_empty() and guard < (CivilWar.MAX_YEARS + 3) * 4:
+			# As each house stood the year the war ended: a crown gives and takes
+			# honours while a war runs, and that is not the ending's doing.
+			for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+				honour_before[house.org_id] = house.honour
 			SimTestHarness.advance(4)
 			guard += 4
 			_check_regions("seed %d during the war" % world_seed)
