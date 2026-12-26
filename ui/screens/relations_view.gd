@@ -86,6 +86,8 @@ var _crowned: Dictionary = {}
 ## corner, so that dragging the field does not place them again.
 var _labels: Array[Dictionary] = []
 var _labels_for: Array = []
+## The families that give up their place on the field to a name while it is there.
+var _hidden: Dictionary[StringName, bool] = {}
 ## What the open sheet was last filled with.
 var _said: Array = []
 var _glide: Tween
@@ -225,7 +227,13 @@ func _frame(gliding := false) -> void:
 func _bring_the_chosen_clear() -> void:
 	if _selected_id != &"" and not _lit.is_empty() and _canvas.size.x >= 1.0:
 		_framed = true
-		_look_at(_bounds_of(_in_sight()), is_visible_in_tree(), READABLE)
+		var seen := _in_sight()
+		var box := _bounds_of(seen)
+		var room := _naming_part().size
+		# A family whose nearest tie is a long way off is still shown with it: alone on
+		# the field, nothing would say that there is one.
+		_look_at(box, is_visible_in_tree(), minf(READABLE,
+			minf(room.x / maxf(1.0, box.size.x), room.y / maxf(1.0, box.size.y))))
 
 
 ## The chosen family and as many of its ties, the nearest first, as there is room
@@ -241,7 +249,7 @@ func _in_sight() -> Array:
 	var out: Array = []
 	for id: StringName in ids:
 		var box := _bounds_of(out + [id])
-		if out.is_empty() or (box.size.x <= room.x and box.size.y <= room.y):
+		if out.size() < 2 or (box.size.x <= room.x and box.size.y <= room.y):
 			out.append(id)
 	return out
 
@@ -505,9 +513,12 @@ func _draw_field() -> void:
 	_draw_relations(true)
 	_draw_allegiances(true)
 	_draw_grudges(true)
-	for id: StringName in _spots:
-		_draw_house(GameState.get_organization(id))
 	_place_names()
+	for id: StringName in _spots:
+		# A name that was asked for and had nowhere else to go stands where a family
+		# with no part in the matter would be.
+		if not _hidden.has(id):
+			_draw_house(GameState.get_organization(id))
 	_draw_names()
 
 
@@ -629,6 +640,7 @@ func _place_names() -> void:
 		return
 	_labels_for = now
 	_labels = []
+	_hidden = {}
 	var zoom := _canvas.view_zoom
 	var ids: Array[StringName] = []
 	var arms: Dictionary[StringName, Rect2] = {}
@@ -666,8 +678,12 @@ func _place_names() -> void:
 		if room.is_empty() and id == _selected_id:
 			room = _room_for(id, lines.slice(0, 1), {}, taken, true)
 		if not room.is_empty():
-			taken.append(Rect2(room["at"], room["size"]))
+			var box := Rect2(room["at"], room["size"])
+			taken.append(box)
 			_labels.append(room)
+			for other in arms:
+				if other != id and _selected_id != &"" and not _lit.has(other) and arms[other].intersects(box):
+					_hidden[other] = true
 
 
 ## Where these lines can go about a family's arms, or {} if nowhere.
@@ -682,8 +698,11 @@ func _room_for(id: StringName, lines: Array, arms: Dictionary[StringName, Rect2]
 	var middle: Vector2 = _spots[id] * zoom
 	var reach := _radius_of(GameState.get_organization(id)) * zoom + (14.0 * zoom if id == _selected_id else 4.0)
 	var above := reach + (26.0 if _crowned.has(id) else 2.0)
+	var slant := reach * 0.7 + 3.0
 	for at: Vector2 in [middle + Vector2(-box.x * 0.5, reach), middle + Vector2(-box.x * 0.5, -above - box.y),
-			middle + Vector2(reach + 4.0, -box.y * 0.5), middle + Vector2(-reach - 4.0 - box.x, -box.y * 0.5)]:
+			middle + Vector2(reach + 4.0, -box.y * 0.5), middle + Vector2(-reach - 4.0 - box.x, -box.y * 0.5),
+			middle + Vector2(slant, slant - 6.0), middle + Vector2(-slant - box.x, slant - 6.0),
+			middle + Vector2(slant, -slant - box.y + 6.0), middle + Vector2(-slant - box.x, -slant - box.y + 6.0)]:
 		var room := Rect2(at, box)
 		if taken.any(func(other: Rect2) -> bool: return other.intersects(room)):
 			continue

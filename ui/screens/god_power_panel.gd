@@ -149,7 +149,7 @@ func open_page(title: String) -> void:
 	page = title
 	for name: String in PAGES:
 		(_pages[name] as Control).visible = name == title
-		Palette.style_pill(_pills[name], name == title)
+		Palette.style_chip(_pills[name], name == title)
 	_strip.visible = title in [DIALS, CALAMITIES]
 	_place_scroll()
 	_sync()

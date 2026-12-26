@@ -29,6 +29,7 @@ func run_in_tree(host: Node) -> void:
 	_whole_world_in_view("when it is first seen")
 
 	await _worlds_of_every_size()
+	await _nothing_over_anything()
 	await _open_and_read()
 	await _call_down()
 	await _ends_in_its_season()
@@ -37,6 +38,7 @@ func run_in_tree(host: Node) -> void:
 	await _back_to_the_whole()
 	await _years_go_by()
 	await _labels()
+	await _everything_at_a_glance()
 	await _follow_and_return()
 	_shell.queue_free()
 	await _frames(2)
@@ -77,6 +79,58 @@ func _worlds_of_every_size() -> void:
 	await _frames(3)
 
 
+## At the opening zoom no mark, name, sign or arms lies over another, in a world of
+## any size with everything going on in it at once; and what stands over the land
+## leaves most of the screen to it.
+func _nothing_over_anything() -> void:
+	for size: String in ["small", "medium", "large"]:
+		for world_seed: int in [7001, 41, 6060]:
+			WorldGenerator.generate(world_seed, {"size": size})
+			SimClock.start(0)
+			SimClock.set_time_scale(0.0)
+			SimTestHarness.advance(120)
+			_shell._news.dismiss()
+			_shell._news._clear()
+			Oracle.might = 100.0
+			Oracle.call_down_upon(&"drought", _map._order[0])
+			Oracle.might = 100.0
+			Oracle.call_down_upon(&"plague", _map._order[0])
+			for i in _map._order.size():
+				var s := _town(_map._order[i])
+				s.unrest = 0.9 if i % 2 == 0 else 0.0
+				s.starving = i % 3 == 0
+				if i % 2 == 0:
+					s.landmarks.append({"thing": "bridge", "name": "橋", "person": "", "tick": 0})
+				if i < Watchlist.MAX:
+					Watchlist.watch(s.ruling_house_id)
+			for road: Dictionary in Trade.roads():
+				(GameState.world.trade_flows.get_or_add(road["key"], {}) as Dictionary)["cut"] = Trade.UNREST
+			_map._on_world_changed()
+			# As wide and as tall as a phone has it, whatever this window is.
+			_shell.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+			_shell.size = Vector2(720, 1492)
+			await _frames(4)
+			_map._frame_world()
+			for overlay: int in [_map.Overlay.HOUSE, _map.Overlay.TRADE]:
+				_map._on_overlay(overlay)
+				var said: Dictionary = _map.measure()
+				check((said["overlaps"] as Array).is_empty(), "%s world of seed %d: %s" % [size, world_seed, said["overlaps"]])
+				check(float(said["furniture"]) + 46.0 <= 300.0, "%d units over the land" % (float(said["furniture"]) + 46.0))
+			_map._on_overlay(_map.Overlay.HOUSE)
+			_map._open_town(_map._order[0], RegionSheet.Height.LOW)
+			await _frames(4)
+			check_gt(float(_map.measure()["land"]), 799.0, "and 800 for it with a town open, %s, seed %d" % [size, world_seed])
+			_map._close_detail()
+			Watchlist.forget()
+	_shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	SimTestHarness.fresh_world(6060)
+	SimTestHarness.advance(600)
+	_shell._news.dismiss()
+	_shell._news._clear()
+	_map._on_world_changed()
+	await _frames(3)
+
+
 func _open_and_read() -> void:
 	for id: StringName in GameState.world.settlements:
 		_map._frame_world()
@@ -90,6 +144,8 @@ func _open_and_read() -> void:
 			"%s should stay clear of its own record" % _town(id).display_name)
 		check(sheet._hand.get_global_rect().end.y <= _map.get_global_rect().end.y + 1.0,
 			"and the button that acts on it should be in sight at the lowest height")
+		check(sheet._glance.is_visible_in_tree() and sheet._glance.get_global_rect().end.y <= _map.get_global_rect().end.y,
+			"with what matters there now")
 		check(sheet._title.text == _town(id).display_name, "it should say whose record it is")
 	var sheet: RegionSheet = _map._detail
 	# The strip at the top raises it, by a tap or by a drag, and pulls it away.
@@ -100,6 +156,10 @@ func _open_and_read() -> void:
 	_grip(sheet, -600.0)
 	await _frames(3)
 	check_eq(sheet.height(), RegionSheet.Height.FULL, "a pull upwards should open it whole")
+	for button: Button in sheet._more.find_children("*", "Button", true, false):
+		if button.text.begins_with("さらに昔の領主"):
+			button.pressed.emit()
+	await _frames(2)
 	check(_all_text(sheet).contains("土地の物語") and _all_text(sheet).contains("開闢より"),
 		"where its lords can be read back to the first")
 	_grip(sheet, 2000.0)
@@ -147,6 +207,12 @@ func _call_down() -> void:
 	check_eq(Array(_map._regional_calamities()[0]).count(0), 15, "and nowhere else")
 	check_eq(int(_map._calamity()["kind"]), 0, "not over the world")
 	check(_all_text(_map._running).contains(_town(id).display_name), "and name it in the strip")
+	check(_map._running_badge.is_visible_in_tree() and not _map._running.is_visible_in_tree(),
+		"which is behind a mark at the end of the line")
+	_map._running_badge.pressed.emit()
+	await _frames(2)
+	check(_map._running.is_visible_in_tree(), "and let down by it")
+	_map._running_badge.pressed.emit()
 
 	# Refused: said on the card, and nothing happens for being pressed.
 	_map._open_hand()
@@ -283,6 +349,7 @@ func _ends_in_its_season() -> void:
 		check_eq(_all_text(_map._running).contains("大火"), running, "the strip should keep up")
 		check_eq(_all_text(_map._detail._now_box).contains("大火"), running, "and the record")
 	check(Oracle.regional_running().is_empty(), "the fire should be out")
+	check(not _map._running_badge.visible, "and its mark gone from the line")
 
 
 ## With both hands full it is said once, and the cards go on saying what they do.
@@ -322,6 +389,49 @@ func _labels() -> void:
 	check_eq(_map._selected_id, id, "and lead to its town")
 	_map._pings.clear()
 	_map._close_detail()
+
+
+## However much is wrong with a place, the one line of the lowest height keeps to the
+## width of the screen, and what it has no room for it counts.
+func _everything_at_a_glance() -> void:
+	_shell.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_shell.size = Vector2(720, 1492)
+	var id: StringName = _map._order[0]
+	var s := _town(id)
+	var before := [s.starving, s.beast.duplicate(), GameState.world.trade_flows.duplicate(true)]
+	GodPowerAPI.set_monster_spawn_rate(3.0)
+	for called: Array in [[&"monster_incursion"], [&"monster_incursion", &"mineral_strike"]]:
+		for hungry: bool in [false, true]:
+			GameState.world.active_disasters.clear()
+			for one: StringName in called:
+				Oracle.might = 100.0
+				check(Oracle.call_down_upon(one, id), "%s should come when it is called" % one)
+			for inst in GameState.world.active_disasters:
+				# In the last of its years, which takes the most words.
+				inst.start_tick = SimClock.current_tick - inst.duration_ticks + 2
+			s.beast = {"name": "クニ塞の黒角", "since": 0, "last": SimClock.current_tick, "fell": []}
+			s.starving = hungry
+			for road: Dictionary in Trade.roads_of(id):
+				(GameState.world.trade_flows.get_or_add(road["key"], {}) as Dictionary)["cut"] = Trade.MONSTERS
+			_map._open_town(id, RegionSheet.Height.LOW)
+			_map._detail.refresh()
+			await _frames(4)
+			var sheet: RegionSheet = _map._detail
+			var says := _all_text(sheet._glance)
+			check_near(sheet.size.x, 720.0, 0.5, "the sheet should be as wide as the screen with: %s" % says)
+			check(sheet._glance.get_combined_minimum_size().x <= sheet._glance.size.x + 0.5, "and hold its line: %s" % says)
+			check(says.contains("飢饉") == hungry and says.contains("魔物の大侵攻") and (hungry or called.size() > 1 or says.contains("黒角")), "the gravest first: %s" % says)
+			var there := called.size() + 2 + int(hungry)
+			var shown := sheet._glance.get_children().filter(func(c: Node) -> bool: return c is HBoxContainer).size()
+			check(shown == there or says.contains("ほか%d" % (there - shown)), "and the rest counted: %s" % says)
+			_map._close_detail()
+	GameState.world.active_disasters.clear()
+	GodPowerAPI.set_monster_spawn_rate(1.0)
+	s.starving = before[0]
+	s.beast = before[1]
+	GameState.world.trade_flows = before[2]
+	_shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	await _frames(3)
 
 
 # ------------------------------------------------------------------- helpers

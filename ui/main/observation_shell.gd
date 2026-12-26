@@ -404,9 +404,12 @@ func _forget_trail() -> void:
 
 
 ## Choosing a tab is setting out afresh, not following something, so there is
-## nothing to come back to.
+## nothing to come back to; and whatever sheet a screen had opened is put away with it.
 func _on_dock(id: String) -> void:
 	_forget_trail()
+	for node in get_tree().get_nodes_in_group(Sheet.GROUP):
+		if _screen_host.is_ancestor_of(node):
+			(node as Sheet).close()
 	show_tab(id)
 
 
@@ -442,7 +445,7 @@ func go_back() -> void:
 	if is_instance_valid(_exit) and not _exit.is_queued_for_deletion():
 		_exit.answer(false)
 		return
-	if _close_dialog() or _close_sheet(false):
+	if _close_sheet(false):
 		return
 	if not is_visible_in_tree():
 		_ask_to_leave()
@@ -461,16 +464,6 @@ func go_back() -> void:
 		show_tab("map")
 		return
 	_ask_to_leave()
-
-
-## The naming and confirmation boxes are windows of their own.
-func _close_dialog() -> bool:
-	for node in get_tree().root.find_children("*", "AcceptDialog", true, false):
-		var dialog := node as AcceptDialog
-		if dialog.visible:
-			dialog.hide()
-			return true
-	return false
 
 
 ## Closes the sheet on top: one opened by a screen lies under a news card, one

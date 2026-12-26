@@ -323,6 +323,38 @@ static func draw(ci: CanvasItem, glyph: StringName, centre: Vector2, size: float
 			for y: float in [-0.2, 0.15, 0.5]:
 				_poly_line(ci, centre, r, [Vector2(-0.98, y), Vector2(-0.82, y - 0.12), Vector2(-0.66, y),
 					Vector2(-0.5, y - 0.12)], colour, w * 0.8)
+		&"onward":
+			# The › at the end of whatever leads somewhere.
+			_poly_line(ci, centre, r, [Vector2(-0.3, -0.75), Vector2(0.35, 0.0), Vector2(-0.3, 0.75)], colour, maxf(2.0, w))
+		&"hunger":
+			# An ear with nothing on one side of it, struck through.
+			_line(ci, centre, r, Vector2(0, 0.9), Vector2(0, -0.6), colour, w)
+			for i in 2:
+				var y: float = -0.35 + 0.55 * i
+				_leaf(ci, centre, r, Vector2(0, y), Vector2(-0.7, y - 0.5), colour)
+				_leaf(ci, centre, r, Vector2(0, y), Vector2(0.7, y - 0.5), colour)
+			_line(ci, centre, r, Vector2(-0.8, 0.85), Vector2(0.8, -0.05), colour.darkened(0.75), w * 2.4)
+			_line(ci, centre, r, Vector2(-0.8, 0.85), Vector2(0.8, -0.05), colour, w)
+		&"hills":
+			for hill: Array in [[-0.42, 0.52], [0.42, 0.42]]:
+				ci.draw_arc(centre + Vector2(hill[0], 0.45) * r, r * float(hill[1]), PI, TAU, 12, colour, w * 1.3, true)
+		&"grass":
+			for tuft: Vector2 in [Vector2(-0.55, 0.35), Vector2(0.45, 0.5), Vector2(0.0, -0.15)]:
+				for lean: float in [-0.22, 0.0, 0.22]:
+					_line(ci, centre, r, tuft, tuft + Vector2(lean, -0.45), colour, w)
+		&"waves":
+			for row in 3:
+				var points: Array = []
+				for t in 9:
+					points.append(Vector2(-0.8 + 0.2 * t + (0.12 if row == 1 else 0.0),
+						-0.45 + 0.45 * row + sin(t * PI * 0.5) * 0.13))
+				_poly_line(ci, centre, r, points, colour, w)
+		&"river":
+			for bank: float in [-0.2, 0.2]:
+				var points: Array = []
+				for t in 11:
+					points.append(Vector2(-0.95 + 0.19 * t, sin(t * 0.63) * 0.42 + bank))
+				_poly_line(ci, centre, r, points, colour, w)
 		&"eye":
 			# An open eye: what the reader is watching.
 			for flip: float in [1.0, -1.0]:
@@ -403,6 +435,13 @@ static func deed_look(payload: Dictionary) -> Dictionary:
 			return {"glyph": thing_glyph(String(payload.get("thing", ""))), "colour": Palette.ACCENT,
 				"label": "普請"}
 	return {"glyph": &"scroll", "colour": Palette.TEXT_MUTED, "label": "逸話"}
+
+
+## The marks the ground under a town is drawn with.
+const GROUND_GLYPHS := {
+	Terrain.RIVER: &"river", Terrain.PLAIN: &"grass", Terrain.HILLS: &"hills", Terrain.MOUNTAIN: &"mountain",
+	Terrain.FOREST: &"pine", Terrain.COAST: &"waves", Terrain.LAKE: &"waves",
+}
 
 
 static func thing_glyph(thing: String) -> StringName:

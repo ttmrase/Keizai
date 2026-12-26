@@ -218,13 +218,7 @@ func _sync_record() -> void:
 	words.add_child(detail)
 	_record_detail = detail
 	head.add_child(words)
-	var close := Button.new()
-	close.text = "✕"
-	close.flat = true
-	close.focus_mode = Control.FOCUS_NONE
-	close.custom_minimum_size = Vector2(Palette.TOUCH_MIN, Palette.TOUCH_MIN)
-	close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	close.add_theme_font_size_override("font_size", Palette.FONT_TITLE)
+	var close := HeadButton.make(&"close", "閉じる")
 	close.pressed.connect(choose.bind({}))
 	head.add_child(close)
 	rows.add_child(head)

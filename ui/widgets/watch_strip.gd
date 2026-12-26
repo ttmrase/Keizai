@@ -1,22 +1,19 @@
 class_name WatchStrip
 extends HBoxContainer
 
-## Those the reader is watching, across the top of the map: a face or arms, a
-## name, and in two or three characters how they are — how old the head is, that
-## two are left, that a quarrel is on. A tap goes to them. Whoever is gone stays,
-## greyed, and a tap on them opens their farewell, until they are seen off.
+## Those the reader is watching, let down over the map by the eye at the end of its
+## line: a face or arms, a name, and in two or three characters how they are — how
+## old the head is, that two are left, that a quarrel is on. A tap goes to them.
+## Whoever is gone stays, greyed, and a tap on them opens their farewell, until they
+## are seen off.
 ##
-## At the end is the way to the rest: the list itself, the news and 追憶. With
-## nobody on the list that is all there is of the strip.
+## At the end is the way to the rest: the list itself, the news and 追憶.
 
 signal reveal_requested(focus: Dictionary)
-## It has become taller or gone: whatever is laid out around it should look again.
-signal height_changed
 
-const STATE_COLOURS := [Palette.TEXT_MUTED, Color("e08a72"), Palette.TEXT_DIM]
-const ALONE_WIDTH := 128.0
+const STATE_COLOURS := [Palette.TEXT_MUTED, Color("e08a72"), Palette.TEXT_MUTED]
 const CHIP_WIDTH := 150.0
-## The way to the rest, when there is a row of them before it.
+## The way to the rest.
 const MORE_WIDTH := 54.0
 ## Of a chip: its edges, and between the face and the words.
 const PAD := 5
@@ -30,7 +27,6 @@ var _more: Button
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_theme_constant_override("separation", 4)
-	alignment = BoxContainer.ALIGNMENT_END
 
 
 func _ready() -> void:
@@ -56,11 +52,6 @@ func _ready() -> void:
 	refresh()
 
 
-## Whether anybody is on it: it takes a row of its own only then.
-func is_long() -> bool:
-	return not _shown.is_empty()
-
-
 ## What it says is looked up every season, but a chip is only made again when
 ## somebody comes or goes: one remade under a finger never hears it lift.
 func refresh() -> void:
@@ -68,11 +59,8 @@ func refresh() -> void:
 	for entry in Watchlist.entries:
 		ids.append(entry["id"])
 	if ids != _shown:
-		var was_long := is_long()
 		_shown = ids
 		_rebuild()
-		if was_long != is_long():
-			height_changed.emit()
 	for chip in _chips:
 		var state := Watching.state_of(chip["id"])
 		var name := Watching.short_name_of(chip["id"])
@@ -103,9 +91,8 @@ func _rebuild() -> void:
 		(chip["chip"] as Control).custom_minimum_size.x = 0.0 if _shown.size() >= Watchlist.MAX else CHIP_WIDTH
 		(chip["chip"] as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL \
 			if _shown.size() >= Watchlist.MAX else Control.SIZE_FILL
-	alignment = BoxContainer.ALIGNMENT_BEGIN if is_long() else BoxContainer.ALIGNMENT_END
 	move_child(_more, -1)
-	_more.custom_minimum_size = Vector2(MORE_WIDTH if is_long() else ALONE_WIDTH, Palette.TOUCH_MIN)
+	_more.custom_minimum_size = Vector2(MORE_WIDTH, Palette.TOUCH_MIN)
 
 
 func _make_chip(id: StringName) -> Dictionary:
@@ -171,11 +158,6 @@ func _follow(id: StringName) -> void:
 
 func _draw_more() -> void:
 	var middle := _more.size * 0.5
-	if is_long():
-		Glyph.draw(_more, &"eye", middle, 28, Watching.COLOUR)
-	else:
-		Glyph.draw(_more, &"eye", Vector2(30, middle.y), 26, Watching.COLOUR)
-		_more.draw_string(get_theme_default_font(), Vector2(52, middle.y + 6), "見守る",
-			HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_BODY, Palette.TEXT)
+	Glyph.draw(_more, &"scroll", middle, 24, Watching.COLOUR)
 	if not Watchlist.unread.is_empty():
 		_more.draw_circle(Vector2(_more.size.x - 13, 17), 6.0, Palette.ACCENT, true, -1.0, true)

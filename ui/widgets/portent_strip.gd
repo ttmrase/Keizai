@@ -21,6 +21,8 @@ const TURN_SECONDS := 7.0
 ## Somebody who has just touched it is reading it.
 const HELD_SECONDS := 10.0
 const SWIPE := 48.0
+## What stands between the parts of what is said under a portent.
+const BETWEEN := "　・　"
 
 var _items: Array[Dictionary] = []
 var _index := 0
@@ -78,6 +80,7 @@ func _ready() -> void:
 	head.add_child(_title)
 	_sub = _line(Palette.FONT_CAPTION, Palette.TEXT_MUTED)
 	words.add_child(_sub)
+	_sub.resized.connect(_say_under)
 	# "2/4", and that there is more behind it.
 	_count_box = HBoxContainer.new()
 	_count_box.custom_minimum_size = Vector2(60, 0)
@@ -89,7 +92,7 @@ func _ready() -> void:
 	_count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_count_box.add_child(_count)
-	var arrow := GlyphIcon.make(&"play", Palette.TEXT_MUTED, 16)
+	var arrow := GlyphIcon.make(&"onward", Palette.TEXT_MUTED, 16)
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_count_box.add_child(arrow)
 	custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
@@ -156,9 +159,22 @@ func _show() -> void:
 	_label.text = item["label"]
 	_label.add_theme_color_override("font_color", colour.lightened(0.1))
 	_title.text = item["title"]
-	_sub.text = item["sub"]
+	_say_under()
 	_box.border_color = Color(colour, 0.8)
 	_count.text = "%d/%d" % [_index + 1, _items.size()] if _items.size() > 1 else ""
+
+
+## What there is to say under it. Where it is too long for the line, how much time is
+## left — which comes last — is said first, so that it is not what is cut off.
+func _say_under() -> void:
+	if _index >= _items.size():
+		return
+	var words := String(_items[_index]["sub"])
+	var parts := words.split(BETWEEN)
+	if parts.size() > 1 and parts[parts.size() - 1].begins_with("あと") and _sub.get_theme_default_font() \
+			.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_CAPTION).x > _sub.size.x:
+		words = BETWEEN.join([parts[parts.size() - 1]] + Array(parts.slice(0, parts.size() - 1)))
+	_sub.text = words
 
 
 func _on_input(event: InputEvent) -> void:

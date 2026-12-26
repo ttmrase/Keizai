@@ -44,6 +44,11 @@ const TAG_REACH := 10.0
 ## on the screen for the world to be all in view.
 const LAND_REACH := Vector2(165, 190)
 const EDGE := 10.0
+## How often a second the small flames are drawn anew, and from what anger there is one.
+const FLICKER := 8.0
+const RESTLESS := 0.45
+## No town is drawn smaller than this on the screen, or its arms are a speck.
+const LEAST_TOWN := 30.0
 
 ## Below the first of these a place is drawn as a hamlet, above the second as a
 ## city; and how much bigger the mark of a city this size is than of nowhere.
@@ -65,13 +70,32 @@ var _overlay: int = Overlay.HOUSE
 
 var _land: ColorRect
 var _land_material: ShaderMaterial
+## What moves by itself is drawn on sheets of its own — the ripples behind the
+## towns, the flickering marks and the rising labels before them — so that a flame
+## does not mean drawing every town and road again.
+var _ripples: Control
+var _marks: Control
+## Where everything stands at the present zoom, and what it was worked out from.
+var _layout: MapLayout
+var _laid_for: Array = []
+## A season has passed since it was last compared with what stands there: done once a
+## frame, for a run to the next turning point puts several into one.
+var _look_again := false
 var _chips: HBoxContainer
+var _chips_back: ColorRect
 var _legend: MapLegend
 var _caravans: MapCaravans
 ## The legend entry whose regions are picked out from the rest.
 var _lit: StringName = &""
+## The line under the buttons: what is brewing, and at its end what is running and
+## who is watched, each a mark that lets down a row of its own when it is asked for.
+var _line: HBoxContainer
 var _running: CalamityStrip
 var _watch: WatchStrip
+var _running_badge: HeadButton
+var _watch_badge: HeadButton
+## Which row is let down: &"running", &"watched" or none.
+var _drawer: StringName = &""
 var _whole: Button
 var _hand: RegionHandSheet
 ## The view that shows the whole world: zoom, and offset. The map keeps to it
@@ -99,20 +123,21 @@ var _clock := 0.0
 func _ready() -> void:
 	_build_land()
 	_build_chips()
-	_build_portents()
-	_build_running()
-	_build_watch()
+	_build_line()
 	_build_legend()
 	_build_whole_button()
 	move_child(_detail, -1)
 
 	_canvas.draw.connect(_draw_map)
-	_caravans = MapCaravans.over(_canvas, MAP_SIZE)
+	_ripples = _sheet_over_land(_draw_ripples)
+	_ripples.show_behind_parent = true
+	_caravans = MapCaravans.over(_canvas, MAP_SIZE, layout)
+	_marks = _sheet_over_land(_draw_marks)
 	_canvas.canvas_tapped.connect(_on_tapped)
 	Oracle.prophecies_changed.connect(_canvas.queue_redraw)
 	_canvas.resized.connect(_on_resized)
 	visibility_changed.connect(_on_resized)
-	_portents.resized.connect(_on_resized)
+	_line.resized.connect(_on_resized)
 	EventBus.tick_advanced.connect(_on_tick)
 	EventBus.game_loaded.connect(_on_world_changed)
 	EventBus.world_reset.connect(_on_world_changed)
@@ -122,7 +147,9 @@ func _ready() -> void:
 	_detail.focus_requested.connect(func(focus: Dictionary): reveal_requested.emit(focus))
 	_detail.hand_requested.connect(_open_hand)
 	_detail.rename_requested.connect(_on_rename_pressed)
-	_detail.height_changed.connect(func(): _keep_selection_clear_of_detail(_selected_id))
+	_detail.height_changed.connect(func():
+		_sync_line()
+		_keep_selection_clear_of_detail(_selected_id))
 
 	_rename_dialog = RenameDialog.new()
 	add_child(_rename_dialog)
@@ -193,6 +220,7 @@ func current_focus() -> Dictionary:
 
 func _on_world_changed() -> void:
 	_pings.clear()
+	_layout = null
 	_selected_id = &""
 	_lit = &""
 	_detail.close()
@@ -229,7 +257,9 @@ func _on_tick(tick: int) -> void:
 	# A calamity begins, ends and enters another of its years in any season.
 	if tick % SimConfig.TICKS_PER_YEAR == 0 or _abroad != _abroad_now():
 		_refresh()
-	elif _selected_id != &"":
+		return
+	_look_again = true
+	if _selected_id != &"":
 		# A lord can die in any season too; the sheet rebuilds only what changed.
 		_detail.refresh()
 
@@ -244,33 +274,54 @@ func _refresh() -> void:
 	_sync_land()
 	_rebuild_legend()
 	_running.refresh()
+	_sync_line()
 	_canvas.queue_redraw()
 	if _selected_id != &"":
 		_detail.refresh()
 
 
 func _process(delta: float) -> void:
-	_clock += delta
 	if not is_visible_in_tree():
 		return
+	if _look_again:
+		_look_again = false
+		if _laid_for != _what_stands():
+			_canvas.queue_redraw()
 	if not _pings.is_empty():
 		for ping in _pings:
 			ping["age"] = float(ping["age"]) + delta
 		_pings = _pings.filter(func(p): return float(p["age"]) < PING_LIFE)
-		_canvas.queue_redraw()
-	elif _has_restless_town() or not Oracle.prophecies.is_empty() \
-			or not CivilWar.wars().is_empty() or not Oracle.regional_running().is_empty():
-		# The small flames over angry towns flicker, and the mark on a foretold
-		# family glows, which needs a redraw now and again — not every frame.
-		if int(_clock * 8.0) != int((_clock - delta) * 8.0):
-			_canvas.queue_redraw()
+		_ripples.queue_redraw()
+		_marks.queue_redraw()
+	# The flames flicker and what is foretold glows while time runs; stopped, the
+	# map is a picture and costs what one does.
+	if SimClock.time_scale <= 0.0:
+		return
+	_clock += delta
+	if int(_clock * FLICKER) != int((_clock - delta) * FLICKER) and _has_flickering():
+		_marks.queue_redraw()
 
 
-func _has_restless_town() -> bool:
-	for id in GameState.world.settlements:
-		if GameState.world.settlements[id].unrest >= 0.45:
-			return true
+func _has_flickering() -> bool:
+	if not Oracle.prophecies.is_empty():
+		return true
+	if _layout == null:
+		return false
+	for id in _layout.towns:
+		for mark: Dictionary in _layout.towns[id]["marks"]:
+			if mark["kind"] in [&"unrest", &"battle"]:
+				return true
 	return false
+
+
+func _sheet_over_land(drawing: Callable) -> Control:
+	var out := Control.new()
+	out.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	out.set_anchors_preset(Control.PRESET_FULL_RECT)
+	out.draw.connect(drawing)
+	_canvas.add_child(out)
+	_canvas.draw.connect(out.queue_redraw)
+	return out
 
 
 ## Shows the whole world in what is left of the screen between the controls laid
@@ -292,12 +343,10 @@ func _frame_world() -> void:
 	_canvas.queue_redraw()
 
 
-## Below the buttons, the portents, those watched if there are any, and a row of
-## what is running. The row is allowed for whether or not there is one, or the land
-## would jump every time a calamity came or went.
+## Below the buttons, the line under them, and a row the reader has let down.
 func _controls_end() -> float:
-	return _portents.position.y + _portents.size.y + Palette.TOUCH_MIN \
-		+ (Palette.TOUCH_MIN if _watch != null and _watch.is_long() else 0)
+	var row: float = {&"running": _running.size.y, &"watched": _watch.size.y}.get(_drawer, 0.0)
+	return _line.position.y + _line.size.y + row + 4.0
 
 
 func _can_frame() -> bool:
@@ -508,6 +557,14 @@ static func _fx_kind_of(definition_id: StringName) -> int:
 # -------------------------------------------------------------- the question
 
 func _build_chips() -> void:
+	# Names slide under the buttons when a record is drawn up over the land.
+	_chips_back = ColorRect.new()
+	_chips_back.color = Color(Palette.BG, 0.9)
+	_chips_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chips_back.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_chips_back.offset_bottom = RegionSheet.FULL_LEAVES
+	_chips_back.visible = false
+	add_child(_chips_back)
 	_chips = HBoxContainer.new()
 	_chips.add_theme_constant_override("separation", 6)
 	_chips.set_anchors_preset(Control.PRESET_TOP_WIDE)
@@ -529,17 +586,107 @@ func _build_chips() -> void:
 	_style_chips()
 
 
-## What is brewing, in a line under the chips. Tapping it goes to where the
-## thing can be watched — or stays here, if the map is that place.
-func _build_portents() -> void:
+## One line under the buttons, whatever is going on: what is brewing, and marks at
+## its end that let down the rest. Three rows of it took a quarter of the land.
+func _build_line() -> void:
+	_line = HBoxContainer.new()
+	_line.add_theme_constant_override("separation", 2)
+	_line.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_line.offset_left = EDGE
+	_line.offset_right = -EDGE + 6.0
+	_line.offset_top = 4 + Palette.TOUCH_MIN
+	add_child(_line)
+	# Tapping it goes to where the thing can be watched — or stays here, if the map
+	# is that place.
 	_portents = PortentStrip.new()
-	_portents.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_portents.offset_left = 10
-	_portents.offset_right = -10
-	_portents.offset_top = 4 + Palette.TOUCH_MIN
-	add_child(_portents)
+	_portents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_line.add_child(_portents)
 	_portents.chosen.connect(_on_portent)
 	_portents.list_requested.connect(func(): _portents.open_list(self))
+	_running_badge = _badge(&"sun", "下した災厄と恵み", &"running")
+	_watch_badge = _badge(&"eye", "見守る", &"watched")
+
+	_running = CalamityStrip.new()
+	add_child(_running)
+	_running.place_chosen.connect(func(id: StringName): _open_town(id))
+	_running.god_requested.connect(func(): tab_requested.emit("god"))
+	_watch = WatchStrip.new()
+	add_child(_watch)
+	_watch.reveal_requested.connect(func(focus: Dictionary): reveal_requested.emit(focus))
+	for row: Control in [_running, _watch]:
+		row.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		row.offset_left = EDGE
+		row.offset_right = -EDGE
+		row.offset_top = 6 + Palette.TOUCH_MIN * 2
+		row.offset_bottom = row.offset_top + Palette.TOUCH_MIN
+		# More is running than one row has room for.
+		row.resized.connect(_on_resized)
+	Watchlist.changed.connect(func():
+		_sync_line()
+		_canvas.queue_redraw())
+	EventBus.power_recalculated.connect(func(_tick: int): if is_visible_in_tree(): _sync_line())
+	_sync_line()
+
+
+func _badge(glyph: StringName, called: String, drawer: StringName) -> HeadButton:
+	var out := HeadButton.make(glyph, called)
+	out.fill = Color(0.06, 0.05, 0.04, 0.88)
+	out.pressed.connect(_on_badge.bind(drawer))
+	_line.add_child(out)
+	return out
+
+
+func _on_badge(drawer: StringName) -> void:
+	if drawer == &"watched" and Watchlist.entries.is_empty():
+		WatchSheet.open(FarewellSheet.host_of(self), &"memory" if not Watchlist.unread.is_empty() else &"watched")
+		return
+	_let_down(&"" if _drawer == drawer else drawer)
+
+
+## A row with nothing left in it goes, unless something has come to it meanwhile.
+func _put_away_empty() -> void:
+	if _drawer == &"running" and CalamityStrip.entries_now().is_empty() \
+			or _drawer == &"watched" and Watchlist.entries.is_empty():
+		_let_down(&"")
+
+
+func _let_down(drawer: StringName) -> void:
+	var whole := _is_whole()
+	_drawer = drawer
+	_sync_line()
+	if whole:
+		_frame_world()
+
+
+## The marks at the end of the line say how much there is behind them, and which
+## of the watched is in trouble without being asked.
+func _sync_line() -> void:
+	var running := CalamityStrip.entries_now()
+	_running_badge.visible = not running.is_empty()
+	if not running.is_empty():
+		var harm := running.filter(func(entry: Dictionary) -> bool: return not entry["good"])
+		var worst: Dictionary = harm[0] if not harm.is_empty() else running[0]
+		_running_badge.mark = worst["glyph"]
+		_running_badge.tint = Palette.GOOD if worst["good"] else Palette.DANGER.lightened(0.2)
+		_running_badge.count = running.size()
+	var watched := Watchlist.entries.size()
+	_watch_badge.count = watched
+	_watch_badge.dot = not Watchlist.unread.is_empty()
+	_watch_badge.tint = Watching.COLOUR if watched > 0 else Palette.TEXT
+	if _drawer == &"running" and running.is_empty() or _drawer == &"watched" and watched == 0:
+		_put_away_empty.call_deferred()
+	# A record opened all the way comes up over it.
+	var clear := not _detail.visible or _detail.height() != RegionSheet.Height.FULL
+	_line.visible = clear
+	_chips_back.visible = _detail.visible and _detail.height() != RegionSheet.Height.LOW
+	_running.visible = clear and _drawer == &"running"
+	_watch.visible = clear and _drawer == &"watched"
+	_running_badge.edge = _running_badge.tint if _drawer == &"running" else Color(1, 1, 1, 0.14)
+	_watch_badge.edge = Watching.COLOUR if _drawer == &"watched" else Color(1, 1, 1, 0.14)
+	var ailing := Watchlist.entries.any(func(entry: Dictionary) -> bool:
+		return Watching.state_of(entry["id"])[1] == 1)
+	if ailing and _drawer != &"watched":
+		_watch_badge.edge = WatchStrip.STATE_COLOURS[1]
 
 
 func _on_portent(item: Dictionary) -> void:
@@ -548,42 +695,6 @@ func _on_portent(item: Dictionary) -> void:
 		focus_on(focus)
 	else:
 		reveal_requested.emit(focus)
-
-
-## What is running, in words, under the portents.
-func _build_running() -> void:
-	_running = CalamityStrip.new()
-	add_child(_running)
-	_running.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_running.offset_left = EDGE
-	_running.offset_right = -EDGE
-	_running.place_chosen.connect(func(id: StringName): _open_town(id))
-	_running.god_requested.connect(func(): tab_requested.emit("god"))
-
-
-## Those the reader is watching, between the portents and what is running. With
-## nobody watched it is one button at the end of the lower row.
-func _build_watch() -> void:
-	_watch = WatchStrip.new()
-	add_child(_watch)
-	_watch.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_watch.offset_left = EDGE
-	_watch.offset_right = -EDGE
-	var place := func():
-		var top := _portents.position.y + _portents.size.y
-		_watch.offset_top = top
-		_watch.offset_bottom = top + Palette.TOUCH_MIN
-		_running.offset_top = top + (Palette.TOUCH_MIN if _watch.is_long() else 0)
-		_running.offset_right = -EDGE - (0.0 if _watch.is_long() else WatchStrip.ALONE_WIDTH + 8.0)
-	_portents.resized.connect(place)
-	_watch.height_changed.connect(func():
-		var whole := _is_whole()
-		place.call()
-		if whole:
-			_frame_world())
-	place.call()
-	_watch.reveal_requested.connect(func(focus: Dictionary): reveal_requested.emit(focus))
-	Watchlist.changed.connect(_canvas.queue_redraw)
 
 
 ## The land of those being watched: settlement id -> true. A house is where it rules,
@@ -693,33 +804,133 @@ func _legend_entries() -> Array[Dictionary]:
 
 # ------------------------------------------------------------------ drawing
 
+## What stands on the land, worked out again only when it has changed: every town as
+## the layout needs to know it, and the roads with what shuts them.
+func layout() -> MapLayout:
+	if _layout == null or float(_laid_for[0]) != _canvas.view_zoom:
+		_lay_out()
+	return _layout
+
+
+func _lay_out() -> void:
+	var now := _what_stands()
+	if _layout != null and now == _laid_for:
+		return
+	_laid_for = now
+	var facts: Array[Dictionary] = []
+	facts.assign(now[1])
+	var roads: Array[Dictionary] = []
+	for road: Dictionary in now[2]:
+		roads.append(road.duplicate())
+	_layout = MapLayout.of(facts, roads, now[0], _canvas.get_theme_default_font())
+
+
+func _what_stands() -> Array:
+	var zoom := _canvas.view_zoom
+	var capitals := _capital_ids()
+	var fields := _battlefields()
+	var watched := _watched_seats()
+	var struck := {}
+	for inst in Oracle.regional_running():
+		(struck.get_or_add(inst.target_settlement_id, []) as Array).append(inst.disaster_id)
+	var facts: Array[Dictionary] = []
+	for id in _order:
+		var s: SettlementState = GameState.world.settlements.get(id)
+		if s == null:
+			continue
+		var house := GameState.get_organization(s.ruling_house_id)
+		var marks: Array[Dictionary] = []
+		for inst: StringName in struck.get(id, []):
+			marks.append({"kind": &"struck", "disaster": inst})
+		if fields.has(id):
+			marks.append({"kind": &"battle"})
+		if s.starving:
+			marks.append({"kind": &"hunger"})
+		if s.unrest >= RESTLESS:
+			marks.append({"kind": &"unrest"})
+		if not s.landmarks.is_empty():
+			marks.append({"kind": &"landmark", "glyph": Glyph.thing_glyph(s.landmarks.back()["thing"])})
+		var badges: Array[StringName] = []
+		if watched.has(id):
+			badges.append(&"eye")
+		if house != null and Oracle.is_foretold(house.org_id):
+			badges.append(&"sparkle")
+		facts.append({"id": id, "at": s.position * MAP_SIZE, "scale": snappedf(_town_scale(s, zoom), 1.0),
+			"seed": hash(String(id)), "name": s.display_name, "capital": capitals.has(id), "badges": badges,
+			# Asked whose land it is, the map says so under the name.
+			"under": house.short_name() if house != null and _overlay == Overlay.HOUSE else "",
+			"marks": marks, "ground": _ground_of(s) if zoom >= 0.32 else &"", "grounds": 4})
+	return [zoom, facts, _roads_now()]
+
+
+## The marks scattered round a town say what the ground there is; asked what each
+## place lives on, they say that.
+func _ground_of(s: SettlementState) -> StringName:
+	var work: StringName = Glyph.INDUSTRY_GLYPHS.get(s.industry, &"")
+	return work if _overlay == Overlay.INDUSTRY else Glyph.GROUND_GLYPHS.get(s.terrain, work)
+
+
+## The roads the world trades along (Trade): {a, b, key, cut, words, border}. One
+## that crosses into a state at war with this one is the front, and shut for that.
+func _roads_now() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for road in Trade.roads():
+		var a: SettlementState = GameState.world.settlements.get(road["a"])
+		var b: SettlementState = GameState.world.settlements.get(road["b"])
+		if a == null or b == null:
+			continue
+		var flow: Dictionary = GameState.world.trade_flows.get(road["key"], {})
+		var cut := String(flow.get("cut", ""))
+		var border := &""
+		if a.controlling_org_id != b.controlling_org_id:
+			var war := CivilWar.war_of(a.controlling_org_id)
+			border = &"front" if war != null and war.involves(b.controlling_org_id) else &"border"
+			if border == &"front":
+				cut = Trade.WAR
+		# Asked about trade, the map says it in words.
+		out.append({"a": a.position * MAP_SIZE, "b": b.position * MAP_SIZE, "key": road["key"], "cut": cut,
+			"border": border, "words": "%sで不通" % Trade.CUT_LABELS.get(cut, "") if _overlay == Overlay.TRADE else ""})
+	return out
+
+
 func _draw_map() -> void:
 	_sync_view()
 	var font := _canvas.get_theme_default_font()
 	var zoom := _canvas.view_zoom
-	_draw_roads(zoom)
-	_draw_terrain(zoom)
+	_lay_out()
+	var laid := _layout
 	_whole.visible = not _is_whole() and not _detail.visible and _fit_zoom > 0.0
-	# The ripples under the towns, so that none runs across a name.
-	_draw_ripples(zoom)
-	var struck := {}
-	for inst in Oracle.regional_running():
-		var others: Array = struck.get_or_add(inst.target_settlement_id, [])
-		others.append(inst)
-	var capitals := _capital_ids()
+	_draw_roads(zoom, laid)
+	_canvas.draw_set_transform(_canvas.view_offset)
+	for mark in laid.ground:
+		Glyph.draw(_canvas, mark["glyph"], mark["at"], mark["size"], Color(Palette.INK, 0.62))
+	for sign: Dictionary in laid.signs:
+		_draw_sign(sign, font)
+	# The rings before any town, so that none runs across a neighbour's name.
+	for id in laid.towns:
+		var town := laid.towns[id]
+		if (town["badges"] as Array).has(&"eye"):
+			_draw_watched(town, zoom)
+	for id in laid.towns:
+		_draw_town(id, laid.towns[id], font, zoom)
+	_canvas.draw_set_transform(Vector2.ZERO)
+
+
+## What flickers and what fades, over everything.
+func _draw_marks() -> void:
+	var laid := layout()
+	_marks.draw_set_transform(_canvas.view_offset)
+	var glow := 0.55 + 0.45 * sin(_clock * 3.0)
 	var fields := _battlefields()
-	var watched := _watched_seats()
-	for id in _order:
-		var s: SettlementState = GameState.world.settlements.get(id)
-		if s != null:
-			if watched.has(id):
-				_draw_watched(s, zoom)
-			_draw_town(s, font, zoom, capitals.has(id))
-			if fields.has(id):
-				_draw_battlefield(s, zoom, float(fields[id]), struck.has(id))
-			if struck.has(id):
-				_draw_struck(s, zoom, struck[id])
-	_draw_tags(font, zoom)
+	for id in laid.towns:
+		var town := laid.towns[id]
+		# A family the god has foretold something of is ringed where it holds land.
+		if (town["badges"] as Array).has(&"sparkle"):
+			_marks.draw_arc(town["at"], town["scale"], 0, TAU, 40, Color(Palette.ACCENT, 0.2 + 0.4 * glow), 2.0, true)
+		for mark: Dictionary in town["marks"]:
+			_draw_mark(id, mark, float(fields.get(id, 0.0)))
+	_marks.draw_set_transform(Vector2.ZERO)
+	_draw_tags(_canvas.get_theme_default_font(), _canvas.view_zoom)
 
 
 ## Every state's seat, not only the largest one's: a divided country has two.
@@ -745,127 +956,108 @@ func _battlefields() -> Dictionary:
 	return out
 
 
-## Crossed swords over a town that has seen a battle, brighter the more recent.
-func _draw_battlefield(s: SettlementState, zoom: float, fresh: float, crowded: bool) -> void:
-	var centre := _canvas.to_screen(s.position * MAP_SIZE)
-	var scale := _town_scale(s, zoom)
-	var pulse := 0.7 + 0.3 * sin(_clock * 5.0)
-	var at := centre + Vector2(-scale * (1.5 if crowded else 0.75), scale * 0.05)
-	_canvas.draw_circle(at, scale * 0.34, Color(0.05, 0.02, 0.02, 0.75 * (0.4 + 0.6 * fresh)))
-	Glyph.draw(_canvas, &"swords", at, scale * 0.5,
-		Color(Palette.DANGER.lightened(0.2), (0.45 + 0.55 * fresh) * pulse))
+## One thing that is happening at a town, or that stands there: its sign in a dark
+## disc by the walls. What the god has laid on it wears round the disc how much of
+## it is still to run; swords are the brighter the more recent the battle.
+func _draw_mark(id: StringName, mark: Dictionary, fresh: float) -> void:
+	var at: Vector2 = mark["at"]
+	var radius: float = mark["radius"]
+	var glyph: StringName = &"flame"
+	var colour := Palette.DANGER.lightened(0.2)
+	var alpha := 1.0
+	var left := -1.0
+	match mark["kind"]:
+		&"struck":
+			var inst := _running_as(mark["disaster"])
+			if inst == null:
+				return
+			glyph = Glyph.DISASTER_GLYPHS.get(inst.definition_id, &"sun")
+			if ContentRegistry.get_disaster(inst.definition_id).is_benevolent:
+				colour = Palette.GOOD
+			left = 1.0 - inst.progress(SimClock.current_tick)
+		&"battle":
+			glyph = &"swords"
+			alpha = (0.55 + 0.45 * fresh) * (0.75 + 0.25 * sin(_clock * 5.0))
+		&"hunger":
+			glyph = &"hunger"
+		&"landmark":
+			glyph = mark["glyph"]
+			colour = Palette.TEXT
+		&"unrest":
+			# Trouble shows over the town itself, not only in the ground around it.
+			var s: SettlementState = GameState.world.settlements.get(id)
+			colour = Palette.DANGER.lerp(Color("f0a040"), 0.6)
+			alpha = 0.88 + 0.12 * sin(_clock * 9.0 + float(hash(id) % 100))
+			if s != null and s.unrest > 0.7:
+				_marks.draw_arc(at, radius + 1.0, 0, TAU, 28, Color(colour, alpha), 2.0, true)
+	_marks.draw_circle(at, radius, Color(0.05, 0.04, 0.03, 0.9), true, -1.0, true)
+	if left >= 0.0:
+		_marks.draw_arc(at, radius - 1.5, 0, TAU, 28, Color(colour, 0.25), 2.5, true)
+		_marks.draw_arc(at, radius - 1.5, -PI * 0.5, -PI * 0.5 + TAU * left, 28, colour, 3.0, true)
+	Glyph.draw(_marks, glyph, at, radius * 1.3, Color(colour, alpha))
 
 
-## The mark of what the god has laid on this town: its sign in a dark disc by the
-## wall, and round the disc how much of it is still to run.
-func _draw_struck(s: SettlementState, zoom: float, running: Array) -> void:
-	var centre := _canvas.to_screen(s.position * MAP_SIZE)
-	var scale := _town_scale(s, zoom)
-	var radius := maxf(15.0, scale * 0.36)
-	for i in running.size():
-		var inst: DisasterInstance = running[i]
-		var def := ContentRegistry.get_disaster(inst.definition_id)
-		if def == null:
-			continue
-		var colour := Palette.GOOD if def.is_benevolent else Palette.DANGER.lightened(0.2)
-		# Clear of the name below it, however small the town.
-		var at := centre + Vector2(-scale * 0.5 - radius,
-			minf(scale * 0.1, scale * 0.52 - radius - 3.0) - radius * 2.2 * float(i))
-		_canvas.draw_circle(at, radius, Color(0.05, 0.04, 0.03, 0.9))
-		_canvas.draw_arc(at, radius, 0, TAU, 28, Color(colour, 0.25), 2.5, true)
-		var left := 1.0 - inst.progress(SimClock.current_tick)
-		_canvas.draw_arc(at, radius, -PI * 0.5, -PI * 0.5 + TAU * left, 28, colour, 3.0, true)
-		Glyph.draw(_canvas, Glyph.DISASTER_GLYPHS.get(inst.definition_id, &"sun"), at, radius * 1.25, colour)
+static func _running_as(id: StringName) -> DisasterInstance:
+	for inst in GameState.world.active_disasters:
+		if inst.disaster_id == id:
+			return inst
+	return null
 
 
-## A ring round the land of somebody watched, with an eye on it: wide of the one
-## for a town that is open and of the gold of a prophecy, and under the town.
-func _draw_watched(s: SettlementState, zoom: float) -> void:
-	var centre := _canvas.to_screen(s.position * MAP_SIZE)
-	var scale := _town_scale(s, zoom)
-	var radius := scale * 1.18
-	_canvas.draw_circle(centre, radius, Color(Watching.COLOUR, 0.1), true, -1.0, true)
-	_canvas.draw_arc(centre, radius, 0, TAU, 48, Watching.COLOUR, maxf(2.0, 2.6 * zoom), true)
-	var at := centre + Vector2.from_angle(-PI * 0.22) * radius
-	_canvas.draw_circle(at, 13.0, Color(0.05, 0.045, 0.04, 0.95), true, -1.0, true)
-	Glyph.draw(_canvas, &"eye", at, 19.0, Watching.COLOUR, 1.2)
+## A ring round the land of somebody watched, wide of the one for a town that is
+## open and of the gold of a prophecy. The eye itself is by the name.
+func _draw_watched(town: Dictionary, zoom: float) -> void:
+	var radius: float = float(town["scale"]) * 1.18
+	_canvas.draw_circle(town["at"], radius, Color(Watching.COLOUR, 0.1), true, -1.0, true)
+	_canvas.draw_arc(town["at"], radius, 0, TAU, 48, Watching.COLOUR, maxf(2.0, 2.6 * zoom), true)
 
 
-## The roads the world trades along (Trade), as broad as last year's traffic.
-## One that crosses from one state into another is a border, one that crosses
-## into a state at war with this one is the front, and one nobody can use is
-## broken in the middle, where a sign says what shut it.
-func _draw_roads(zoom: float) -> void:
-	for road in Trade.roads():
-		var a: SettlementState = GameState.world.settlements.get(road["a"])
-		var b: SettlementState = GameState.world.settlements.get(road["b"])
-		if a == null or b == null:
-			continue
+## The roads, as broad as last year's traffic. One that crosses from one state into
+## another is a border, and one nobody can use is broken where a sign says what
+## shut it.
+func _draw_roads(zoom: float, laid: MapLayout) -> void:
+	var shut := 0
+	for road: Dictionary in _laid_for[2]:
 		var flow: Dictionary = GameState.world.trade_flows.get(road["key"], {})
 		var busy := sqrt(clampf(float(flow.get("value", 0.0)) / BUSY_ROAD, 0.0, 1.0))
-		var cut := String(flow.get("cut", ""))
 		var colour := Color(Palette.INK, 0.55 + 0.25 * busy)
 		var width := maxf(1.0, (2.2 + 4.8 * busy) * zoom)
-		if a.controlling_org_id != b.controlling_org_id:
-			var war := CivilWar.war_of(a.controlling_org_id)
-			if war != null and war.involves(b.controlling_org_id):
-				colour = Color(Palette.DANGER, 0.85)
-				width = maxf(2.0, 4.0 * zoom)
-				cut = Trade.WAR
-			else:
-				colour = Color(Palette.POLITY.darkened(0.2), 0.8)
-				width = maxf(1.5, width)
-		if _overlay == Overlay.TRADE and cut == "":
+		if road["border"] == &"front":
+			colour = Color(Palette.DANGER, 0.85)
+			width = maxf(2.0, 4.0 * zoom)
+		elif road["border"] == &"border":
+			colour = Color(Palette.POLITY.darkened(0.2), 0.8)
+			width = maxf(1.5, width)
+		if _overlay == Overlay.TRADE and road["cut"] == "":
 			colour = Color(Palette.ACCENT.lerp(Palette.TEXT, 0.35), 0.45 + 0.5 * busy)
-		var from := _canvas.to_screen(a.position * MAP_SIZE)
-		var to := _canvas.to_screen(b.position * MAP_SIZE)
-		if cut == "":
+		var from := _canvas.to_screen(road["a"])
+		var to := _canvas.to_screen(road["b"])
+		if road["cut"] == "":
 			_dashed(from, to, colour, width, 14.0 * zoom)
 			continue
-		var middle := (from + to) * 0.5
+		var broken: Vector2 = _canvas.view_offset + (laid.signs[shut]["at"] as Vector2)
+		shut += 1
 		var gap := (to - from).normalized() * minf(26.0, from.distance_to(to) * 0.2)
-		_dashed(from, middle - gap, colour, width, 14.0 * zoom)
-		_dashed(to, middle + gap, colour, width, 14.0 * zoom)
-		_draw_barrier(middle, cut)
+		_dashed(from, broken - gap, colour, width, 14.0 * zoom)
+		_dashed(to, broken + gap, colour, width, 14.0 * zoom)
 
 
 const CUT_GLYPHS := {Trade.WAR: &"swords", Trade.UNREST: &"flame", Trade.MONSTERS: &"claw"}
 
 
-## What stands across a closed road. Asked about trade, the map says it in words.
-func _draw_barrier(at: Vector2, cut: String) -> void:
+## What stands across a closed road.
+func _draw_sign(sign: Dictionary, font: Font) -> void:
 	var colour := Palette.DANGER.lightened(0.2)
-	_canvas.draw_circle(at, 13.0, Color(0.05, 0.04, 0.03, 0.88))
-	_canvas.draw_arc(at, 13.0, 0, TAU, 24, Color(colour, 0.8), 2.0, true)
-	Glyph.draw(_canvas, CUT_GLYPHS.get(cut, &"swords"), at, 16.0, colour)
-	if _overlay != Overlay.TRADE:
+	var at: Vector2 = sign["at"]
+	_canvas.draw_circle(at, MapLayout.SIGN, Color(0.05, 0.04, 0.03, 0.88))
+	_canvas.draw_arc(at, MapLayout.SIGN - 1.0, 0, TAU, 24, Color(colour, 0.8), 2.0, true)
+	Glyph.draw(_canvas, CUT_GLYPHS.get(sign["cut"], &"swords"), at, 16.0, colour)
+	if sign["words"] == "":
 		return
-	var font := _canvas.get_theme_default_font()
-	var text := "%sで不通" % Trade.CUT_LABELS.get(cut, "")
-	var wide := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_CAPTION).x
-	var tab := Rect2(at + Vector2(-wide * 0.5 - 6, 15), Vector2(wide + 12, Palette.FONT_CAPTION + 8))
-	if not _clear_of_towns(tab):
-		tab.position.y = at.y - 15 - tab.size.y
-		# On a road too short for words the sign has to do.
-		if not _clear_of_towns(tab):
-			return
+	var tab: Rect2 = sign["tab"]
 	_canvas.draw_rect(tab, Color(0.05, 0.04, 0.03, 0.82))
-	_canvas.draw_string(font, tab.position + Vector2(6, Palette.FONT_CAPTION + 2), text,
+	_canvas.draw_string(font, tab.position + Vector2(6, Palette.FONT_CAPTION + 2), sign["words"],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_CAPTION, colour)
-
-
-## Whether something laid on the map would cover no town's mark or name.
-func _clear_of_towns(rect: Rect2) -> bool:
-	for id in _order:
-		var s: SettlementState = GameState.world.settlements.get(id)
-		if s == null:
-			continue
-		var half := _town_scale(s, _canvas.view_zoom) * 0.6
-		var name_room := MapCaravans.CLEAR_OF_NAME
-		var centre := _canvas.to_screen(s.position * MAP_SIZE)
-		if rect.intersects(Rect2(centre - Vector2(name_room.x, half), Vector2(name_room.x * 2.0, half + name_room.y))):
-			return false
-	return true
 
 
 func _dashed(a: Vector2, b: Vector2, colour: Color, width: float, dash: float) -> void:
@@ -882,36 +1074,11 @@ func _dashed(a: Vector2, b: Vector2, colour: Color, width: float, dash: float) -
 		t += step
 
 
-## The lie of the land around each town: peaks round a mine, pines round a
-## timber town, wheat round a farm, a coin for a market, watchtowers on the
-## frontier. Scattered by a fixed hash so the same world always looks the same.
-func _draw_terrain(zoom: float) -> void:
-	if zoom < 0.32:
-		return
-	var tone := Palette.INK
-	tone.a = 0.5
-	for id in _order:
-		var s: SettlementState = GameState.world.settlements.get(id)
-		if s == null:
-			continue
-		var glyph: StringName = Glyph.INDUSTRY_GLYPHS.get(s.industry, &"")
-		if glyph == &"":
-			continue
-		var rng := RandomNumberGenerator.new()
-		rng.seed = hash(String(id))
-		var count := 5 if s.industry != &"trade" else 3
-		for i in count:
-			var angle := rng.randf() * TAU
-			var reach := rng.randf_range(70.0, 135.0)
-			var at := s.position * MAP_SIZE + Vector2(cos(angle), sin(angle)) * reach
-			var size := rng.randf_range(24.0, 36.0) * zoom
-			Glyph.draw(_canvas, glyph, _canvas.to_screen(at), size, tone)
-
-
 ## How large a town's mark is drawn: by its people, a village half as large as the
 ## greatest city there could be.
 func _town_scale(s: SettlementState, zoom: float) -> float:
-	return (30.0 + 42.0 * sqrt(clampf(s.population / GREAT_CITY, 0.0, 1.0))) * zoom
+	return maxf((30.0 + 42.0 * sqrt(clampf(s.population / GREAT_CITY, 0.0, 1.0))) * zoom,
+		minf(LEAST_TOWN, LEAST_TOWN * 2.0 * zoom))
 
 
 static func _town_glyph(s: SettlementState) -> StringName:
@@ -920,65 +1087,58 @@ static func _town_glyph(s: SettlementState) -> StringName:
 	return &"city" if s.population >= CITY else &"keep"
 
 
-func _draw_town(s: SettlementState, font: Font, zoom: float, is_capital: bool) -> void:
-	var centre := _canvas.to_screen(s.position * MAP_SIZE)
-	var scale := _town_scale(s, zoom)
+## The walls, the arms of the holding family beside the gate, and the name on a dark
+## tab, so that it reads over coast and border alike.
+func _draw_town(id: StringName, town: Dictionary, font: Font, zoom: float) -> void:
+	var s: SettlementState = GameState.world.settlements[id]
+	var centre: Vector2 = town["at"]
+	var scale: float = town["scale"]
 	var house := GameState.get_organization(s.ruling_house_id)
 	var banner: Color = Heraldry.of_org(house) if house != null else Palette.TEXT_MUTED
-
 	# A dark plinth so the keep reads on any colour of ground.
 	_canvas.draw_circle(centre + Vector2(0, scale * 0.08), scale * 0.62, Color(0, 0, 0, 0.45))
 	Glyph.draw(_canvas, _town_glyph(s), centre, scale, Palette.TEXT.darkened(0.08))
-	# The holding family's arms hang beside the gate.
 	if house != null:
 		Crest.draw(_canvas, house, centre + Vector2(scale * 0.62, scale * 0.12), scale * 0.62)
+	if town.has("crown"):
+		Glyph.draw(_canvas, &"crown", town["crown"], MapLayout._crown_of(scale), Palette.ACCENT)
+	if id == _selected_id:
+		_canvas.draw_arc(centre, scale * 0.85, 0, TAU, 40, Palette.ACCENT, maxf(2.0, 3.0 * zoom), true)
 
-	if is_capital:
-		Glyph.draw(_canvas, &"crown", centre + Vector2(0, -scale * 0.82), scale * 0.5,
-			Palette.ACCENT)
-	if s.id == _selected_id:
-		_canvas.draw_arc(centre, scale * 0.85, 0, TAU, 40, Palette.ACCENT, maxf(2.0, 3.0 * zoom))
-	# A family the god has foretold something of is marked where it holds land.
-	if house != null and Oracle.is_foretold(house.org_id):
-		var glow := 0.55 + 0.45 * sin(_clock * 3.0)
-		_canvas.draw_arc(centre, scale * 1.0, 0, TAU, 40, Color(Palette.ACCENT, 0.35 * glow),
-			maxf(1.5, 2.0 * zoom))
-		Glyph.draw(_canvas, &"sparkle", centre + Vector2(-scale * 0.7, -scale * 0.75),
-			scale * 0.36, Color(Palette.ACCENT, 0.6 + 0.4 * glow))
-
-	# Trouble shows over the town itself, not only in the ground around it.
-	if s.unrest >= 0.45:
-		var flicker := 0.75 + 0.25 * sin(_clock * 9.0 + float(hash(s.id) % 100))
-		var flame := Palette.DANGER.lerp(Color("f0a040"), 0.3)
-		flame.a = flicker
-		Glyph.draw(_canvas, &"flame", centre + Vector2(scale * 0.66, -scale * 0.58),
-			scale * (0.5 + 0.3 * s.unrest) * flicker, flame)
-	if s.starving:
-		Glyph.draw(_canvas, &"drought", centre + Vector2(-scale * 0.66, -scale * 0.5),
-			scale * 0.4, Palette.DANGER)
-
-	# What stands here under a name of its own, at the foot of the walls.
-	if not s.landmarks.is_empty():
-		Glyph.draw(_canvas, Glyph.thing_glyph(s.landmarks.back()["thing"]),
-			centre + Vector2(-scale * 0.74, scale * 0.18), scale * 0.56, Palette.TEXT)
-
-	# The name on a dark tab, so it reads over coast and border alike.
-	var label_size := maxi(Palette.FONT_CAPTION + 1, int(20 * zoom))
-	var width := font.get_string_size(s.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, label_size).x
-	# Asked whose land it is, the map says so under the name.
-	var under := house.short_name() if house != null and _overlay == Overlay.HOUSE else ""
-	var under_size := maxi(Palette.FONT_CAPTION, int(17 * zoom))
-	if not under.is_empty():
-		width = maxf(width, font.get_string_size(under, HORIZONTAL_ALIGNMENT_LEFT, -1, under_size).x)
-	var tab := Rect2(centre + Vector2(-width * 0.5 - 8, scale * 0.52),
-		Vector2(width + 16, label_size + 8 + (under_size + 3 if not under.is_empty() else 0)))
-	_canvas.draw_rect(tab, Color(0.05, 0.04, 0.03, 0.78))
+	var tab: Rect2 = town["tab"]
+	var name_size: int = town["name_size"]
+	var under_size: int = town["under_size"]
+	_canvas.draw_rect(tab, Color(0.05, 0.04, 0.03, 0.8))
 	_canvas.draw_rect(Rect2(tab.position, Vector2(3, tab.size.y)), banner)
-	_canvas.draw_string(font, tab.position + Vector2(8, label_size + 1), s.display_name,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, label_size, Palette.TEXT)
-	if not under.is_empty():
-		_canvas.draw_string(font, tab.position + Vector2(8, label_size + under_size + 4), under,
+	var x := tab.position.x + 8.0
+	for badge: StringName in town["badges"]:
+		Glyph.draw(_canvas, badge, Vector2(x + name_size * 0.5, tab.position.y + 5.0 + name_size * 0.5), name_size + 2.0,
+			Watching.COLOUR if badge == &"eye" else Palette.ACCENT, 1.2)
+		x += name_size + 4.0
+	_canvas.draw_string(font, Vector2(x, tab.position.y + name_size + 1), town["name"],
+		HORIZONTAL_ALIGNMENT_LEFT, -1, name_size, Palette.TEXT)
+	if town["under"] != "":
+		_canvas.draw_string(font, tab.position + Vector2(8, name_size + under_size + 4), town["under"],
 			HORIZONTAL_ALIGNMENT_LEFT, -1, under_size, banner.lightened(0.35))
+
+
+## How much of the screen the land has, for whoever lays things over it: where the
+## furniture above it ends and the open record begins, in the screen's units, and
+## what lies over what.
+func measure() -> Dictionary:
+	var from := _canvas.get_global_rect()
+	var out := {"furniture": from.position.y + _controls_end() - 4.0, "land": from.size.y - _controls_end() + 4.0,
+		"overlaps": []}
+	_lay_out()
+	out["overlaps"] = _layout.overlaps()
+	if _detail.visible:
+		out["land"] = _detail.top_edge() - _controls_end() + 4.0
+	var view := Rect2(Vector2.ZERO, _canvas.size)
+	for claim in _layout.solid:
+		var box: Rect2 = claim[0]
+		if claim[2] != &"ground" and not view.encloses(Rect2(box.position + _canvas.view_offset, box.size)):
+			(out["overlaps"] as Array).append("%s %s off the screen" % [claim[1], claim[2]])
+	return out
 
 
 ## The seat of whatever governs the most of the world: its largest town.
@@ -1102,7 +1262,8 @@ func _locate(e: HistoryEvent) -> Vector2:
 	return Vector2(-1, -1)
 
 
-func _draw_ripples(zoom: float) -> void:
+func _draw_ripples() -> void:
+	var zoom := _canvas.view_zoom
 	for ping in _pings:
 		var t: float = float(ping["age"]) / PING_LIFE
 		var centre := _canvas.to_screen(Vector2(ping["at"]) * MAP_SIZE)
@@ -1112,7 +1273,7 @@ func _draw_ripples(zoom: float) -> void:
 			var phase := fmod(t * 1.6 + ring * 0.35, 1.0)
 			var c: Color = ping["colour"]
 			c.a = (1.0 - phase) * (1.0 - t) * 0.9
-			_canvas.draw_arc(centre, reach * (0.25 + phase), 0, TAU, 48, c,
+			_ripples.draw_arc(centre, reach * (0.25 + phase), 0, TAU, 48, c,
 				maxf(2.0, (4.0 if big else 2.5) * zoom))
 
 
@@ -1143,9 +1304,24 @@ func _place_tags(font: Font, zoom: float) -> void:
 		var tab := Rect2(_canvas.to_screen(place * MAP_SIZE)
 			+ Vector2(-(width + icon) * 0.5 - 10, rise - size - 4), Vector2(width + icon + 24, size + 12))
 		# Near an edge the label is what has to stay on the screen.
+		tab.position.x = _beside_names(tab, place)
 		tab.position.x = clampf(tab.position.x, 4.0, maxf(4.0, _canvas.size.x - tab.size.x - 4.0))
 		_tags.append({"tab": tab, "at": place, "text": text, "size": size, "ping": ping,
 			"alpha": clampf(1.0 - maxf(0.0, t - 0.6) / 0.4, 0.0, 1.0) * clampf(t / 0.08, 0.0, 1.0)})
+
+
+## A label shifts aside for the walls and the names of towns that are not its own.
+func _beside_names(tab: Rect2, place: Vector2) -> float:
+	var own := &""
+	for id in _order:
+		if GameState.world.settlements.has(id) and GameState.world.settlements[id].position == place:
+			own = id
+	for shift: float in [0.0, 0.4, -0.4, 0.75, -0.75]:
+		var box := Rect2(tab.position + Vector2(tab.size.x * shift, 0) - _canvas.view_offset, tab.size)
+		if not layout().solid.any(func(claim: Array) -> bool:
+				return claim[2] in [&"keep", &"name"] and claim[1] != own and (claim[0] as Rect2).intersects(box)):
+			return tab.position.x + tab.size.x * shift
+	return tab.position.x
 
 
 func _draw_tags(font: Font, zoom: float) -> void:
@@ -1156,11 +1332,11 @@ func _draw_tags(font: Font, zoom: float) -> void:
 		var size: int = tag["size"]
 		var icon := size * 1.1
 		var colour: Color = tag["ping"]["colour"]
-		_canvas.draw_rect(tab, Color(0.05, 0.04, 0.03, 0.85 * alpha))
-		_canvas.draw_rect(tab, Color(colour, alpha), false, 2.0)
-		Glyph.draw(_canvas, tag["ping"]["glyph"], tab.position + Vector2(10 + icon * 0.5, tab.size.y * 0.5),
+		_marks.draw_rect(tab, Color(0.05, 0.04, 0.03, 0.85 * alpha))
+		_marks.draw_rect(tab, Color(colour, alpha), false, 2.0)
+		Glyph.draw(_marks, tag["ping"]["glyph"], tab.position + Vector2(10 + icon * 0.5, tab.size.y * 0.5),
 			icon * 0.8, Color(colour, alpha))
-		_canvas.draw_string(font, tab.position + Vector2(14 + icon, size + 3), tag["text"],
+		_marks.draw_string(font, tab.position + Vector2(14 + icon, size + 3), tag["text"],
 			HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(Palette.TEXT, alpha))
 
 

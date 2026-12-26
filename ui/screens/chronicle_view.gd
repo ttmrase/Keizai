@@ -386,28 +386,19 @@ func _on_follow_button() -> void:
 ## that are gone.
 func _open_picker() -> void:
 	_picker = Sheet.open(self, "誰の歴史を読むか", "選んだ家の記事だけを、省かずに並べる。")
-	var pills := HBoxContainer.new()
-	pills.add_theme_constant_override("separation", 6)
-	for i in PICKER_PAGES.size():
-		var pill := Button.new()
-		pill.text = PICKER_PAGES[i]
-		pill.toggle_mode = true
-		pill.focus_mode = Control.FOCUS_NONE
-		pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pill.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
-		pill.add_theme_font_size_override("font_size", Palette.FONT_BODY)
-		pill.pressed.connect(_fill_picker.bind(i, pills))
-		pills.add_child(pill)
-	_picker.pin(pills)
-	_fill_picker(0, pills)
+	var tabs := PageTabs.make(PICKER_PAGES)
+	_picker.pin(tabs)
+	tabs.picked.connect(_fill_picker.bind(tabs))
+	_fill_picker(0, tabs)
 
 
+## A page of turning points this short says what else will come to it.
+const YOUNG_ROWS := 6
 const PICKER_PAGES: Array[String] = ["貴族家", "氏", "側近家", "絶えた家"]
 
 
-func _fill_picker(page: int, pills: HBoxContainer) -> void:
-	for i in pills.get_child_count():
-		Palette.style_pill(pills.get_child(i), i == page)
+func _fill_picker(page: int, tabs: PageTabs) -> void:
+	tabs.at = page
 	_picker.clear()
 	_picker.scroll_to_top()
 	if page == 1:
@@ -621,6 +612,9 @@ func _rebuild(standing := false) -> void:
 				_list.add_child(_fold(row))
 	if (page["rows"] as Array).is_empty():
 		_list.add_child(_nothing_here())
+	elif not page["more"] and _mode == &"turning" and _kind == &"" and _followed_name().is_empty() and _until < 0 \
+			and (page["rows"] as Array).size() <= YOUNG_ROWS:
+		_list.add_child(_what_will_come())
 	if page["more"]:
 		var more := Button.new()
 		more.text = "さらに昔へ"
@@ -663,6 +657,14 @@ func _nothing_here() -> Control:
 			open_mode(&"all"))
 		box.add_child(out)
 	return box
+
+
+## In a world with next to no history, what will be here once there is some.
+func _what_will_come() -> Control:
+	var text := Palette.label("国の長の交代、戦、新しい信仰や思想、名家の断絶——後の世を変える出来事が、新しい順にここへ積もっていく。",
+		Palette.FONT_BODY, Palette.TEXT_MUTED)
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return text
 
 
 func _year_header(year: int) -> Control:
@@ -1071,7 +1073,8 @@ func open_book() -> BookReader:
 
 
 ## Puts chapters on the page, the newest first: all of them at once where they are
-## written already, and otherwise as many as a frame has room for.
+## written already. One that has still to be written has a frame to itself, and its card
+## comes in the next.
 func _add_chapters() -> void:
 	var until := Time.get_ticks_usec() + int(SimClock.FRAME_BUDGET_USEC * 0.7)
 	# Nothing is written before the record has been read, a little a frame too.
@@ -1080,13 +1083,17 @@ func _add_chapters() -> void:
 	if is_instance_valid(_reading_back):
 		_reading_back.queue_free()
 	_reading_back = null
-	var first := true
+	var added := 0
 	while _next_chapter >= 0:
-		if not first and not EraBook.is_written(_next_chapter) and Time.get_ticks_usec() >= until:
+		# The one still being written is written anew with every season; put off to the
+		# next frame it might never come.
+		if not EraBook.is_written(_next_chapter) and _next_chapter != EraBook.current_index():
+			if added == 0:
+				EraBook.chapter(_next_chapter)
 			return
-		first = false
 		_list.add_child(_chapter_card(EraBook.chapter(_next_chapter)))
 		_next_chapter -= 1
+		added += 1
 
 
 ## One chapter of the history book: its number and name, the years it covers, the

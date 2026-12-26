@@ -113,6 +113,7 @@ static func style_chip(button: Button, active: bool) -> void:
 	style_pill(button, active)
 	for state in ["normal", "hover", "focus", "pressed", "hover_pressed"]:
 		var box := button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+		box.set_corner_radius_all(24)
 		box.expand_margin_top = -8
 		box.expand_margin_bottom = -8
 		box.content_margin_left = 16

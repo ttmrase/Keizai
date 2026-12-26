@@ -1,13 +1,14 @@
 class_name RegionSheet
 extends PanelContainer
 
-## One place, read from the ground up: who holds it, how its people are, what is
-## happening there now, what has happened, and everybody who was ever its lord.
+## One place, read as it is asked about: who holds it, how it fares, what is
+## happening there, what has happened, and what the god can do.
 ##
-## It rises from the bottom of the map in three heights. Low, it says how the
-## place stands and leaves the map to be used, so a reader can go from town to
-## town; half and full open what lies behind that. The title strip is the grip:
-## a tap raises it a step, a drag puts it where the finger leaves it.
+## It rises from the bottom of the map in three heights. Low, it says who holds the
+## place, how it stands and the one thing that matters most there now, and leaves
+## the map to be used, so a reader can go from town to town; half and full open what
+## lies behind that. The title strip is the grip: a tap raises it a step, a drag puts
+## it where the finger leaves it. The long parts are folded, and say how long they are.
 ##
 ## Everything named in it leads there (`focus_requested`, in the shell's terms).
 ## It writes nothing.
@@ -24,9 +25,16 @@ enum Height { LOW, HALF, FULL }
 const HALF_SHARE := 0.62
 ## Full height leaves the row of overlay buttons in sight.
 const FULL_LEAVES := 68.0
-const EVENTS_SHOWN := 5
-const LORDS_SHOWN := 6
-const LOSSES_SHOWN := 4
+## Between what the one line of the lowest height says, and the room kept at its end
+## for how much more there is.
+const GLANCE_GAP := 18.0
+const GLANCE_REST := 50.0
+## Of each long part, how much is shown until the rest is asked for.
+const EVENTS_SHOWN := 3
+const EVENTS_AT_MOST := 12
+const LORDS_SHOWN := 3
+const LOSSES_SHOWN := 2
+const FACE := 56.0
 ## Of those who went after the beast abroad and did not come back, the latest.
 const FALLEN_SHOWN := 3
 ## A town's last readings are held against now to say which way it is going: one
@@ -49,9 +57,15 @@ var _body: VBoxContainer
 var _lord_box: VBoxContainer
 var _meters: Dictionary = {}
 var _now_box: VBoxContainer
-var _hand: Button
+var _hand: HeadButton
+var _raise: HeadButton
+## Of all that is going on, the one line a glance needs; there only at low height.
+var _glance: HBoxContainer
 var _more: VBoxContainer
-var _all_lords := false
+var _actions: HFlowContainer
+var _act_hand: Button
+## The long parts that have been opened out: "events", "lords", "losses".
+var _unfolded: Array[String] = []
 var _signature: Array = []
 ## The lines that count years — an age, a war, a reign — each to be written again
 ## as time goes by without building anything anew.
@@ -106,18 +120,17 @@ func _ready() -> void:
 	_lord_box = VBoxContainer.new()
 	_body.add_child(_lord_box)
 	_build_meters()
+	_glance = HBoxContainer.new()
+	_glance.add_theme_constant_override("separation", int(GLANCE_GAP))
+	_body.add_child(_glance)
 	_build_living()
 	_now_box = VBoxContainer.new()
 	_now_box.add_theme_constant_override("separation", 6)
 	_body.add_child(_now_box)
-	_hand = Button.new()
-	_hand.text = "この地に下す"
-	Palette.style_action(_hand, true)
-	_hand.pressed.connect(func(): hand_requested.emit())
-	_body.add_child(_hand)
 	_more = VBoxContainer.new()
 	_more.add_theme_constant_override("separation", 8)
 	_body.add_child(_more)
+	_build_actions()
 
 	EventBus.event_recorded.connect(_on_event)
 	EventBus.power_recalculated.connect(func(_tick: int): remember())
@@ -131,7 +144,7 @@ func _ready() -> void:
 func open(id: StringName, height := -1) -> void:
 	if id != settlement_id:
 		settlement_id = id
-		_all_lords = false
+		_unfolded = []
 		_stale = true
 		_signature = []
 		_scroll.scroll_vertical = 0
@@ -141,6 +154,7 @@ func open(id: StringName, height := -1) -> void:
 		_height = clampi(height, Height.LOW, Height.FULL) as Height
 	visible = true
 	refresh()
+	_dress_for_height()
 	_settle()
 
 
@@ -190,13 +204,14 @@ func refresh() -> void:
 		return
 	if _stale or _signature.is_empty() or _signature[1] != signature[1]:
 		_lords = LandRecord.lords_of(s.id)
-		_events = LandRecord.events_at(s.id, EVENTS_SHOWN)
+		_events = LandRecord.events_at(s.id, EVENTS_AT_MOST)
 		_losses = LandRecord.losses_of(s.id)
 	_signature = signature
 	_stale = false
 	_counting.clear()
 	_fill_lord(s)
 	_fill_now(s)
+	_fill_glance(s)
 	_fill_more(s)
 
 
@@ -235,7 +250,7 @@ func _what_it_shows(s: SettlementState) -> Array:
 	var war := CivilWar.war_of(s.controlling_org_id)
 	return [s.id, s.ruling_house_id, person.person_id if person != null else &"", lord.get("title", ""),
 		s.controlling_org_id, s.religion_id, s.dominant_guild_id, s.faction_lean_id, s.starving,
-		running, war.war_id if war != null else &"", _all_lords,
+		running, war.war_id if war != null else &"", _unfolded.duplicate(), Trade.cut_off(s.id),
 		s.landmarks.size(), _beast_abroad(s).get("name", ""), _beast_abroad(s).get("event", "")]
 
 
@@ -271,21 +286,47 @@ func _build_head() -> void:
 	words.add_child(_title)
 	_note = _line("", Palette.FONT_CAPTION, Palette.TEXT_MUTED)
 	words.add_child(_note)
-	var rename := _small_button("改名")
-	rename.pressed.connect(func(): rename_requested.emit())
-	row.add_child(rename)
-	var shut := _small_button("閉じる")
+	_hand = HeadButton.make(&"sun", "この地に下す")
+	_hand.tint = Palette.ACCENT
+	_hand.pressed.connect(func(): hand_requested.emit())
+	row.add_child(_hand)
+	_raise = HeadButton.make(&"up", "広げる")
+	_raise.pressed.connect(func(): set_height((_height + 1) % (Height.FULL + 1)))
+	row.add_child(_raise)
+	var shut := HeadButton.make(&"close", "閉じる")
 	shut.pressed.connect(func(): closed.emit())
 	row.add_child(shut)
 
 
-func _small_button(text: String) -> Button:
-	var button := Button.new()
-	button.text = text
-	Palette.style_action(button, false)
-	button.custom_minimum_size = Vector2(80, Palette.TOUCH_MIN)
-	button.add_theme_font_size_override("font_size", Palette.FONT_CAPTION)
-	return button
+## What can be done from here, at the foot of the sheet once it is up, as on every
+## other record.
+func _build_actions() -> void:
+	_actions = HFlowContainer.new()
+	_actions.add_theme_constant_override("h_separation", 8)
+	_actions.add_theme_constant_override("v_separation", 8)
+	_rows.add_child(_actions)
+	_act_hand = Button.new()
+	_act_hand.pressed.connect(func(): hand_requested.emit())
+	var rename := Button.new()
+	rename.text = "名を改める"
+	rename.pressed.connect(func(): rename_requested.emit())
+	for button: Button in [_act_hand, rename]:
+		Palette.style_action(button, button == _act_hand)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_actions.add_child(button)
+	var foot := Control.new()
+	foot.custom_minimum_size = Vector2(0, 2)
+	_rows.add_child(foot)
+
+
+func _dress_for_height() -> void:
+	var low := _height == Height.LOW
+	_actions.visible = not low
+	_glance.visible = low
+	(_living["box"] as Control).visible = not low
+	_now_box.visible = not low and _now_box.get_child_count() > 0
+	_more.visible = not low
+	_raise.mark = &"up" if _height != Height.FULL else &"down"
 
 
 func _on_grip(event: InputEvent) -> void:
@@ -306,6 +347,10 @@ func _on_grip(event: InputEvent) -> void:
 		var moved: float = event.global_position.y - _grip_from.y
 		_dragged = _dragged or absf(moved) > Touch.SLOP
 		if _dragged:
+			# Pulled up, there is more to see before it is let go of.
+			if _height == Height.LOW:
+				_height = Height.HALF
+				_dress_for_height()
 			offset_top = clampf(_grip_top + moved, -_full(), -_head.size.y)
 
 
@@ -327,6 +372,7 @@ func set_height(step: int) -> void:
 	_height = clampi(step, Height.LOW, Height.FULL) as Height
 	if _height == Height.LOW:
 		_scroll.scroll_vertical = 0
+	_dress_for_height()
 	_settle()
 	height_changed.emit()
 
@@ -355,9 +401,11 @@ func _share(of: float) -> float:
 	return get_parent_control().size.y * of
 
 
-## Down to the button that acts on the place, which is all a first look needs.
+## Down to the line that says what matters there now, which is all a first look needs.
 func _low() -> float:
-	return _head.get_combined_minimum_size().y + 12.0 + _hand.position.y + _hand.size.y + 14.0
+	return _head.get_combined_minimum_size().y + 12.0 + _lord_box.get_combined_minimum_size().y \
+		+ (_meters["people"]["bar"] as Control).get_parent().get_parent().get_combined_minimum_size().y \
+		+ maxf(30.0, _glance.get_combined_minimum_size().y) + 34.0
 
 
 # ------------------------------------------------------------------ the lord
@@ -392,7 +440,7 @@ func _fill_lord(s: SettlementState) -> void:
 		else {"tab": "lineage", "org": house.org_id}))
 	var row: HBoxContainer = card.get_meta(&"row")
 	if person != null:
-		var face := PortraitIcon.make(person.person_id, 68)
+		var face := PortraitIcon.make(person.person_id, FACE)
 		face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(face)
 	var words := _words(row)
@@ -548,7 +596,8 @@ func _build_living() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 3)
 	_body.add_child(box)
-	_living["says"] = _line("", Palette.FONT_CAPTION + 1, Palette.TEXT)
+	_living["box"] = box
+	_living["says"] = _wrapping("", Palette.FONT_CAPTION + 1, Palette.TEXT)
 	box.add_child(_living["says"])
 	for entry: Array in [["room", "人口／器"], ["in", "入"], ["out", "出"]]:
 		var row := HBoxContainer.new()
@@ -569,11 +618,13 @@ func _build_living() -> void:
 					Vector2(bar.size.x * float(_living.get("share", 0.0)), bar.size.y)), Palette.HOUSE))
 			row.add_child(bar)
 			_living["bar"] = bar
-		# The figure beside the bar takes the room it needs; a cargo list is cut.
+		# The figure beside the bar takes the room it needs; a cargo list runs on.
 		var words := Palette.label("", Palette.FONT_CAPTION, Palette.TEXT) if entry[0] == "room" \
-			else _line("", Palette.FONT_CAPTION, Palette.TEXT)
+			else _wrapping("", Palette.FONT_CAPTION, Palette.TEXT)
+		head.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		row.add_child(words)
 		_living[entry[0]] = words
+		words.set_meta(&"row", row)
 
 
 func _sync_living(s: SettlementState) -> void:
@@ -584,6 +635,8 @@ func _sync_living(s: SettlementState) -> void:
 	(_living["room"] as Label).text = "%d／%d人" % [int(s.population), int(s.capacity)]
 	(_living["in"] as Label).text = _cargo(s, ledger, "in")
 	(_living["out"] as Label).text = _cargo(s, ledger, "out")
+	# Before the first year's loads there is one thing to say of both, said once.
+	((_living["out"] as Label).get_meta(&"row") as Control).visible = not GameState.world.trade_flows.is_empty()
 
 
 const WORK := {
@@ -661,7 +714,7 @@ static func _chief_partner(ledger: Array[Dictionary], way: String, least: float,
 ## 「麦 54（カン港 ほか）　国の蔵から 120　鉱石 34（ヘギ丘）」.
 static func _cargo(s: SettlementState, ledger: Array[Dictionary], way: String) -> String:
 	if GameState.world.trade_flows.is_empty():
-		return "まだ年が巡っていない"
+		return "荷は、最初の年が巡ると動きだす"
 	var parts: Array[String] = []
 	for good in Trade.GOODS:
 		var amount := 0.0
@@ -678,7 +731,7 @@ static func _cargo(s: SettlementState, ledger: Array[Dictionary], way: String) -
 			var realm := roundi(s.relief * SimConfig.TICKS_PER_YEAR) * (1 if way == "in" else -1)
 			if realm > 0:
 				parts.append("国の蔵%s %d" % ["から" if way == "in" else "へ", realm])
-	return "　".join(parts) if not parts.is_empty() else "なし"
+	return "　 ".join(parts) if not parts.is_empty() else "なし"
 
 
 # ------------------------------------------------------------ what is going on
@@ -709,7 +762,7 @@ func _fill_now(s: SettlementState) -> void:
 			"%s　%s" % [def.display_name, time_left(inst)], _what_it_does(def),
 			Palette.GOOD if def.is_benevolent else Palette.DANGER.lightened(0.15)))
 	if s.starving:
-		_now_box.add_child(_now_line(&"drought", "飢饉",
+		_now_box.add_child(_now_line(&"hunger", "飢饉",
 			"蓄えが尽き、人が減り、不満がたまっている", Palette.DANGER.lightened(0.15)))
 	var beast := _beast_abroad(s)
 	if not beast.is_empty():
@@ -734,7 +787,59 @@ func _fill_now(s: SettlementState) -> void:
 			Palette.FONT_CAPTION, Palette.TEXT_MUTED))
 		row.add_child(_arrow())
 		_now_box.add_child(card)
-	_now_box.visible = _now_box.get_child_count() > 0
+	_now_box.visible = _height != Height.LOW and _now_box.get_child_count() > 0
+
+
+## What a glance has to be told, the gravest first: hunger, a war, what the god has
+## laid here, a beast, a road shut — as many as one line holds, and how many more
+## there are; and where there is none of it, what the place lives by.
+func _fill_glance(s: SettlementState) -> void:
+	_empty(_glance)
+	var red := Palette.DANGER.lightened(0.15)
+	var said: Array[Array] = []
+	if s.starving:
+		said.append([&"hunger", "飢饉", red])
+	if CivilWar.war_of(s.controlling_org_id) != null:
+		said.append([&"swords", "戦のさなか", red])
+	for inst in _running(s.id):
+		var def := ContentRegistry.get_disaster(inst.definition_id)
+		if def != null:
+			said.append([Glyph.DISASTER_GLYPHS.get(def.definition_id, &"sun"),
+				"%s　%s" % [def.display_name, time_left(inst)], Palette.GOOD if def.is_benevolent else red])
+	var beast := _beast_abroad(s)
+	if not beast.is_empty():
+		said.append([&"beast", ChronicleText.beast_short(String(beast["name"])), red])
+	var shut := Trade.cut_off(s.id)
+	if shut != "":
+		said.append([&"cart", "街道は%sで不通" % Trade.CUT_LABELS[shut], red])
+	if said.is_empty():
+		var line := _line("", Palette.FONT_CAPTION + 1, Palette.TEXT)
+		var tell := func(): line.text = lives_by(s, Trade.ledger(s.id))
+		tell.call()
+		_counting.append(tell)
+		_glance.add_child(line)
+		return
+	# The sheet is as wide as its parent and no wider: a line longer than that would
+	# push both its edges off the screen.
+	var room := get_parent_control().size.x - get_theme_stylebox("panel").get_minimum_size().x
+	var shown := 0
+	for one in said:
+		var entry := HBoxContainer.new()
+		entry.add_theme_constant_override("separation", 8)
+		var icon := GlyphIcon.make(one[0], one[2], 24)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		entry.add_child(icon)
+		entry.add_child(Palette.label(one[1], Palette.FONT_CAPTION + 1, one[2]))
+		# Measured where it stands: outside the tree it has another font.
+		_glance.add_child(entry)
+		var wide := entry.get_combined_minimum_size().x + GLANCE_GAP
+		if shown > 0 and wide > room - (0.0 if shown == said.size() - 1 else GLANCE_REST):
+			entry.free()
+			continue
+		room -= wide
+		shown += 1
+	if shown < said.size():
+		_glance.add_child(Palette.label("ほか%d" % (said.size() - shown), Palette.FONT_CAPTION, Palette.TEXT_MUTED))
 
 
 ## The beast abroad: it leads to the last that was written of it.
@@ -776,8 +881,9 @@ func _now_line(glyph: StringName, title: String, note: String, colour: Color) ->
 
 
 func _sync_hand() -> void:
-	_hand.text = "この地に下す" if Oracle.hands_full().is_empty() \
-		else "この地に下す（神の手はふさがっている）"
+	var full := not Oracle.hands_full().is_empty()
+	_act_hand.text = "この地に下す" if not full else "この地に下す（神の手はふさがっている）"
+	_hand.tint = Palette.ACCENT if not full else Palette.TEXT_MUTED
 
 
 # ----------------------------------------------------------- what lies behind
@@ -794,27 +900,23 @@ func _fill_more(s: SettlementState) -> void:
 	_more.add_child(ties)
 
 	_more.add_child(_heading("この地の出来事"))
-	for e in _events:
+	var told := _events.size() if _unfolded.has("events") else mini(EVENTS_SHOWN, _events.size())
+	for e in _events.slice(0, told):
 		_more.add_child(_event_row(e))
 	if _events.is_empty():
-		_more.add_child(_line("記されるほどのことは、まだ起きていない。", Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+		_more.add_child(_wrapping("記されるほどのことは、まだ起きていない。代替わり・戦・災い・逸話があれば、ここに並ぶ。",
+			Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	_fold(told, _events.size(), "events", "その前の出来事　%d件")
+	_fill_standing(s)
 
 	_more.add_child(_heading("土地の物語"))
 	var lords := _lords.duplicate()
 	lords.reverse()
-	var shown := lords.size() if _all_lords else mini(LORDS_SHOWN, lords.size())
+	var shown := lords.size() if _unfolded.has("lords") else mini(LORDS_SHOWN, lords.size())
 	for i in shown:
 		_more.add_child(_lord_row(lords[i], i == 0))
-	if shown < lords.size():
-		var rest := Button.new()
-		rest.text = "さらに昔の領主　%d代" % (lords.size() - shown)
-		Palette.style_action(rest, false)
-		rest.pressed.connect(func():
-			_all_lords = true
-			refresh())
-		_more.add_child(rest)
+	_fold(shown, lords.size(), "lords", "さらに昔の領主　%d代")
 	_fill_roads(s)
-	_fill_standing(s)
 	var end := Control.new()
 	end.custom_minimum_size = Vector2(0, 16)
 	_more.add_child(end)
@@ -872,6 +974,19 @@ static func road_line(from: StringName, to: StringName) -> String:
 	return "まだ荷が通っていない"
 
 
+## The way to what a long part has been cut short of.
+func _fold(shown: int, there: int, part: String, words: String) -> void:
+	if shown >= there:
+		return
+	var rest := Button.new()
+	rest.text = words % (there - shown)
+	Palette.style_action(rest, false)
+	rest.pressed.connect(func():
+		_unfolded.append(part)
+		refresh())
+	_more.add_child(rest)
+
+
 ## The beast nobody has killed yet, while there are monsters enough about for it
 ## to be anything but a story.
 static func _beast_abroad(s: SettlementState) -> Dictionary:
@@ -898,15 +1013,14 @@ func _fill_standing(s: SettlementState) -> void:
 	for id: Variant in latest:
 		if GameState.get_person(StringName(str(id))) != null:
 			_more.add_child(_fallen_row(GameState.get_person(StringName(str(id))), beast))
-	for e in _losses.slice(0, LOSSES_SHOWN):
+	var told := _losses.size() if _unfolded.has("losses") else mini(LOSSES_SHOWN, _losses.size())
+	for e in _losses.slice(0, told):
 		var village: bool = e.payload.has("village")
 		_more.add_child(_standing_row(&"ruin" if village else &"beast", Palette.DANGER.lightened(0.15),
 			"失われた%s" % e.payload["village"] if village else "町が囲まれる",
 			"%s　%s" % [ChronicleText.year(e.tick), e.payload["beast"]],
 			{"tab": "chronicle", "event": e.event_id, "settlement": settlement_id}))
-	if _losses.size() > LOSSES_SHOWN:
-		_more.add_child(_line("ほかに%d度、魔物の害があった。" % (_losses.size() - LOSSES_SHOWN),
-			Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	_fold(told, _losses.size(), "losses", "その前の害　%d度")
 
 
 func _standing_row(glyph: StringName, colour: Color, title: String, note: String, focus: Dictionary) -> Control:
@@ -1050,7 +1164,7 @@ static func _words(row: HBoxContainer) -> VBoxContainer:
 
 
 static func _arrow() -> Control:
-	var arrow := GlyphIcon.make(&"play", Palette.TEXT_DIM, 14)
+	var arrow := GlyphIcon.make(&"onward", Palette.TEXT_DIM.lightened(0.2), 16)
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return arrow
 
@@ -1059,6 +1173,16 @@ static func _line(text: String, font_size: int, colour: Color) -> Label:
 	var label := Palette.label(text, font_size, colour)
 	label.clip_text = true
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return label
+
+
+## A line that goes on below where it has to. It claims no height until it is told
+## how wide it is, so whoever measures the sheet does so after a layout.
+static func _wrapping(text: String, font_size: int, colour: Color) -> Label:
+	var label := Palette.label(text, font_size, colour)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return label

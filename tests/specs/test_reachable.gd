@@ -89,6 +89,25 @@ func run_in_tree(host: Node) -> void:
 	chronicle._picker.close()
 	await _wait(0.4)
 
+	# The rows let down from the map's line, and a town's record at each height.
+	_shell._on_dock("map")
+	var land: Control = _shell._screens["map"]
+	Watchlist.watch(GameState.organizations_of_kind(Organization.OrgKind.HOUSE)[0].org_id)
+	Oracle.might = 100.0
+	Oracle.call_down_upon(&"drought", land._order[0])
+	land._refresh()
+	for drawer: StringName in [&"running", &"watched"]:
+		land._on_badge(drawer)
+		await _sweep("on 世界 with %s let down" % drawer)
+	land._on_badge(&"watched")
+	Watchlist.forget()
+	GameState.world.active_disasters.clear()
+	for height: int in [RegionSheet.Height.LOW, RegionSheet.Height.HALF, RegionSheet.Height.FULL]:
+		land._open_town(land._order[0], height)
+		await _wait(0.2)
+		await _sweep("on 世界 with a town's record at %d" % height)
+	land._close_detail()
+
 	# 関係 with a family's sheet at each height, and 勢力 with things opened.
 	_shell._on_dock("relations")
 	var field: Control = _shell._screens["relations"]
@@ -230,6 +249,8 @@ func _sweep(where: String) -> void:
 		seen += 1
 		check(_reaches(button), "%s: '%s' at %s cannot be reached — %s is in the way" % [where,
 			_name_of(button), button.get_global_rect().get_center(), _blocker(button)])
+		check(button.size.y >= Palette.TOUCH_MIN - 0.5, "%s: '%s' is %d tall, too low for a finger"
+			% [where, _name_of(button), int(button.size.y)])
 	check_gt(float(seen), 6.0, "%s: there should be buttons to reach" % where)
 
 

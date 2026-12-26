@@ -171,9 +171,9 @@ func _choose(size_key: String, start_key: String) -> void:
 
 func _sync() -> void:
 	for key: String in _size_pills:
-		Palette.style_pill(_size_pills[key], key == _size)
+		Palette.style_chip(_size_pills[key], key == _size)
 	for key: String in _start_pills:
-		Palette.style_pill(_start_pills[key], key == _start)
+		Palette.style_chip(_start_pills[key], key == _start)
 	_size_note.text = SIZE_NOTES[_size]
 	_start_note.text = START_NOTES[_start]
 	# While what was typed cannot be read there is no world to give a code to.
@@ -241,7 +241,7 @@ func _pills(labels: Dictionary, into: Dictionary, on_pick: Callable) -> Control:
 		pill.toggle_mode = true
 		pill.focus_mode = Control.FOCUS_NONE
 		pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pill.custom_minimum_size = Vector2(0, 64)
+		pill.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
 		pill.add_theme_font_size_override("font_size", 20)
 		pill.pressed.connect(on_pick.bind(key))
 		row.add_child(pill)

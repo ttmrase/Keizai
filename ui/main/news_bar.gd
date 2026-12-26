@@ -153,7 +153,7 @@ func _process(delta: float) -> void:
 		_flash = maxf(0.0, _flash - delta * 1.4)
 		queue_redraw()
 	var dim := _waiting.is_empty() and _shown_for >= FRESH
-	var want := 0.6 if dim else 1.0
+	var want := 0.78 if dim and not _current.is_empty() else 1.0
 	if not is_equal_approx(_text.modulate.a, want):
 		_text.modulate.a = move_toward(_text.modulate.a, want, delta * 1.5)
 		_label.modulate.a = _text.modulate.a
@@ -166,7 +166,7 @@ func _sync() -> void:
 		_icon.colour = Palette.TEXT_DIM
 		_label.text = ""
 		_text.text = "まだ語るべきことは起きていない"
-		_text.add_theme_color_override("font_color", Palette.TEXT_DIM)
+		_text.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 	else:
 		var colour: Color = _current["colour"]
 		_icon.glyph = _current["glyph"]

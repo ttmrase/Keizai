@@ -242,7 +242,7 @@ func _list_contents(from: int) -> void:
 			row.add_child(aside)
 		sheet.body.add_child(row)
 	if not book.is_finished():
-		_still_writing = _words("続きを書いている……", Palette.FONT_CAPTION, Palette.TEXT_DIM, 10, 10)
+		_still_writing = _words("続きを書いている……", Palette.FONT_CAPTION, Palette.TEXT_MUTED, 10, 10)
 		sheet.body.add_child(_still_writing)
 
 

@@ -4,10 +4,9 @@ extends Control
 ## The first thing seen: the world drifting past under the title, a way back into
 ## the history already running, and a way to begin another.
 ##
-## The first time anyone opens the game, three cards say what kind of game it is
-## before they are left with it — because "you can only change the weather" is the
-## single most surprising thing about it, and the one that makes everything else
-## make sense. After that the cards are not shown again.
+## The first time anyone opens the game, a few cards (Guide) say what kind of game it
+## is before they are left with it. After that they are not shown again, but whoever
+## knew an older version is told what is new, and can ask for it here at any time.
 ##
 ## 「続きから」 is there only when there is a history to go back to. The first time,
 ## one button begins the world drifting behind it.
@@ -26,20 +25,6 @@ signal leaving
 signal dismissed
 
 const MAP_SIZE := Vector2(1000, 1450)
-
-## Each card says which version of the guide added it. A reader who has seen an
-## older guide is shown only what is new since, once.
-const GUIDE_VERSION := 3
-const GUIDE := [
-	{"since": 1, "glyph": &"sun", "title": "神にできるのは、世界を変えることだけ",
-		"body": "鉱石・木材・収穫・魔物の四つの理と、七つの災厄と恵み。誰を王にするかも、どの組織を潰すかも、神には選べない。"},
-	{"since": 1, "glyph": &"tree", "title": "人は勝手に興り、争い、分かれる",
-		"body": "家が婚姻で結ばれ、ギルドや信仰が生まれ、国が倒れては建つ。どれほど枝分かれしても、すべては最初のひとつまで辿れる。"},
-	{"since": 2, "glyph": &"sparkle", "title": "神託を下し、世をそちらへ導く",
-		"body": "「三十年のうちにこのギルドが天下を取る」——神の力の画面で未来を告げ、四つの理と災厄で人の世をそちらへ傾ける。当たれば神威が満ち、災厄を下す力になる。"},
-	{"since": 3, "glyph": &"unrest", "title": "兆しを見て、「？」で確かめる",
-		"body": "地図の上の一行が、いま起きそうなこと——「兆し」を教えてくれる。どの画面でも、上の「？」を押せばその画面の読み方が出る。"},
-]
 
 var _land: ColorRect
 var _material: ShaderMaterial
@@ -222,12 +207,20 @@ func _build_menu() -> void:
 	annals.focus_mode = Control.FOCUS_NONE
 	annals.text = "%s　・　史録 %d / %d" % [Feats.rank_name(Oracle.unlocked_count()),
 		Oracle.unlocked_count(), Feats.ALL.size()]
-	annals.custom_minimum_size = Vector2(0, 64)
-	annals.add_theme_font_size_override("font_size", 18)
+	annals.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
+	annals.add_theme_font_size_override("font_size", Palette.FONT_BODY)
 	for state in ["font_color", "font_hover_color", "font_pressed_color"]:
 		annals.add_theme_color_override(state, Palette.ACCENT_SOFT.lightened(0.35))
 	annals.pressed.connect(func(): FeatsSheet.open(self, _margins))
-	_menu.add_child(annals)
+	var foot := HBoxContainer.new()
+	foot.alignment = BoxContainer.ALIGNMENT_CENTER
+	foot.add_theme_constant_override("separation", 28)
+	foot.add_child(annals)
+	var news := annals.duplicate() as Button
+	news.text = "この版で加わったこと"
+	news.pressed.connect(func(): HelpSheet.open_news(self, _margins))
+	foot.add_child(news)
+	_menu.add_child(foot)
 
 
 func _line(text: String, font_size: int, colour: Color) -> Label:
@@ -246,7 +239,7 @@ func _button(text: String, primary: bool) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(0, 68)
+	button.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN + 4)
 	button.add_theme_font_size_override("font_size", 22)
 	var box := StyleBoxFlat.new()
 	box.bg_color = Palette.ACCENT if primary else Color(0.08, 0.07, 0.05, 0.85)
@@ -281,8 +274,7 @@ func _on_begin() -> void:
 func enter() -> void:
 	if _guide_index >= 0 or _leaving:
 		return
-	var seen := int(UiSettings.get_value("seen_intro", 0))
-	_guide_cards = GUIDE.filter(func(card): return int(card["since"]) > seen)
+	_guide_cards = Guide.cards_since(int(UiSettings.get_value("seen_intro", 0)))
 	if _guide_cards.is_empty():
 		_leave()
 		return
@@ -295,7 +287,7 @@ func _show_guide_card() -> void:
 	if _guide_card != null:
 		_guide_card.queue_free()
 	if _guide_cards.is_empty():
-		_guide_cards = GUIDE.duplicate()
+		_guide_cards = Guide.CARDS.duplicate()
 	var step: Dictionary = _guide_cards[_guide_index]
 	_guide_card = PanelContainer.new()
 	var box := StyleBoxFlat.new()
@@ -319,36 +311,35 @@ func _show_guide_card() -> void:
 	add_child(_guide_card)
 
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 12)
+	rows.add_theme_constant_override("separation", 14)
 	_guide_card.add_child(rows)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 14)
-	head.add_child(GlyphIcon.make(step["glyph"], Palette.ACCENT, 44))
-	var count := Label.new()
-	count.text = "%d / %d" % [_guide_index + 1, _guide_cards.size()]
-	count.add_theme_font_size_override("font_size", 14)
-	count.add_theme_color_override("font_color", Palette.TEXT_DIM)
-	count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	head.add_child(count)
-	rows.add_child(head)
-	var title := Label.new()
-	title.text = step["title"]
+	rows.add_child(Guide.picture(step["picture"]))
+	var title := Palette.label(step["title"], Palette.FONT_HEAD, Palette.ACCENT)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.add_theme_font_size_override("font_size", 24)
-	title.add_theme_color_override("font_color", Palette.ACCENT)
 	rows.add_child(title)
-	var body := Label.new()
-	body.text = step["body"]
+	var body := Palette.label(step["body"], Palette.FONT_BODY + 1, Palette.TEXT)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_font_size_override("font_size", 18)
-	body.add_theme_color_override("font_color", Palette.TEXT)
+	# As tall as the longest of them, so that the button stays under the finger.
+	body.custom_minimum_size.y = 3 * 30.0
 	rows.add_child(body)
 	var last := _guide_index == _guide_cards.size() - 1
-	var next := _button("始める" if last else "次へ", true)
-	next.custom_minimum_size = Vector2(0, 54)
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 12)
+	rows.add_child(foot)
+	var skip := Button.new()
+	skip.text = "とばす"
+	Palette.style_action(skip, false)
+	skip.custom_minimum_size.x = 120
+	skip.pressed.connect(_end_guide)
+	skip.visible = not last
+	foot.add_child(skip)
+	foot.add_child(_steps(_guide_index, _guide_cards.size()))
+	var next := Button.new()
+	next.text = "始める" if last else "次へ"
+	Palette.style_action(next, true)
+	next.custom_minimum_size.x = 200
 	next.pressed.connect(_on_guide_next)
-	rows.add_child(next)
+	foot.add_child(next)
 
 	_guide_card.modulate.a = 0.0
 	create_tween().tween_property(_guide_card, "modulate:a", 1.0, 0.25)
@@ -357,10 +348,27 @@ func _show_guide_card() -> void:
 func _on_guide_next() -> void:
 	_guide_index += 1
 	if _guide_index >= _guide_cards.size():
-		UiSettings.set_value("seen_intro", GUIDE_VERSION)
-		_leave()
+		_end_guide()
 		return
 	_show_guide_card()
+
+
+func _end_guide() -> void:
+	UiSettings.set_value("seen_intro", Guide.VERSION)
+	_leave()
+
+
+## How many cards there are, and which this is.
+func _steps(index: int, count: int) -> Control:
+	var beads := Control.new()
+	beads.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	beads.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	beads.draw.connect(func():
+		var gap := 18.0
+		for i in count:
+			beads.draw_circle(beads.size * 0.5 + Vector2((i - (count - 1) * 0.5) * gap, 0), 5.0 if i == index else 3.5,
+				Palette.ACCENT if i == index else Palette.TEXT_DIM, true, -1.0, true))
+	return beads
 
 
 func _leave() -> void:

@@ -18,6 +18,13 @@ extends Node
 ## --only=views draws 関係, 勢力 and 事件.
 ## --only=land who held a place, wherever that is told.
 ## --only=told draws where deeds are told of afterwards: farewells, an age, the book.
+## --only=tour draws every tab once or twice, for looking at another world:
+##   --size=small|medium|large --seed= --ticks= make it, and --ticks=0 is one
+##   nobody has watched yet;
+## --only=trouble the same over a world with a war, monsters, calamities on two
+##   places, five watched and an oath running, and the map measured in it;
+## --only=first draws what a newcomer is shown: the title, the guide and the help;
+## --only=cost draws nothing: it counts how often each thing is redrawn a second.
 ##
 ## --cache keeps the fast-forwarded world between runs, so looking at a change
 ## to a screen does not mean waiting for six centuries again.
@@ -36,6 +43,7 @@ var _seed := 20260908
 var _phone := false
 var _cache := false
 var _only := ""
+var _size := "medium"
 
 
 func _ready() -> void:
@@ -48,6 +56,8 @@ func _ready() -> void:
 			_seed = int(arg.split("=")[1])
 		elif arg.begins_with("--only="):
 			_only = arg.split("=")[1]
+		elif arg.begins_with("--size="):
+			_size = arg.split("=")[1]
 		elif arg == "--phone":
 			_phone = true
 		elif arg == "--cache":
@@ -62,7 +72,8 @@ func _ready() -> void:
 	EventBus.power_recalculated.connect(func(tick: int): PowerHistory.sample(tick))
 	_run_world()
 	SimClock.set_time_scale(0.0)
-	_foretell()
+	if not _only in ["tour", "first"]:
+		_foretell()
 
 	if _phone:
 		SafeArea.pretend = PHONE_MARGINS
@@ -101,6 +112,29 @@ func _ready() -> void:
 		return
 	if _only == "chronicle":
 		await _capture_chronicle(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
+
+	if _only == "first":
+		var opening := TitleScreen.new()
+		frame.add_child(opening)
+		opening.set_safe_margins(margins)
+		await _wait_frames(40)
+		await _capture("%s/title_menu.png" % _out_dir)
+		await _capture_guide(opening, margins)
+		opening.queue_free()
+		await _capture_help(shell)
+		print("captured to %s" % _out_dir)
+		get_tree().quit(0)
+		return
+	if _only in ["tour", "trouble", "cost"]:
+		if _only == "trouble":
+			await _bring_trouble(shell)
+		if _only == "cost":
+			await _count_redraws(shell)
+		else:
+			await _capture_tour(shell, "trouble_%s" % _size if _only == "trouble" else "tour_%s_%d" % [_size, _ticks])
 		print("captured to %s" % _out_dir)
 		get_tree().quit(0)
 		return
@@ -144,13 +178,7 @@ func _ready() -> void:
 	for i in 40:
 		await get_tree().process_frame
 	await _capture("%s/title.png" % _out_dir)
-	title._menu.visible = false
-	title._guide_index = 0
-	title._guide_cards = [TitleScreen.GUIDE[2]]
-	title._show_guide_card()
-	for i in 20:
-		await get_tree().process_frame
-	await _capture("%s/title_guide.png" % _out_dir)
+	await _capture_guide(title, margins)
 	title.queue_free()
 	await _settle()
 
@@ -936,6 +964,7 @@ func _capture_watch(shell: Control) -> void:
 	await _wait_frames(8)
 	await _capture("%s/watch_nobody.png" % _out_dir)
 	_watch_some(5)
+	shell._screens["map"]._let_down(&"watched")
 	await _wait_frames(8)
 	await _capture("%s/watch_map.png" % _out_dir)
 	Watchlist.unwatch(Watchlist.entries[4]["id"])
@@ -1540,25 +1569,8 @@ func _capture_sagas(shell: Control) -> void:
 func _capture_war(shell: Control) -> void:
 	var news: NewsFeed = shell._news
 	news._clear()
-	var polity := HouseRank.dominant_realm()
-	var claimant_org: Organization = null
-	for faction in GameState.organizations_of_kind(Organization.OrgKind.FACTION):
-		if claimant_org == null or faction.power_score > claimant_org.power_score:
-			claimant_org = faction
-	if polity == null or claimant_org == null or polity.governs_settlement_ids.size() < 4:
+	if not _divide_the_country():
 		return
-	var plan := CivilWar.plan_split(polity, {"org": claimant_org, "ground": "議会"},
-		SimClock.current_tick)
-	if not bool(plan.get("splits", false)):
-		var ids := polity.governs_settlement_ids.duplicate()
-		plan = {"loyal": ids.slice(0, ids.size() / 2), "rebel": ids.slice(ids.size() / 2),
-			"share": 0.5, "forced": false}
-	var axis := {}
-	for a in PoliticalSystemAxes.AXIS_NAMES:
-		axis[String(a)] = claimant_org.ideology.get_axis(a)
-	CivilWar.split_country(polity, {"org": claimant_org, "ground": "議会"}, plan,
-		PoliticalSystemAxes.LegitimacyBasis.ELECTED, PoliticalSystemAxes.DecisionStructure.ASSEMBLY,
-		axis, SimClock.current_tick)
 	for i in 40:
 		await get_tree().process_frame
 	await _capture("%s/news_war.png" % _out_dir)
@@ -1672,7 +1684,7 @@ func _capture_worlds(shell: Control, frame: Control, margins: Vector4) -> void:
 	maker._sync()
 	for i in 20:
 		await get_tree().process_frame
-	(maker.sheet.body.get_parent() as ScrollContainer).scroll_vertical = 100000
+	maker.sheet._scroll.scroll_vertical = 100000
 	await _settle()
 	await _capture("%s/new_world_full.png" % _out_dir)
 	maker.sheet.close()
@@ -1741,6 +1753,12 @@ func _run_world() -> void:
 	var warm := maxi(0, _ticks - WARM_TICKS)
 	var manifest_path := SaveManager.slot_dir(CACHE_SLOT).path_join("manifest.json")
 	var cached := false
+	# Another world than the usual one: left to itself, and not kept.
+	if _only in ["tour", "trouble", "first"]:
+		WorldGenerator.generate(_seed, {"size": _size})
+		SimClock.start(0)
+		SimClock.advance_n_ticks_instant(_ticks)
+		return
 	if _cache and FileAccess.file_exists(manifest_path):
 		var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
 		if int(manifest.get("tick", -1)) == warm and int(manifest.get("world_seed", 0)) == _seed:
@@ -1877,3 +1895,261 @@ func _capture_economy(shell: Control) -> void:
 	shell.show_tab("map")
 	map._on_overlay(map.Overlay.HOUSE)
 	await _settle()
+
+
+## What a newcomer is shown before the game, card by card, and what is new.
+func _capture_guide(title: TitleScreen, margins: Vector4) -> void:
+	title._menu.visible = false
+	title._guide_cards = Guide.CARDS.duplicate()
+	for i in Guide.CARDS.size():
+		title._guide_index = i
+		title._show_guide_card()
+		await _wait_frames(24)
+		await _capture("%s/title_guide_%d.png" % [_out_dir, i + 1])
+	title._guide_card.queue_free()
+	title._guide_card = null
+	title._menu.visible = true
+	var sheet := HelpSheet.open_news(title, margins)
+	await _wait_frames(24)
+	await _capture("%s/title_new.png" % _out_dir)
+	sheet.close()
+	await _wait_frames(12)
+
+
+## Every page of the help, from its head and to its foot.
+func _capture_help(shell: Control) -> void:
+	for tab: Dictionary in shell.TABS:
+		shell._on_dock(tab["id"])
+		var sheet := HelpSheet.open(shell, tab["id"])
+		await _wait_frames(24)
+		await _capture("%s/help_%s.png" % [_out_dir, tab["id"]])
+		sheet._scroll.scroll_vertical = 100000
+		await _settle()
+		if sheet._scroll.scroll_vertical > 0:
+			await _capture("%s/help_%s_foot.png" % [_out_dir, tab["id"]])
+		sheet.close()
+		await _wait_frames(12)
+
+
+# ----------------------------------------------------- the whole game, in brief
+
+## Every tab of whatever world is running, and the things over them that a reader
+## opens first.
+func _capture_tour(shell: Control, called: String) -> void:
+	shell._news._close_banner(0.0)
+	shell._news._clear()
+	shell._fx._effects.clear()
+	var shot := func(name: String) -> void: await _capture("%s/%s_%s.png" % [_out_dir, called, name])
+	var map: Control = shell._screens["map"]
+	shell.show_tab("map")
+	map._frame_world()
+	await _wait_frames(8)
+	for overlay: int in map.OVERLAYS.size():
+		map._on_overlay(int(map.OVERLAYS[overlay]["id"]))
+		await _settle()
+		await shot.call("map_%d" % overlay)
+	map._on_overlay(0)
+	print("  map: %s" % [map.measure()] if map.has_method("measure") else "  map: not measured")
+	for height: int in 3:
+		map._open_town(map._order[0], height)
+		await _wait_frames(8)
+		await shot.call("town_%d" % height)
+		if height == 0 and map.has_method("measure"):
+			print("  map: with a town at peek height %s" % [map.measure()])
+	map._detail._scroll.scroll_vertical = 100000
+	await _settle()
+	await shot.call("town_foot")
+	map._close_detail()
+	for drawer: StringName in [&"running", &"watched"]:
+		if map._running_badge.visible if drawer == &"running" else not Watchlist.entries.is_empty():
+			map._let_down(drawer)
+			await _wait_frames(6)
+			await shot.call("map_%s" % drawer)
+			map._let_down(&"")
+	map._open_town(map._order[0], 0)
+	map._on_rename_pressed()
+	await _wait_frames(20)
+	await shot.call("rename")
+	map._rename_dialog.sheet.close()
+	map._close_detail()
+	await _wait_frames(12)
+	shell._on_dock("chronicle")
+	var page: Control = shell._screens["chronicle"]
+	for mode: Dictionary in page.MODES:
+		page.open_mode(mode["id"])
+		await _wait_frames(12)
+		while page._next_chapter >= 0:
+			await get_tree().process_frame
+		await _settle()
+		await shot.call("chronicle_%s" % mode["id"])
+	var reader: BookReader = page.open_book()
+	while not reader.book.is_finished():
+		await get_tree().process_frame
+	await _wait_frames(12)
+	await shot.call("book")
+	reader.sheet.close()
+	page.open_mode(&"turning")
+	shell._on_dock("lineage")
+	var tree: Control = shell._screens["lineage"]
+	var charts: Array[Callable] = [tree._show_institutions, tree._show_houses, tree._show_all_people,
+		tree._show_greats, tree._show_doctrines]
+	for i in charts.size():
+		charts[i].call()
+		await _wait_frames(10)
+		await shot.call("lineage_%d" % i)
+	shell._on_dock("relations")
+	await _wait_frames(10)
+	await shot.call("relations")
+	var field: Control = shell._screens["relations"]
+	for id: StringName in field._spots:
+		if GameState.get_organization(id).is_noble():
+			field.focus_on({"org": id})
+			break
+	await _wait_frames(20)
+	await shot.call("relations_chosen")
+	field._detail.close()
+	for tab: String in ["incidents", "power"]:
+		shell._on_dock(tab)
+		await _wait_frames(8)
+		await shot.call(tab)
+	shell._on_dock("god")
+	var god: Control = shell._screens["god"]
+	for name: String in [god.ORACLE, god.DIALS, god.CALAMITIES, god.RECORDS]:
+		god.open_page(name)
+		await _wait_frames(8)
+		await shot.call("god_%s" % name)
+	shell._on_dock("map")
+	for at: StringName in [&"news", &"watched", &"memory"]:
+		var book := WatchSheet.open(shell, at)
+		await _wait_frames(20)
+		await shot.call("watch_%s" % at)
+		book._sheet.close()
+		await _wait_frames(12)
+
+
+## Everything that can stand over the map at once: monsters let loose, a war, a
+## calamity on two places and one over the world, five watched, an oath sworn.
+func _bring_trouble(shell: Control) -> void:
+	shell._news.set_process(false)
+	GodPowerAPI.set_monster_spawn_rate(2.6)
+	if CivilWar.wars().is_empty():
+		_divide_the_country()
+	SimClock.advance_n_ticks_instant(6)
+	Oracle.might = 150.0
+	var map: Control = shell._screens["map"]
+	map._reorder()
+	Oracle.call_down_upon(&"drought", map._order[1])
+	Oracle.might = 150.0
+	Oracle.call_down_upon(&"wildfire", map._order[3])
+	GodPowerAPI.trigger_disaster(&"plague", &"", 1.0)
+	_watch_some(5)
+	map._on_world_changed()
+	await _wait_frames(8)
+
+
+## Half the strongest state goes over to its strongest faction. False if it is
+## too small to be divided.
+func _divide_the_country() -> bool:
+	var polity := HouseRank.dominant_realm()
+	var claimant_org: Organization = null
+	for faction in GameState.organizations_of_kind(Organization.OrgKind.FACTION):
+		if claimant_org == null or faction.power_score > claimant_org.power_score:
+			claimant_org = faction
+	if polity == null or claimant_org == null or polity.governs_settlement_ids.size() < 4:
+		return false
+	var plan := CivilWar.plan_split(polity, {"org": claimant_org, "ground": "議会"},
+		SimClock.current_tick)
+	if not bool(plan.get("splits", false)):
+		var ids := polity.governs_settlement_ids.duplicate()
+		plan = {"loyal": ids.slice(0, ids.size() / 2), "rebel": ids.slice(ids.size() / 2),
+			"share": 0.5, "forced": false}
+	var axis := {}
+	for a in PoliticalSystemAxes.AXIS_NAMES:
+		axis[String(a)] = claimant_org.ideology.get_axis(a)
+	CivilWar.split_country(polity, {"org": claimant_org, "ground": "議会"}, plan,
+		PoliticalSystemAxes.LegitimacyBasis.ELECTED, PoliticalSystemAxes.DecisionStructure.ASSEMBLY,
+		axis, SimClock.current_tick)
+	return true
+
+
+# --------------------------------------------------------------- what it costs
+
+const COUNT_SECONDS := 4.0
+
+## Redraws a second of everything on a screen, by what it is, with the clock
+## stopped, at once and at the top speed; and how many tweens and frames.
+func _count_redraws(shell: Control) -> void:
+	var tally := {}
+	var watched := {}
+	var hook := func(root: Node) -> void:
+		for node: Node in [root] + root.find_children("*", "CanvasItem", true, false):
+			var item := node as CanvasItem
+			if item == null or watched.has(item.get_instance_id()):
+				continue
+			watched[item.get_instance_id()] = true
+			var script: Script = item.get_script()
+			var name := script.resource_path.get_file() if script != null else "%s (%s)" % [item.name, item.get_class()]
+			item.draw.connect(func() -> void: tally[name] = int(tally.get(name, 0)) + 1)
+	get_tree().node_added.connect(func(node: Node) -> void:
+		if node is CanvasItem and shell.is_ancestor_of(node):
+			hook.call(node))
+	hook.call(shell)
+	var top_speed: float = 4.0
+	var views := {
+		"世界": func() -> void: shell._on_dock("map"),
+		"世界・町を開いて": func() -> void:
+			shell._on_dock("map")
+			shell._screens["map"]._open_town(shell._screens["map"]._order[0], 0),
+		"関係": func() -> void: shell._on_dock("relations"),
+		"年代記・転機": func() -> void:
+			shell._on_dock("chronicle")
+			shell._screens["chronicle"].open_mode(&"turning"),
+		"年表": func() -> void:
+			shell._on_dock("chronicle")
+			shell._screens["chronicle"].open_mode(&"timeline"),
+		"世界の書": func() -> void:
+			shell._on_dock("chronicle")
+			shell._screens["chronicle"].open_mode(&"eras")
+			while shell._screens["chronicle"]._next_chapter >= 0:
+				await get_tree().process_frame
+			var reader: BookReader = shell._screens["chronicle"].open_book()
+			while not reader.book.is_finished():
+				await get_tree().process_frame,
+	}
+	for name: String in views:
+		for sheet in get_tree().get_nodes_in_group(Sheet.GROUP):
+			(sheet as Sheet).close()
+		await _wait_frames(20)
+		await (views[name] as Callable).call()
+		for speed: float in [0.0, 1.0, top_speed]:
+			shell._news._close_banner(0.0)
+			SimClock.set_time_scale(speed)
+			await _wait_frames(40)
+			tally.clear()
+			var frames := 0
+			var busy := 0.0
+			# In the game's own time: run with --fixed-fps 30, as a phone draws it,
+			# the count says the same on a machine too busy to keep up.
+			var lived := 0.0
+			var from := SimClock.current_tick
+			while lived < COUNT_SECONDS:
+				# An ending would stop the clock, and the count with it.
+				if speed > 0.0 and SimClock.time_scale != speed:
+					shell._news._close_banner(0.0)
+					SimClock.set_time_scale(speed)
+				await get_tree().process_frame
+				lived += get_process_delta_time()
+				frames += 1
+				busy += Performance.get_monitor(Performance.TIME_PROCESS)
+			var most: Array = tally.keys()
+			most.sort_custom(func(a: String, b: String) -> bool: return tally[a] > tally[b])
+			var total := 0
+			for key: String in tally:
+				total += tally[key]
+			var said: Array[String] = []
+			for key: String in most.slice(0, 7):
+				said.append("%s %.1f" % [key, tally[key] / COUNT_SECONDS])
+			print("COST %s x%d: %.1f redraws/s, %.1f fps, %.2f ms/frame, %d seasons: %s" % [name, int(speed),
+				total / COUNT_SECONDS, frames / COUNT_SECONDS, 1000.0 * busy / maxf(1.0, frames),
+				SimClock.current_tick - from, ", ".join(said)])
+		SimClock.set_time_scale(0.0)

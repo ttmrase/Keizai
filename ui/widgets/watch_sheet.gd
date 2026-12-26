@@ -88,7 +88,7 @@ func show_page(id: StringName) -> void:
 		remove_child(child)
 		child.queue_free()
 	for i in PAGES.size():
-		Palette.style_pill(_pills.get_child(i), PAGES[i]["id"] == page)
+		Palette.style_chip(_pills.get_child(i), PAGES[i]["id"] == page)
 		if PAGES[i]["id"] == &"memory":
 			(_pills.get_child(i) as Button).text = "追憶" if Watchlist.unread.is_empty() \
 				else "追憶（未読%d）" % Watchlist.unread.size()
@@ -117,7 +117,7 @@ func _fill_news() -> void:
 	for item in news:
 		add_child(_headline(item))
 	if news.is_empty():
-		_note("まだ語るべきことは起きていない。")
+		_note("まだ語るべきことは起きていない。代替わり・戦・新しい教えがあれば、新しい順にここへ並ぶ。")
 
 
 ## The latest headlines, the newest first: those the news has given since this
@@ -190,11 +190,13 @@ func _fill_watched() -> void:
 		_wanted = &""
 		Watchlist.watch(id)
 	if Watchlist.entries.is_empty():
-		_note("まだ誰も見守っていない。家か人に印を付けると、その誕生・婚姻・代替わり・争いが見出しに届き、地図ではその治める地に輪が付く。",
+		_note("まだ誰も見守っていない。「系譜」で家か人を選び、開いた紙の頭にある目を押すと印が付く。その誕生・婚姻・代替わり・争いが見出しに届き、地図ではその治める地に輪が付く。",
 			Palette.TEXT, Palette.FONT_BODY)
 	for entry in Watchlist.entries:
 		add_child(_watched_row(entry))
 	var offers := Watching.offers()
+	if offers.is_empty() and Watchlist.entries.is_empty():
+		offers = _to_begin_with()
 	if not offers.is_empty():
 		add_child(_heading("いま見守るなら"))
 		for offer in offers:
@@ -239,6 +241,19 @@ func _rulers_choice() -> Control:
 	box.add_child(chips)
 	box.add_child(note)
 	return box
+
+
+## In a world too young for anybody to stand out, whoever is at the head of it: there
+## is always somebody to begin with.
+static func _to_begin_with() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var realm := HouseRank.dominant_realm()
+	var ruler := GameState.get_current_leader(realm.org_id) if realm != null else null
+	if ruler != null:
+		out.append({"id": ruler.person_id, "why": "いま、%sの%s" % [realm.formal_name(), realm.leadership_title]})
+		if Watchlist.can_watch(ruler.house_org_id):
+			out.append({"id": ruler.house_org_id, "why": "いま、国の長を出している家"})
+	return out
 
 
 func _heading(text: String) -> Control:

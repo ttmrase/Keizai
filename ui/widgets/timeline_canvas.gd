@@ -338,6 +338,8 @@ func _draw() -> void:
 	if not chosen.is_empty():
 		_draw_band(chosen)
 	_draw_captions()
+	_draw_narrow_states()
+	_draw_beginning()
 	_draw_what_is_below()
 	_draw_ruler(step)
 	_draw_graph()
@@ -478,6 +480,70 @@ func _draw_captions() -> void:
 			Palette.FONT_CAPTION, 6, Color("171410"))
 		draw_string(font, Vector2(PAD - 4, y + 20), caption[1], HORIZONTAL_ALIGNMENT_LEFT, -1,
 			Palette.FONT_CAPTION, Palette.TEXT_MUTED)
+
+
+## A state that did not last long enough for its name to fit on it has it written by
+## it: over it, with a tick down to where it stood, in the first row of them; beside
+## it in the rows below, which are for states that stood against another and are
+## mostly empty. One whose place another name has taken goes without.
+func _draw_narrow_states() -> void:
+	if not _row_at.has("state/0"):
+		return
+	var font := get_theme_default_font()
+	var free := PAD + _width_of(_captions[0][1], Palette.FONT_CAPTION) + 12.0
+	var states := bands.filter(func(band: Dictionary) -> bool: return band["group"] == &"state")
+	for band: Dictionary in states:
+		var box := _box_of(band)
+		var words: String = band["short"]
+		var seen := minf(box.end.x, size.x) - maxf(box.position.x, 0.0)
+		if seen <= 0.0 or seen - 6.0 >= maxf(30.0, _width_of(words.left(2), Palette.FONT_CAPTION)) \
+				or box.position.y < RULER + 16.0 or box.end.y > size.y - GRAPH:
+			continue
+		var wide := _width_of(words, Palette.FONT_CAPTION)
+		var ink := Color(Palette.TEXT, 0.45 if not chosen.is_empty() and not is_same(band, chosen) else 1.0)
+		var at := Vector2.INF
+		if int(band["lane"]) == 0:
+			var middle := box.get_center().x
+			var left := clampf(middle - wide * 0.5, free, maxf(free, size.x - wide - 4.0))
+			if middle < left - 4.0 or middle > left + wide + 4.0 or left + wide > size.x:
+				continue
+			free = left + wide + 12.0
+			at = Vector2(left, box.position.y - 7.0)
+			draw_line(Vector2(middle, box.position.y - 5.0), Vector2(middle, box.position.y), ink, 2.0)
+		else:
+			for left: float in [box.position.x - wide - 6.0, box.end.x + 6.0]:
+				var room := Rect2(left, box.position.y, wide, box.size.y)
+				if left >= 0.0 and left + wide <= size.x and not states.any(func(other: Dictionary) -> bool:
+						return not is_same(other, band) and _box_of(other).intersects(room)):
+					at = Vector2(left, box.get_center().y + 6.0)
+					break
+		if at != Vector2.INF:
+			draw_string(font, at, words, HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_CAPTION, ink)
+
+
+## In the first years there is next to nothing to rule off: it says what will be, in
+## the empty part under the last row. Where the rows leave no such part the page is
+## full as it is, and nothing is said.
+func _draw_beginning() -> void:
+	for line in _beginning():
+		var box: Rect2 = line[0]
+		draw_string(get_theme_default_font(), box.position + Vector2(0, Palette.FONT_BODY), line[1],
+			HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.FONT_BODY, Palette.TEXT_MUTED)
+
+
+## [where, words] of each line of it.
+func _beginning() -> Array[Array]:
+	var out: Array[Array] = []
+	if now >= 10 * YEAR:
+		return out
+	var y := RULER + view_offset.y + _rows_height + 22.0
+	for words: String in ["年表は、世とともに右へ伸びていく。", "国と家の盛衰、戦、災い、偉人の生涯が、帯になって並ぶ。"]:
+		var wide := _width_of(words, Palette.FONT_BODY)
+		out.append([Rect2((size.x - wide) * 0.5, y, wide, Palette.FONT_BODY + 6.0), words])
+		y += 32.0
+	if y > size.y - GRAPH:
+		out.clear()
+	return out
 
 
 ## Rows that are further down than the page reaches are at least named.

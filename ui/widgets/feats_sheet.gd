@@ -12,31 +12,20 @@ static func open(host: Control, margins: Vector4 = Vector4.ZERO) -> Sheet:
 	var greats: Array = Oracle.remembered_greats()
 	var sheet := Sheet.open(host, "史録", "どの世界で見届けたものも、ここに残る。", margins)
 	sheet.pin(_rank(seen))
-	var pills := HBoxContainer.new()
-	pills.add_theme_constant_override("separation", 8)
 	var pages: Array[Control] = [_feats(false), _feats(true), _greats(greats)]
 	var titles: Array[String] = ["未見　%d" % (total - seen), "見届けた　%d" % seen, "偉人　%d" % greats.size()]
-	for i in pages.size():
-		sheet.body.add_child(pages[i])
-		var pill := Button.new()
-		pill.text = titles[i]
-		pill.toggle_mode = true
-		pill.focus_mode = Control.FOCUS_NONE
-		pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pill.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)
-		pill.add_theme_font_size_override("font_size", Palette.FONT_BODY)
-		pill.pressed.connect(_turn_to.bind(i, pages, pills, sheet))
-		pills.add_child(pill)
-	sheet.pin(pills)
-	_turn_to(1 if seen == total else 0, pages, pills, sheet)
+	for page in pages:
+		sheet.body.add_child(page)
+	var tabs := PageTabs.make(titles)
+	sheet.pin(tabs)
+	var turn := func(index: int) -> void:
+		for i in pages.size():
+			pages[i].visible = i == index
+		tabs.at = index
+		sheet.scroll_to_top()
+	tabs.picked.connect(turn)
+	turn.call(1 if seen == total else 0)
 	return sheet
-
-
-static func _turn_to(index: int, pages: Array[Control], pills: HBoxContainer, sheet: Sheet) -> void:
-	for i in pages.size():
-		pages[i].visible = i == index
-		Palette.style_pill(pills.get_child(i), i == index)
-	sheet.scroll_to_top()
 
 
 ## What this god is called, and how far it is to the next name.

@@ -257,7 +257,7 @@ func _back_undoes_one_thing_at_a_time() -> void:
 	check_eq(_shell.current_tab(), "map", "then home to the map")
 	check(not is_instance_valid(_shell._exit), "all without a word about leaving")
 
-	# A naming box is a window of its own.
+	# The naming sheet lies over the town's record.
 	var map: Control = _shell._screens["map"]
 	for id: StringName in GameState.world.settlements:
 		map._on_tapped((GameState.world.settlements[id] as SettlementState).position * map.MAP_SIZE)
@@ -265,9 +265,9 @@ func _back_undoes_one_thing_at_a_time() -> void:
 	await _frames(3)
 	map._on_rename_pressed()
 	await _frames(2)
-	check(map._rename_dialog.visible, "the naming box should open")
+	check(map._rename_dialog.is_open(), "the naming box should open")
 	await _back()
-	check(not map._rename_dialog.visible, "back should close it")
+	check(not map._rename_dialog.is_open(), "back should close it")
 	check(map._detail.visible, "and leave the town's record")
 	await _back()
 	check(not map._detail.visible, "which goes next")

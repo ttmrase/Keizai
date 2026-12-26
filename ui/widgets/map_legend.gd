@@ -70,7 +70,7 @@ func _pill(entry: Dictionary) -> Control:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(label)
 	if chosen and bool(entry.get("leads", false)):
-		var arrow := GlyphIcon.make(&"play", Palette.ACCENT, 14)
+		var arrow := GlyphIcon.make(&"onward", Palette.ACCENT, 14)
 		arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(arrow)
 	if key == &"":

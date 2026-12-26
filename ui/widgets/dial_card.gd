@@ -43,6 +43,16 @@ static func make(index: int) -> DialCard:
 	return card
 
 
+## A picture of one, turned to a value the world is not at: for telling what a dial
+## is, not for turning it.
+static func picture(index: int, value: float) -> DialCard:
+	var card := make(index)
+	card.slider.set_value_no_signal(value)
+	card._show_value(value)
+	card._now.text = card._world_now()
+	return card
+
+
 func _build() -> void:
 	var colour: Color = dial["colour"]
 	add_theme_stylebox_override("panel", ProphecyCard.frame(colour, 0.0, 0.45))

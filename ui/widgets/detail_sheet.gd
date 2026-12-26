@@ -57,7 +57,7 @@ var _picture: CenterContainer
 var _title: Label
 var _epithet: Label
 var _line: Label
-var _raise: Button
+var _raise: HeadButton
 var _watch: WatchToggle
 var _kin_row: ScrollContainer
 var _kin: HBoxContainer
@@ -185,35 +185,12 @@ func _build_head(rows: VBoxContainer) -> void:
 	words.add_child(_line)
 	_watch = WatchToggle.head_mark()
 	row.add_child(_watch)
-	_raise = _head_button(&"up")
+	_raise = HeadButton.make(&"up", "広げる")
 	_raise.pressed.connect(func(): set_stage(Stage.PEEK if stage == Stage.FULL else stage + 1))
 	row.add_child(_raise)
-	var shut := _head_button(&"close")
+	var shut := HeadButton.make(&"close", "閉じる")
 	shut.pressed.connect(close)
 	row.add_child(shut)
-
-
-## A round button with a mark drawn in it: which way the sheet will go, or a
-## cross to put it away.
-func _head_button(mark: StringName) -> Button:
-	var button := Button.new()
-	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(Palette.TOUCH_MIN, Palette.TOUCH_MIN)
-	button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	for state: String in ["normal", "hover", "pressed", "focus"]:
-		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	button.draw.connect(func():
-		var middle := button.size * 0.5
-		button.draw_circle(middle, 24.0, Palette.PANEL_RAISED.lightened(0.12 if button.button_pressed else 0.0), true, -1.0, true)
-		var ink := Palette.TEXT
-		if mark == &"close":
-			button.draw_line(middle + Vector2(-8, -8), middle + Vector2(8, 8), ink, 2.6, true)
-			button.draw_line(middle + Vector2(8, -8), middle + Vector2(-8, 8), ink, 2.6, true)
-			return
-		var up := -1.0 if stage != Stage.FULL else 1.0
-		button.draw_polyline(PackedVector2Array([middle + Vector2(-9, -4.5 * up), middle + Vector2(0, 4.5 * up),
-			middle + Vector2(9, -4.5 * up)]), ink, 2.6, true))
-	return button
 
 
 func _strip(rows: VBoxContainer) -> ScrollContainer:
@@ -303,15 +280,7 @@ func _fill_chips() -> void:
 		button.focus_mode = Control.FOCUS_NONE
 		button.custom_minimum_size = Vector2(84, Palette.TOUCH_MIN)
 		button.add_theme_font_size_override("font_size", Palette.FONT_BODY)
-		Palette.style_pill(button, section["id"] == chip)
-		for state: String in ["normal", "hover", "focus", "pressed", "hover_pressed"]:
-			var box: StyleBoxFlat = button.get_theme_stylebox(state).duplicate()
-			box.content_margin_left = 16
-			box.content_margin_right = 16
-			# Touched by the whole of it, drawn a little lower than that.
-			box.expand_margin_top = -7
-			box.expand_margin_bottom = -7
-			button.add_theme_stylebox_override(state, box)
+		Palette.style_chip(button, section["id"] == chip)
 		var id: StringName = section["id"]
 		button.pressed.connect(func():
 			set_chip(id)
@@ -580,7 +549,7 @@ func set_stage(to: int) -> void:
 func _dress_for_stage() -> void:
 	_kin_row.visible = stage != Stage.PEEK and _kin.get_child_count() > 0
 	_actions.visible = stage != Stage.PEEK and _actions.get_child_count() > 0
-	_raise.queue_redraw()
+	_raise.mark = &"up" if stage != Stage.FULL else &"down"
 
 
 ## How much of the chart it hides when it has settled.

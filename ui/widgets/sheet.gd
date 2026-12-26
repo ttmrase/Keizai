@@ -79,11 +79,7 @@ func _build(title: String, subtitle: String, margins: Vector4) -> void:
 		sub.add_theme_color_override("font_color", Palette.TEXT_MUTED)
 		words.add_child(sub)
 	head.add_child(words)
-	var close_button := Button.new()
-	close_button.text = "閉じる"
-	Palette.style_action(close_button, false)
-	close_button.custom_minimum_size = Vector2(112, Palette.TOUCH_MIN)
-	close_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var close_button := HeadButton.make(&"close", "閉じる")
 	close_button.pressed.connect(close)
 	head.add_child(close_button)
 	rows.add_child(head)
@@ -96,7 +92,13 @@ func _build(title: String, subtitle: String, margins: Vector4) -> void:
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 10)
-	scroll.add_child(body)
+	# Clear of the scroll bar, which otherwise lies over the ends of the lines.
+	var clear_of_bar := MarginContainer.new()
+	clear_of_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clear_of_bar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	clear_of_bar.add_theme_constant_override("margin_right", 10)
+	scroll.add_child(clear_of_bar)
+	clear_of_bar.add_child(body)
 
 	# Rises into place: offsets rather than position, so the motion does not
 	# depend on whether layout has happened yet.

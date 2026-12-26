@@ -150,15 +150,10 @@ func _plain_button(text: String, width: float) -> Button:
 	return button
 
 
-## A pill that is touched by the whole of its height and drawn a little lower.
+## The chip every screen has, except that a button which only does something is not
+## lit as if it had been chosen.
 func _as_pill(button: Button, active: bool) -> void:
-	Palette.style_pill(button, active)
-	for state: String in ["normal", "hover", "focus", "pressed", "hover_pressed"]:
-		var box: StyleBoxFlat = button.get_theme_stylebox(state).duplicate()
-		box.expand_margin_top = -7
-		box.expand_margin_bottom = -7
-		box.set_corner_radius_all(24)
-		button.add_theme_stylebox_override(state, box)
+	Palette.style_chip(button, active)
 	if not button.toggle_mode:
 		var pressed: StyleBoxFlat = button.get_theme_stylebox("pressed")
 		pressed.bg_color = Palette.ACCENT_SOFT
@@ -581,11 +576,11 @@ func _build_empty_note() -> void:
 	mark.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_empty_note.add_child(mark)
 	for line: Array in [["まだ思想は生まれていない", Palette.FONT_TITLE, Palette.TEXT],
-			["ある程度自由な国か、優れた治世から、国のあるべき姿を説く者が現れる。", Palette.FONT_BODY,
+			["自由な国や優れた治世から、国のあるべき姿を説く者が現れる。そこから分かれた考えが、ここに枝を伸ばす。", Palette.FONT_BODY,
 				Palette.TEXT_MUTED.lightened(0.15)]]:
 		var label := Palette.label(line[0], line[1], line[2])
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_empty_note.add_child(label)
 	add_child(_empty_note)
 	move_child(_empty_note, $Top.get_index())

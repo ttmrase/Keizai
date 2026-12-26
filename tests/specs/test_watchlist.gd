@@ -364,15 +364,18 @@ func _in_the_shell() -> void:
 	await _frames(6)
 	var map: Control = shell._screens["map"]
 	var strip: WatchStrip = map._watch
-	check(not strip.is_long(), "with nobody watched the strip takes no row of its own")
-	check(strip._more.size.x >= WatchStrip.ALONE_WIDTH - 1.0 and strip._more.get_global_rect().end.x <= _wide(),
-		"and its button is whole")
+	var eye: HeadButton = map._watch_badge
+	check(not strip.is_visible_in_tree(), "with nobody watched the strip takes no row of its own")
+	check(eye.is_visible_in_tree() and eye.get_global_rect().end.x <= _wide(), "and the eye that leads to them is whole")
 	var room: float = map._controls_end()
 	var house := _nobles()[0]
 	Watchlist.watch(house.org_id)
 	await _frames(3)
-	check(strip.is_long(), "somebody watched should be on it")
-	check_near(map._controls_end() - room, Palette.TOUCH_MIN, 0.5, "and the land should make room for them")
+	check_near(map._controls_end(), room, 0.5, "somebody watched takes no land away")
+	eye.pressed.emit()
+	await _frames(3)
+	check(strip.is_visible_in_tree() and strip._chips.size() == 1, "the eye lets them down over the map")
+	check_near(map._controls_end() - room, Palette.TOUCH_MIN, 0.5, "and the land makes room for them")
 	check_eq(map._watched_seats().keys(), _ruled_by(house), "their land should be ringed")
 	# Land changes hands, and the seat a family keeps from its founders does not.
 	var town: SettlementState = GameState.world.settlements[_ruled_by(house)[0]]
@@ -502,6 +505,8 @@ func _fits_over_every_world() -> void:
 		await _frames(8)
 		var map: Control = shell._screens["map"]
 		var strip: WatchStrip = map._watch
+		map._on_badge(&"watched")
+		await _frames(4)
 		var under := strip.get_global_rect()
 		check(under.end.x <= _wide() and under.position.x >= 0.0, "the strip should fit the screen in a %s world: %s" % [size, under])
 		check(strip.get_combined_minimum_size().x <= 700.0, "and the narrowest of screens")

@@ -520,7 +520,7 @@ func _past_card(e: HistoryEvent) -> Control:
 
 
 static func _arrow() -> Control:
-	var go := GlyphIcon.make(&"play", Palette.TEXT_MUTED, 16)
+	var go := GlyphIcon.make(&"onward", Palette.TEXT_MUTED, 16)
 	go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return go
 

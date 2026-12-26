@@ -78,7 +78,7 @@ func _card(entry: Dictionary) -> Control:
 	top.add_theme_constant_override("separation", 10)
 	rows.add_child(top)
 	top.add_child(describe(entry))
-	var more := make_button("…" if _asking_slot != slot else "閉じる", false)
+	var more := make_button("…" if _asking_slot != slot else "たたむ", false)
 	more.name = "More"
 	more.custom_minimum_size = Vector2(76, 64)
 	more.size_flags_horizontal = Control.SIZE_SHRINK_END

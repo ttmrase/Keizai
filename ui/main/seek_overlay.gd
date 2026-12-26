@@ -153,7 +153,7 @@ func sync_target() -> void:
 	for i in _pills.get_child_count():
 		var target: Dictionary = NewsFeed.SEEK_TARGETS[i]
 		var pill: Button = _pills.get_child(i)
-		Palette.style_pill(pill, target["id"] == aim["id"])
+		Palette.style_chip(pill, target["id"] == aim["id"])
 		# Nothing foretold, nothing to run to.
 		pill.disabled = NewsFeed.seek_is_idle(target["id"])
 		pill.modulate.a = 0.4 if pill.disabled else 1.0
