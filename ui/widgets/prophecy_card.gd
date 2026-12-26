@@ -21,6 +21,9 @@ const LOOKS := {
 	ProphecyBook.QUARREL: ["政争", &"dagger", Color("d08078")],
 	ProphecyBook.CREED: ["国是", &"scroll", Color("8fb0d8")],
 	ProphecyBook.DOCTRINE_FADE: ["廃絶", &"drought", Color("a89a86")],
+	ProphecyBook.HUNT: ["討伐", &"beast", Color("d8785a")],
+	ProphecyBook.BUILD: ["普請", &"bridge", Color("9ab0c0")],
+	ProphecyBook.HUNGER: ["飢饉", &"granary", Color("d0b060")],
 }
 const OATH := Color("e8905a")
 const NO_NUMBER := "近さは測れない——起きるか、起きないか"
@@ -64,6 +67,9 @@ static func active(p: Dictionary, tick: int, on_lever: Callable = Callable(),
 	if sworn:
 		rows.add_child(_wrapped("誓い　神威 %d を賭けた　成就で +%d" % [int(p["stake"]), Oracle.promised(p)],
 			Palette.FONT_CAPTION, OATH.lightened(0.15)))
+	elif ProphecyBook.risks_the_run(p) and Oracle.chain > 0:
+		rows.add_child(_wrapped("急ぎの神託　外れれば、連なり%dが途切れる" % Oracle.chain,
+			Palette.FONT_CAPTION, OATH.lightened(0.15)))
 	if Oracle.promised(p) > Oracle.room():
 		rows.add_child(_wrapped("いま成就すれば、%dは器から溢れる" % (Oracle.promised(p) - Oracle.room()),
 			Palette.FONT_CAPTION, Palette.TEXT_MUTED))
@@ -72,7 +78,7 @@ static func active(p: Dictionary, tick: int, on_lever: Callable = Callable(),
 	var near := ProphecyBook.closeness(p, tick)
 	if near >= 0.0:
 		rows.add_child(_meter("近さ", near, colour, "%d%%%s" % [int(near * 100.0), trend(p, near)]))
-	else:
+	elif ProphecyBook.place_of(p) == null:
 		rows.add_child(_wrapped(NO_NUMBER, Palette.FONT_CAPTION, Palette.TEXT_MUTED))
 	var left := ProphecyBook.years_left(p, tick)
 	var span := maxf(1.0, float(int(p["deadline"]) - int(p["declared"])))
@@ -156,7 +162,7 @@ static func offer(p: Dictionary, tick: int, open: bool, term: int, on_open: Call
 			picks.add_child(pill)
 		rows.add_child(picks)
 	else:
-		rows.add_child(_wrapped("期限は、告げる相手のほうで決まっている。", Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+		rows.add_child(_wrapped("この未来の期限は、一つに決まっている。", Palette.FONT_CAPTION, Palette.TEXT_MUTED))
 	var refused := Oracle.oath_refused(p, term)
 	var stake := ProphecyBook.stake_of(said)
 	var oath := said.duplicate()
@@ -178,11 +184,20 @@ static func offer(p: Dictionary, tick: int, open: bool, term: int, on_open: Call
 		swear.pressed.connect(on_speak.bind(true))
 		answers.add_child(swear)
 	rows.add_child(answers)
-	var fits := Oracle.room() + stake
-	rows.add_child(_wrapped("誓えば成就で +%d%s。賭けた%dは、成っても外れても戻らない。%s"
-		% [Oracle.promised(oath), "（いま器に入るのは%dまで）" % fits if Oracle.promised(oath) > fits else "",
-		stake, "外れれば連なりも途切れる。" if Oracle.chain > 0 else ""] if refused.is_empty()
-		else "告げるだけなら、外れても失うものはない。%s。" % refused, Palette.FONT_CAPTION, Palette.TEXT_MUTED))
+	# What failing would cost: nothing for a plain word given time, the run for one
+	# in a hurry, the stake as well under oath.
+	var hurried := term == ProphecyBook.Term.QUICK
+	var words := "急は賭けである。成る見込みは常の半ばか、それ以下%s。" % (
+		"で、外れれば連なり%dが途切れる" % Oracle.chain if Oracle.chain > 0 else "である") if hurried \
+		else "告げるだけなら、外れても失うものはない。"
+	if refused.is_empty():
+		var fits := Oracle.room() + stake
+		words += "誓えば成就で +%d%s。賭けた%dは、成っても外れても戻らない。%s" % [Oracle.promised(oath),
+			"（いま器に入るのは%dまで）" % fits if Oracle.promised(oath) > fits else "", stake,
+			"外れれば連なりも途切れる。" if Oracle.chain > 0 and not hurried else ""]
+	else:
+		words += "%s。" % refused
+	rows.add_child(_wrapped(words, Palette.FONT_CAPTION, Palette.TEXT_MUTED))
 	return card
 
 
@@ -199,8 +214,9 @@ static func past(p: Dictionary, on_open: Callable = Callable()) -> PanelContaine
 	if bool(p.get("sworn", false)):
 		head.add_child(seal(26, fulfilled))
 	head.add_child(_right("成就　+%d" % ProphecyTale.paid(p) if fulfilled else (
-		"誓い破れる　−%d" % int(p["stake"]) if bool(p.get("sworn", false)) else "外れ"),
-		Palette.ACCENT if fulfilled else (Palette.DANGER.lightened(0.2) if bool(p.get("sworn", false))
+		"誓い破れる　−%d" % int(p["stake"]) if bool(p.get("sworn", false))
+		else ("外れ　連なり%dが途切れる" % int(p["chain"]) if ProphecyTale.ended_the_run(p) else "外れ")),
+		Palette.ACCENT if fulfilled else (Palette.DANGER.lightened(0.2) if bool(p.get("sworn", false)) or ProphecyTale.ended_the_run(p)
 		else Palette.TEXT_MUTED)))
 	rows.add_child(head)
 	rows.add_child(_wrapped(ProphecyBook.headline(p), Palette.FONT_BODY,
@@ -286,7 +302,7 @@ static func lever_row(levers: Array[Dictionary], colour: Color, on_lever: Callab
 	for lever in levers:
 		var word := Levers.words(lever)
 		if lever["kind"] == Levers.CALAMITY and not Oracle.free_mode():
-			word += "　%d" % Oracle.cost_of(lever["id"])
+			word += "　%d" % (Oracle.regional_cost_of(lever["id"]) if lever.has("place") else Oracle.cost_of(lever["id"]))
 		var chip := Chip.make(word, colour, glyph_of(lever), on_lever.is_valid())
 		if on_lever.is_valid():
 			chip.pressed.connect(on_lever.bind(lever))
@@ -333,14 +349,23 @@ static func _style_oath(button: Button) -> void:
 		button.add_theme_stylebox_override(state, box)
 
 
-## Whoever or whatever a prophecy names, if the family tree can open it.
+## Whether there is anything to open for whoever or whatever a prophecy names: a
+## place on the map, the rest in the family tree.
+static func can_follow(subject: StringName) -> bool:
+	return GameState.get_person(subject) != null or GameState.get_organization(subject) != null \
+		or Doctrines.get_doctrine(subject) != null or GameState.world.settlements.has(subject)
+
+
+static func follow_words(subject: StringName) -> String:
+	return "地図で見る" if GameState.world.settlements.has(subject) else "系譜で見る"
+
+
 static func _follow_button(p: Dictionary, on_follow: Callable) -> Button:
 	var subject := ProphecyBook.subject_of(p)
-	if not on_follow.is_valid() or GameState.get_person(subject) == null \
-			and GameState.get_organization(subject) == null and Doctrines.get_doctrine(subject) == null:
+	if not on_follow.is_valid() or not can_follow(subject):
 		return null
 	var button := Button.new()
-	button.text = "系譜で見る ›"
+	button.text = follow_words(subject) + " ›"
 	button.flat = true
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size = Vector2(0, Palette.TOUCH_MIN)

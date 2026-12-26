@@ -1,29 +1,72 @@
 extends Node
 
-## Development probe: how often each kind of prophecy comes true by itself, and
-## how often when the god pushes the levers its card names.
+## Development probe: what the oracle's wagers are worth.
 ##
 ##   godot --headless --path . res://tools/OracleOdds.tscn -- --seeds=1,2,3 --years=700
-##   godot --headless --path . res://tools/OracleOdds.tscn -- --seeds=1,2 --years=600 --steer
+##   godot --headless --path . res://tools/OracleOdds.tscn -- --seeds=1,2 --years=600 --steer [--kinds=hunt,build]
+##   godot --headless --path . res://tools/OracleOdds.tscn -- --seeds=1,2 --years=600 --gods=plain,quick,farm
 ##
-## Without --steer a god who touches nothing speaks one of every kind every ten
-## years; each is followed to the longest term it can be given, so one run
-## answers for all three terms. With --steer every offer whose card names a lever
-## is played out twice from the same season, once with hands off and once with the
-## dials pushed all the way and the calamities called on what might there is, which says
-## whether the levers do what they claim. ProphecyBook.HAPPENS_ANYWAY and
-## FORCED_BY_DIALS are read off these tables.
+## With neither --steer nor --gods, a god who touches nothing speaks one of every
+## kind every ten years; each is followed to the longest term it can be given, so
+## one run answers for every term. `asked` is how often there was one to offer;
+## the columns are the share that had come true by that part of its years, and the
+## last two the same for worlds past GROWN_YEAR. --harvest= and --monsters= hold a
+## dial there from the first prophecy on, for the kinds an untouched world hardly
+## knows.
+##
+## With --steer every offer whose card names a lever is played out over again from
+## the same season: once with hands off, once with the dials pushed all the way and
+## the calamities called on what might there is, and — where the prophecy names a
+## place — once more by a god who only aims at that place. That says whether the
+## levers do what they claim, and whether any of it is certain.
+## ProphecyBook.FORCED_BY_DIALS and the odds its offers are priced by are read off
+## these two tables.
+##
+## With --gods whole histories are played through the oracle itself by scripted
+## gods, and what each earned is told per century, stakes, rerolls and calamities
+## paid for. plain, quick, slow: speaks whatever is offered, for that term, and
+## touches nothing. sworn: the same, under oath wherever it may. Since nothing these
+## do reaches the world, --many=N of each sit over the same history side by side,
+## every one with an oracle of its own and other choices. farm: speaks what
+## the levers bring or what comes by itself, swears what it can force, starves the
+## world for it and feeds it up again between; farm_plain: the same but never for a
+## short term; farm_meek: the same but never swears.
 
 const EVERY_YEARS := 10
 const STEER_EVERY_YEARS := 60
 const FIRST_YEAR := 50
+## Past the first growth of a world, when its towns have come to what they carry.
+const GROWN_YEAR := 270
+const PARTS: Array[float] = [0.4, 0.5, 0.6, 1.0, 1.5]
+## A god who uses its might keeps this much and spends what is over it.
+const KEEP := 100.0
+## What a god who farms speaks besides what it can force: the kinds that come true
+## of themselves about every other time, and those a call or a dial helps along.
+const GOOD_BETS := [ProphecyBook.BRANCH, ProphecyBook.ASCENT, ProphecyBook.EXTINCTION, ProphecyBook.DOCTRINE_FADE,
+	ProphecyBook.GROWTH, ProphecyBook.LONGEVITY, "hunt", "build", "hunger"]
 
 var _seeds: Array[int] = [11, 12, 13]
 var _years := 600
 var _steer := false
+var _gods: Array[String] = []
+var _kinds: Array[String] = []
+var _dials := {}
 var _live: Array[Dictionary] = []
-## kind -> {n, quick, plain, slow, far_n, far_plain}
+## "kind / arm" -> {n, met: [per PARTS], grown_n, grown_met, years}
 var _tally := {}
+var _looks := 0
+var _offered := {}
+
+# ---- a scripted god
+const IDLE := ["plain", "quick", "slow", "sworn"]
+var _many := 8
+var _policy := ""
+var _peak := 0.0
+var _spent := 0.0
+var _by_kind := {}
+var _paid := 0
+var _stakes := 0
+var _told := {}
 
 
 func _ready() -> void:
@@ -34,48 +77,101 @@ func _ready() -> void:
 				_seeds.append(int(s))
 		elif arg.begins_with("--years="):
 			_years = int(arg.split("=")[1])
+		elif arg.begins_with("--gods="):
+			_gods.assign(arg.split("=")[1].split(","))
+		elif arg.begins_with("--kinds="):
+			_kinds.assign(arg.split("=")[1].split(","))
+		elif arg.begins_with("--harvest="):
+			_dials[&"harvest"] = float(arg.split("=")[1])
+		elif arg.begins_with("--monsters="):
+			_dials[&"monster"] = float(arg.split("=")[1])
+		elif arg.begins_with("--ore="):
+			_dials[&"ore"] = float(arg.split("=")[1])
+		elif arg.begins_with("--many="):
+			_many = int(arg.split("=")[1])
 		elif arg == "--steer":
 			_steer = true
+	if _kinds.is_empty():
+		_kinds.assign(ProphecyBook.KINDS)
 	ContentRegistry.ensure_loaded()
 	Oracle.use_annals("user://odds_annals.cfg")
+	Oracle.set_free_mode(false)
+	if _gods.is_empty():
+		_measure_odds()
+	else:
+		Oracle.prophecy_resolved.connect(_on_resolved)
+		_play_side_by_side(_gods.filter(func(god: String) -> bool: return god in IDLE))
+		for god in _gods:
+			if not god in IDLE:
+				_play(god)
+	get_tree().quit(0)
+
+
+func _begin(world_seed: int) -> void:
+	WorldGenerator.generate(world_seed)
+	SimClock.start(0)
+	SimClock.set_time_scale(0.0)
+
+
+func _set_dial(id: StringName, value: float) -> void:
+	GameState.world.set(String(Levers.DIAL_FIELDS[id]), value)
+
+
+static func _all_the_way(id: StringName, dir: int) -> float:
+	return 0.0 if dir < 0 else (2.0 if id == &"harvest" else 3.0)
+
+
+# -------------------------------------------------------------------- the odds
+
+func _measure_odds() -> void:
 	EventBus.event_recorded.connect(func(e: HistoryEvent):
 		for p in _live:
-			ProphecyBook.notice(p, e))
+			if not ProphecyBook.is_decided(p):
+				ProphecyBook.notice(p, e)
+		if _live.any(ProphecyBook.is_decided):
+			_judge(e.tick))
 	EventBus.power_recalculated.connect(_judge)
 	for world_seed in _seeds:
 		_live.clear()
-		WorldGenerator.generate(world_seed)
-		SimClock.start(0)
-		SimClock.set_time_scale(0.0)
+		_begin(world_seed)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = world_seed
 		SimClock.advance_n_ticks_instant(FIRST_YEAR * SimConfig.TICKS_PER_YEAR)
+		for id: StringName in _dials:
+			_set_dial(id, _dials[id])
 		var every := STEER_EVERY_YEARS if _steer else EVERY_YEARS
 		for year in range(FIRST_YEAR, _years, every):
+			_looks += 1
 			if _steer:
-				_play_out_twice(rng)
+				_play_out_again(rng)
 			else:
-				for kind: String in ProphecyBook.KINDS:
-					_follow(ProphecyBook._candidate(kind, rng, SimClock.current_tick), "hands off")
+				for kind in _kinds:
+					var p := ProphecyBook._candidate(kind, rng, SimClock.current_tick)
+					if not p.is_empty():
+						_offered[_name_of(p)] = int(_offered.get(_name_of(p), 0)) + 1
+						_follow(p, "hands off")
 			SimClock.advance_n_ticks_instant(every * SimConfig.TICKS_PER_YEAR)
 		# Every prophecy is followed to its end, or only the lucky ones would count.
 		SimClock.advance_n_ticks_instant(121 * SimConfig.TICKS_PER_YEAR)
 		print("seed %d done" % world_seed)
 	_report()
-	get_tree().quit(0)
 
 
 func _follow(p: Dictionary, arm: String) -> void:
-	if p.is_empty():
-		return
 	var tick := SimClock.current_tick
 	p["declared"] = tick
 	p["base"] = ProphecyBook.baseline(p, tick)
 	p["arm"] = arm
-	p["far"] = ProphecyBook.closeness(p, tick) < 0.8
+	p["grown"] = tick >= GROWN_YEAR * SimConfig.TICKS_PER_YEAR
 	p["span"] = int(p["years"]) * SimConfig.TICKS_PER_YEAR
-	p["deadline"] = tick + int(int(p["span"]) * 1.5)
+	p["deadline"] = tick + int(int(p["span"]) * PARTS.back())
 	_live.append(p)
+
+
+static func _name_of(p: Dictionary) -> String:
+	if p["kind"] == ProphecyBook.INCIDENT:
+		return "%s %s" % [p["kind"], p["target"]]
+	return String(p["kind"])
 
 
 func _judge(tick: int) -> void:
@@ -84,54 +180,75 @@ func _judge(tick: int) -> void:
 		if verdict == ProphecyBook.Verdict.PENDING:
 			continue
 		_live.erase(p)
-		var key: String = "%s / %s" % [p["kind"], p["arm"]]
-		if p["kind"] == ProphecyBook.INCIDENT:
-			key = "%s %s / %s" % [p["kind"], p["target"], p["arm"]]
-		var row: Dictionary = _tally.get_or_add(key, {"n": 0, "quick": 0, "plain": 0, "slow": 0,
-			"far_n": 0, "far_plain": 0})
+		var row: Dictionary = _tally.get_or_add("%s / %s" % [_name_of(p), p["arm"]],
+			{"n": 0, "met": [0, 0, 0, 0, 0], "grown_n": 0, "grown_met": 0, "years": 0, "worth": 0})
 		row["n"] += 1
-		row["far_n"] += int(p["far"])
+		row["years"] += int(p["years"])
+		row["worth"] += int(p["reward"])
+		row["grown_n"] += int(p["grown"])
 		if verdict != ProphecyBook.Verdict.FULFILLED:
 			continue
-		var took := tick - int(p["declared"])
-		row["slow"] += 1
-		row["plain"] += int(took <= int(p["span"]))
-		row["quick"] += int(took <= int(int(p["span"]) * 0.6))
-		row["far_plain"] += int(took <= int(p["span"]) and bool(p["far"]))
+		var took := float(tick - int(p["declared"])) / float(p["span"])
+		for i in PARTS.size():
+			row["met"][i] += int(took <= PARTS[i])
+		row["grown_met"] += int(took <= 1.0 and bool(p["grown"]))
 
 
-## From one season, the same prophecy with hands off and with its levers pushed.
-func _play_out_twice(rng: RandomNumberGenerator) -> void:
+## From one season, the same prophecy with hands off, with its levers pushed, and by
+## a god who only aims.
+func _play_out_again(rng: RandomNumberGenerator) -> void:
 	var from := {"state": var_to_bytes(GameState.to_dict()), "rng": RngService.to_dict(), "tick": SimClock.current_tick,
 		"events": HistoryLog.buffer.duplicate(), "backbone": HistoryLog.backbone.duplicate()}
 	var before: Array[Dictionary] = []
-	for kind: String in ProphecyBook.KINDS:
+	for kind in _kinds:
 		var p := ProphecyBook._candidate(kind, rng, SimClock.current_tick)
 		if not p.is_empty() and Levers.reach(p) != Levers.Reach.NONE:
 			before.append(p)
+			_offered[_name_of(p)] = int(_offered.get(_name_of(p), 0)) + 1
 	# With hands off one run answers for them all.
 	for p in before:
 		_follow(p.duplicate(true), "hands off")
 	SimClock.advance_n_ticks_instant(121 * SimConfig.TICKS_PER_YEAR)
 	for p in before:
-		_back_to(from)
-		_follow(p.duplicate(true), "steered")
-		var might := 60.0
-		var levers := Levers.of(p)
-		while not _live.is_empty() and SimClock.current_tick < int(from["tick"]) + int(p["years"]) * 4:
-			for lever in levers:
-				if lever["kind"] == Levers.DIAL:
-					GameState.world.set(String(Levers.DIAL_FIELDS[lever["id"]]),
-						0.0 if int(lever["dir"]) < 0 else (2.0 if lever["id"] == &"harvest" else 3.0))
-				elif might >= float(Oracle.CALAMITY_COST[lever["id"]]):
-					might -= float(Oracle.CALAMITY_COST[lever["id"]])
-					GodPowerAPI.trigger_disaster(lever["id"])
-			SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
-			might += 1.0
-		for left in _live:
-			left["deadline"] = SimClock.current_tick
-		_judge(SimClock.current_tick)
+		var place := _place_of(p)
+		for arm: String in ["steered"] if place == &"" else ["steered", "aimed"]:
+			_back_to(from)
+			_follow(p.duplicate(true), arm)
+			var purse := [KEEP]
+			var levers := Levers.of(p)
+			# What the card does not name a god may try all the same.
+			if arm == "aimed" and not levers.any(func(l: Dictionary) -> bool: return l["kind"] == Levers.CALAMITY):
+				levers.append({"kind": Levers.CALAMITY, "id": &"drought", "dir": 1})
+			while not _live.is_empty() and SimClock.current_tick < int(from["tick"]) + int(p["years"]) * SimConfig.TICKS_PER_YEAR:
+				for lever in levers:
+					if lever["kind"] == Levers.CALAMITY:
+						_call(lever["id"], place, purse)
+					elif arm == "steered":
+						_set_dial(lever["id"], _all_the_way(lever["id"], int(lever["dir"])))
+				SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
+				purse[0] = minf(float(purse[0]) + Oracle.MIGHT_PER_YEAR, Oracle.MAX_MIGHT)
+			for left in _live:
+				left["deadline"] = SimClock.current_tick
+			_judge(SimClock.current_tick)
 	_back_to(from)
+
+
+static func _place_of(p: Dictionary) -> StringName:
+	var place := StringName(String(p["target"]).get_slice("|", 0))
+	return place if GameState.world.settlements.has(place) else &""
+
+
+## A calamity on the place there is, or on the world, if it can be paid for.
+static func _call(id: StringName, place: StringName, purse: Array) -> void:
+	var price := float(Oracle.CALAMITY_COST[id] if place == &"" else Oracle.REGIONAL_COST[id])
+	if float(purse[0]) < price:
+		return
+	var tick := SimClock.current_tick
+	for inst in GameState.world.active_disasters:
+		if inst.definition_id == id and inst.target_settlement_id == place and inst.is_active(tick):
+			return
+	purse[0] = float(purse[0]) - price
+	GodPowerAPI.trigger_disaster(id, place)
 
 
 func _back_to(from: Dictionary) -> void:
@@ -149,12 +266,197 @@ func _back_to(from: Dictionary) -> void:
 
 
 func _report() -> void:
-	print("%-44s %5s %7s %7s %7s %14s" % ["kind / arm", "n", "x0.6", "x1", "x1.5", "x1 (near<0.8)"])
+	var head := "%-40s %6s %5s %5s %5s" % ["kind / arm", "asked", "n", "years", "worth"]
+	for part in PARTS:
+		head += " %5s" % ("x%.1f" % part)
+	print(head + "   grown n   x1")
 	var keys := _tally.keys()
 	keys.sort()
 	for key: String in keys:
 		var r: Dictionary = _tally[key]
 		var n := maxf(1.0, float(r["n"]))
-		print("%-44s %5d %6d%% %6d%% %6d%% %8d%% of %d" % [key, r["n"], int(100.0 * r["quick"] / n),
-			int(100.0 * r["plain"] / n), int(100.0 * r["slow"] / n),
-			int(100.0 * r["far_plain"] / maxf(1.0, float(r["far_n"]))), r["far_n"]])
+		var line := "%-40s %5d%% %5d %5d %5d" % [key, roundi(100.0 * float(_offered.get(key.get_slice(" / ", 0), 0))
+			/ maxf(1.0, float(_looks))), r["n"], roundi(r["years"] / n), roundi(r["worth"] / n)]
+		for met: int in r["met"]:
+			line += " %4d%%" % roundi(100.0 * met / n)
+		print("%s   %7d %3d%%" % [line, r["grown_n"], roundi(100.0 * r["grown_met"] / maxf(1.0, float(r["grown_n"])))])
+
+
+# ------------------------------------------------------------- scripted gods
+
+func _play(god: String) -> void:
+	_policy = god
+	var total := 0.0
+	var lines: Array[String] = []
+	_by_kind.clear()
+	for world_seed in _seeds:
+		_paid = 0
+		_stakes = 0
+		_spent = 0.0
+		_peak = 0.0
+		_told = {}
+		_begin(world_seed)
+		SimClock.advance_n_ticks_instant(FIRST_YEAR * SimConfig.TICKS_PER_YEAR)
+		for id: StringName in _dials:
+			_set_dial(id, _dials[id])
+		for year in range(FIRST_YEAR, _years):
+			_act()
+			SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
+		var a_century := (float(_paid - _stakes) - _spent) * 100.0 / float(_years - FIRST_YEAR)
+		total += a_century
+		lines.append("seed %d: %d a century (paid %d, staked %d, spent %d), %d people" % [world_seed,
+			roundi(a_century), _paid, _stakes, int(_spent), int(GameState.world.global_population)])
+	print("== %s: %d might a century ==" % [god, roundi(total / _seeds.size())])
+	for line in lines:
+		print("    " + line)
+	_print_kinds()
+
+
+func _print_kinds() -> void:
+	var keys := _by_kind.keys()
+	keys.sort()
+	for key: String in keys:
+		var r: Dictionary = _by_kind[key]
+		print("    %-26s spoken %3d kept %3d (%3d%%)  sworn %3d kept %3d  paid %5d staked %5d" % [key, r["n"], r["ok"],
+			roundi(100.0 * r["ok"] / r["n"]), r["sworn"], r["sworn_ok"], r["paid"], r["stake"]])
+
+
+## The gods who touch nothing, all over one history.
+func _play_side_by_side(policies: Array[String]) -> void:
+	if policies.is_empty():
+		return
+	var oracles := {}
+	var kinds := {}
+	var earned := {}
+	for policy in policies:
+		oracles[policy] = []
+		kinds[policy] = {}
+		earned[policy] = []
+		for i in _many:
+			var oracle: Node = load("res://autoload/oracle.gd").new()
+			oracle.use_annals("user://odds_annals_%s_%d.cfg" % [policy, i])
+			add_child(oracle)
+			oracle.prophecy_resolved.connect(func(p: Dictionary):
+				_by_kind = kinds[policy]
+				_on_resolved(p))
+			oracles[policy].append(oracle)
+	for world_seed in _seeds:
+		_begin(world_seed)
+		SimClock.advance_n_ticks_instant(FIRST_YEAR * SimConfig.TICKS_PER_YEAR)
+		var before := {}
+		for policy in policies:
+			before[policy] = _net(kinds[policy])
+		for year in range(FIRST_YEAR, _years):
+			for policy in policies:
+				_policy = policy
+				for i in _many:
+					_speak_all(oracles[policy][i], i)
+			SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
+		for policy in policies:
+			earned[policy].append((_net(kinds[policy]) - float(before[policy])) * 100.0 / float(_years - FIRST_YEAR) / _many)
+	for policy in policies:
+		var total := 0.0
+		for net: float in earned[policy]:
+			total += net
+		print("== %s: %d might a century ==   by seed %s" % [policy, roundi(total / _seeds.size()),
+			earned[policy].map(func(net: float) -> int: return roundi(net))])
+		_by_kind = kinds[policy]
+		_print_kinds()
+		for oracle: Node in oracles[policy]:
+			oracle.queue_free()
+	_by_kind = {}
+
+
+static func _net(kinds: Dictionary) -> float:
+	var out := 0.0
+	for key: String in kinds:
+		out += float(kinds[key]["paid"]) - float(kinds[key]["stake"])
+	return out
+
+
+func _speak_all(oracle: Node, which: int) -> void:
+	oracle.might = minf(oracle.might, KEEP)
+	for turn in 6:
+		if oracle.prophecies.size() >= Oracle.MAX_ACTIVE:
+			return
+		var choice := _choice(oracle, SimClock.current_tick, which)
+		if choice.is_empty() or not oracle.declare(choice["index"], choice["sworn"], choice["term"]):
+			return
+
+
+func _on_resolved(p: Dictionary) -> void:
+	var row: Dictionary = _by_kind.get_or_add(_name_of(p), {"n": 0, "ok": 0, "sworn": 0, "sworn_ok": 0, "paid": 0, "stake": 0})
+	var ok := int(p["state"] == "fulfilled")
+	var sworn := int(bool(p["sworn"]))
+	row["n"] += 1
+	row["ok"] += ok
+	row["sworn"] += sworn
+	row["sworn_ok"] += sworn * ok
+	row["paid"] += int(p.get("paid", 0)) + int(p.get("spilled", 0))
+	row["stake"] += int(p["stake"])
+	_paid += int(p.get("paid", 0)) + int(p.get("spilled", 0))
+	_stakes += int(p["stake"])
+
+
+func _act() -> void:
+	var tick := SimClock.current_tick
+	Oracle.might = minf(Oracle.might, KEEP)
+	_peak = maxf(_peak, GameState.world.global_population)
+	if Oracle.prophecies.size() < Oracle.MAX_ACTIVE and _choice(Oracle, tick).is_empty() \
+			and Oracle.might >= 60.0 and tick % (20 * SimConfig.TICKS_PER_YEAR) < SimConfig.TICKS_PER_YEAR and Oracle.reroll():
+		_spent += Oracle.REROLL_COST
+	_speak_all(Oracle, 0)
+	_farm()
+
+
+## {index, sworn, term}, or {} to say nothing.
+func _choice(oracle: Node, tick: int, which := 0) -> Dictionary:
+	if oracle.prophecies.size() >= Oracle.MAX_ACTIVE:
+		return {}
+	var offers: Array = oracle.current_offers()
+	# A god with no plan takes one or another of them: the first on the table is
+	# always the one the dials reach, which is no use to somebody who leaves them.
+	var first := absi(hash([GameState.world.seed, tick, oracle.next_id, which])) % maxi(1, offers.size())
+	for turn in offers.size():
+		var i := turn if _policy.begins_with("farm") else (first + turn) % offers.size()
+		var offer: Dictionary = offers[i]
+		var term := ProphecyBook.Term.PLAIN
+		var asked := {"quick": ProphecyBook.Term.QUICK, "slow": ProphecyBook.Term.SLOW,
+			"farm": ProphecyBook.Term.QUICK, "farm_meek": ProphecyBook.Term.QUICK}
+		if asked.has(_policy) and ProphecyBook.terms(offer, tick).has(asked[_policy]):
+			term = asked[_policy]
+		if not _policy.begins_with("farm"):
+			return {"index": i, "sworn": _policy == "sworn" and oracle.oath_refused(offer, term).is_empty(), "term": term}
+		var recovered := GameState.world.global_population >= 0.6 * _peak
+		var easy := Levers.reach(offer) == Levers.Reach.EASY
+		if easy and (recovered or _forcing()):
+			return {"index": i, "sworn": _policy != "farm_meek" and oracle.oath_refused(offer, term).is_empty(), "term": term}
+		if not easy and not _forcing() and String(offer["kind"]) in GOOD_BETS:
+			return {"index": i, "sworn": false, "term": term}
+	return {}
+
+
+func _forcing() -> bool:
+	return Oracle.prophecies.any(func(p: Dictionary) -> bool: return Levers.reach(p) == Levers.Reach.EASY)
+
+
+## Ruin only while something the dials can force is spoken; plenty the rest of the
+## time, and a call on the place wherever one is named.
+func _farm() -> void:
+	var forcing := _forcing()
+	var turned := {&"harvest": 1.0 if forcing else 2.0, &"monster": 1.0 if forcing else 0.0, &"ore": 1.0, &"wood": 1.0}
+	for easy: bool in [false, true]:
+		for p: Dictionary in Oracle.prophecies:
+			if (Levers.reach(p) == Levers.Reach.EASY) != easy or (not easy and _place_of(p) == &""):
+				continue
+			for lever in Levers.of(p):
+				if lever["kind"] == Levers.DIAL:
+					turned[lever["id"]] = _all_the_way(lever["id"], int(lever["dir"]))
+				elif lever["id"] == &"monster_incursion" and float(p["reward"]) > 1.5 * Oracle.regional_cost_of(lever["id"]) \
+						and not _told.has("%d %s" % [p["id"], lever["id"]]) \
+						and Oracle.call_down_upon(lever["id"], _place_of(p)):
+					# One call for each prophecy: a second would cost what it pays.
+					_told["%d %s" % [p["id"], lever["id"]]] = true
+					_spent += Oracle.regional_cost_of(lever["id"])
+	for id: StringName in turned:
+		_set_dial(id, turned[id])

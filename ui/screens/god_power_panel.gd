@@ -12,8 +12,9 @@ extends Control
 ## that would serve one say so, and a tap on a lever goes from the one to the
 ## other. The fourth page keeps what has been witnessed, and the settings.
 
-## Asks the shell to open the family tree on whoever a prophecy names.
-signal reveal_requested(id: StringName)
+## Asks the shell to open whoever or whatever a prophecy names: an id for the
+## family tree, or a focus as ObservationShell.reveal takes it for a place.
+signal reveal_requested(target: Variant)
 
 const ORACLE := "神託"
 const DIALS := "世界の理"
@@ -249,7 +250,7 @@ func _chain_row() -> Control:
 			beads.draw_circle(at, 8.0, Palette.ACCENT if i < Oracle.chain else Palette.BG, true, -1.0, true)
 			beads.draw_arc(at, 8.0, 0, TAU, 24, Palette.ACCENT, 1.5, true))
 	row.add_child(beads)
-	var words := ProphecyCard._wrapped("連なり %d　次の成就は神威 %d%%増し。破られた誓いだけが、これを断つ。"
+	var words := ProphecyCard._wrapped("連なり %d　次の成就は神威 %d%%増し。破られた誓いか、急いで外した神託が、これを断つ。"
 		% [Oracle.chain, roundi(Oracle.chain_bonus() * 100.0)], Palette.FONT_CAPTION, Palette.TEXT)
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -352,11 +353,18 @@ func _follow(id: StringName) -> void:
 	for node in get_children():
 		if node is Sheet:
 			(node as Sheet).close()
-	reveal_requested.emit(id)
+	if GameState.world.settlements.has(id):
+		reveal_requested.emit({"tab": "map", "settlement": id})
+	else:
+		reveal_requested.emit(id)
 
 
 ## From a prophecy to the tool that would serve it.
 func _go_to_lever(lever: Dictionary) -> void:
+	# What is called down on one place is called from that place's own sheet.
+	if lever.has("place"):
+		_follow(lever["place"])
+		return
 	var card: Control
 	if lever["kind"] == Levers.DIAL:
 		open_page(DIALS)

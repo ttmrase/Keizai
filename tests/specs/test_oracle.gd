@@ -12,6 +12,7 @@ func run() -> void:
 
 	_might_accrues()
 	_offers_are_real_and_harmless()
+	_offers_fit_the_world()
 	_declaring()
 	_an_event_fulfils_a_prophecy()
 	_a_deadline_fails_a_prophecy()
@@ -48,11 +49,49 @@ func _offers_are_real_and_harmless() -> void:
 			"an offer should not already be settled: %s" % offer["text"])
 	check_eq(kinds.size(), offers.size(), "offers should be of different kinds")
 	check(steerable, "at least one offer should be something the dials can reach")
+	for draw in 30:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = draw
+		var table := ProphecyBook.offers(rng, SimClock.current_tick, [])
+		var by_hand := table.filter(func(p: Dictionary) -> bool: return Levers.reach(p) == Levers.Reach.EASY).size()
+		check(table.size() < 3 or by_hand <= 1, "a god who leaves the dials alone needs the other two (%d)" % by_hand)
 	Oracle.reroll()
 	check_eq(JSON.stringify(GameState.to_dict()), world_before,
 		"asking for prophecies should not change the world")
 	check_eq(JSON.stringify(RngService.to_dict()), rng_before,
 		"asking for prophecies should not draw on the world's randomness")
+
+
+## What is foretold of the world's numbers is measured by how it has been going, and
+## a rupture still waiting for people to want it is not foretold at all.
+func _offers_fit_the_world() -> void:
+	var tick := SimClock.current_tick
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4
+	var world := GameState.world
+	var now := world.global_population
+	var kept := world.annals.duplicate(true)
+	for entry: Array in [["growing by a tenth", now / 1.1], ["dwindling", now * 1.3], ["still", now]]:
+		for row: Array in world.annals:
+			row[Annals.POPULATION] = entry[1]
+		var growth := ProphecyBook._candidate(ProphecyBook.GROWTH, rng, tick)
+		var decline := ProphecyBook._candidate(ProphecyBook.DECLINE, rng, tick)
+		check_eq(growth.is_empty(), entry[0] != "growing by a tenth", "more people, in a world %s" % entry[0])
+		check_eq(decline.is_empty(), entry[0] != "dwindling", "fewer people, in a world %s" % entry[0])
+		if not growth.is_empty():
+			check(float(growth["param"]) > now and float(growth["param"]) <= now * 1.13,
+				"no more than it has been growing by: %s of %d" % [growth["param"], now])
+		if not decline.is_empty():
+			check(float(decline["param"]) < now and float(decline["param"]) >= now * 0.8 - 100.0, "nor a collapse")
+	world.annals = kept
+	for i in 20:
+		var incident := ProphecyBook._candidate(ProphecyBook.INCIDENT, rng, tick)
+		if incident.is_empty():
+			continue
+		for entry: Dictionary in Incidents.pressures():
+			if String(entry["kind"]) == String(incident["target"]):
+				check(float(entry["ready"]) >= 1.0 or Levers.reach(incident) != Levers.Reach.NONE,
+					"a rupture is foretold when it is ready or the dials reach it: %s" % incident["text"])
 
 
 func _declaring() -> void:
@@ -175,7 +214,7 @@ func _a_prophecy_races_its_deadline() -> void:
 		"", 0.0, tick, 30, 30, "", ""), tick), 1.0, 0.001, "the strongest stands at its own goal")
 	check_eq(ProphecyBook.headline({"text": "30年のうちに、甲が乙となる"}), "甲が乙となる",
 		"a headline should drop the deadline")
-	check_eq(ProphecyBook.stars({"reward": 40}), 1, "a modest prophecy is one star")
+	check_eq(ProphecyBook.stars({"reward": 30}), 1, "a modest prophecy is one star")
 	check_eq(ProphecyBook.stars({"reward": 120}), 3, "a bold prophecy is three")
 
 	# Sixty people from a hundred toward the goal: past the first mark, not the second.

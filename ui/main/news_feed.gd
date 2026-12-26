@@ -250,7 +250,9 @@ func _on_prophecy(p: Dictionary) -> void:
 		item.merge({"label": "誓い破れる", "colour": Palette.DANGER, "glyph": &"candle"})
 	else:
 		item.merge({"weight": Weight.NOTABLE, "label": "神託外れ", "colour": Palette.TEXT_MUTED,
-			"glyph": &"scroll", "text": "「%s」は果たされなかった" % p["text"]})
+			"glyph": &"scroll", "text": "%s「%s」は果たされなかった" % [
+				# First, where a long line cannot cut it off.
+				"連なり%dが途切れた　" % int(p["chain"]) if ProphecyTale.ended_the_run(p) else "", p["text"]]})
 	_queue(item)
 
 

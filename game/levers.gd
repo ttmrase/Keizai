@@ -20,6 +20,12 @@ const DIAL_NAMES := {&"ore": "鉱石", &"wood": "木材", &"harvest": "収穫", 
 const DIAL_FIELDS := {&"ore": &"ore_supply_rate", &"wood": &"wood_supply_rate",
 	&"harvest": &"harvest_rate_modifier", &"monster": &"monster_spawn_rate"}
 
+## Fields yield so much more than their people eat that a harvest under this share of
+## the ordinary is short of it, with a tenth over for what the mines are sent.
+const LEAN_HARVEST := 1.1 * SimConfig.FOOD_CONSUMPTION_PER_CAPITA / SimConfig.FOOD_YIELD_PER_CAPITA
+## Any fewer monsters than this, and fewer still would help nobody.
+const SOMETHING_TO_FEAR := 0.05
+
 const FAMINE: Array[Array] = [[DIAL, &"harvest", -1], [DIAL, &"monster", 1], [CALAMITY, &"drought", 1]]
 
 
@@ -52,32 +58,51 @@ static func of(p: Dictionary) -> Array[Dictionary]:
 				raw.append_array(_for_rule(state))
 		ProphecyBook.INCIDENT:
 			match StringName(p["target"]):
-				Incidents.KIND_UPRISING, Incidents.KIND_ASSASSINATION:
+				Incidents.KIND_UPRISING:
 					raw = FAMINE
+				Incidents.KIND_ASSASSINATION:
+					if GameState.world.global_unrest < Incidents.ASSASSIN_UNREST:
+						raw = FAMINE
 				Incidents.KIND_CAPITAL_SEIZURE:
-					if _gates_wait_for_the_people():
+					if gates_wait_for_the_people():
 						raw = [[DIAL, &"monster", 1], [DIAL, &"harvest", -1],
 							[CALAMITY, &"monster_incursion", 1], [CALAMITY, &"drought", 1]]
 		ProphecyBook.REGIME, ProphecyBook.FALL:
 			raw = FAMINE
 		ProphecyBook.GROWTH, ProphecyBook.LONGEVITY:
 			# Plenty helps only where the harvest is what is short, and quiet only where
-			# there is something to fear. A land reaps a quarter more than it eats in
-			# an ordinary year, and the famous feel a famine later than the poor do.
-			if GameState.world.global_harvest_modifier < (0.9 if String(p["kind"]) == ProphecyBook.GROWTH else 0.6):
+			# there is something to fear. The famous feel a famine later than the poor do.
+			if GameState.world.global_harvest_modifier < (LEAN_HARVEST if String(p["kind"]) == ProphecyBook.GROWTH
+					else SimConfig.FAMINE_REACHES_THE_GREAT):
 				raw.append_array([[DIAL, &"harvest", 1], [CALAMITY, &"bountiful_harvest", 1]])
-			if GameState.world.global_monster_threat_level > 0.05:
+			if GameState.world.global_monster_threat_level > SOMETHING_TO_FEAR:
 				raw.append([DIAL, &"monster", -1])
 		ProphecyBook.DECLINE, ProphecyBook.EXTINCTION:
 			raw = [[DIAL, &"harvest", -1], [DIAL, &"monster", 1], [CALAMITY, &"plague", 1],
 				[CALAMITY, &"drought", 1]]
-	return _tidy(raw)
+		ProphecyBook.HUNT:
+			raw = [[DIAL, &"monster", 1], [CALAMITY, &"monster_incursion", 1]]
+		ProphecyBook.HUNGER:
+			# Not a drought on the place: a lord may answer that before anybody starves.
+			raw = [[DIAL, &"harvest", -1]]
+		ProphecyBook.BUILD:
+			# Ore and timber are both what is built of and what is grown rich by.
+			raw = [[DIAL, &"ore", 1], [DIAL, &"wood", 1], [CALAMITY, &"mineral_strike", 1],
+				[CALAMITY, &"blessed_grove", 1]]
+	var out := _tidy(raw)
+	# A prophecy about one place is served by a call on that place.
+	var place := ProphecyBook.place_of(p)
+	if place != null:
+		for lever in out:
+			if lever["kind"] == CALAMITY:
+				lever["place"] = place.id
+	return out
 
 
 ## Whether the anger of the people is what a seizure of the capital still lacks.
 ## The dials bring that and nothing else of it: not somebody strong enough to try,
 ## nor a crown weak enough to fall.
-static func _gates_wait_for_the_people() -> bool:
+static func gates_wait_for_the_people() -> bool:
 	var realm := HouseRank.dominant_realm()
 	if realm == null:
 		return false
@@ -116,7 +141,8 @@ static func words(lever: Dictionary) -> String:
 	if lever["kind"] == DIAL:
 		return "%s %s" % [DIAL_NAMES[lever["id"]], "▲" if int(lever["dir"]) > 0 else "▼"]
 	var def := ContentRegistry.get_disaster(lever["id"])
-	return def.display_name if def != null else String(lever["id"])
+	var name := def.display_name if def != null else String(lever["id"])
+	return "この地に%s" % name if lever.has("place") else name
 
 
 ## One of each tool, the most telling first; never the same dial both ways.
@@ -136,6 +162,8 @@ static func _tidy(raw: Array[Array]) -> Array[Dictionary]:
 ## What a dial pushed all the way for a generation makes of each reading of the
 ## world: multiplied by the first number, then the second added. Rough on purpose,
 ## and only ever used to tell which way of turning helps whom.
+## (Measured on the world of the third wave; to be measured again when what the
+## dials do is changed.)
 const PUSHED: Array[Dictionary] = [
 	{"levers": [[DIAL, &"ore", 1], [CALAMITY, &"mineral_strike", 1]],
 		"moves": {&"global_ore": [2.5, 300.0], &"global_wealth": [1.4, 300.0], &"world.settlements.avg_wealth": [1.4, 40.0],
@@ -238,8 +266,7 @@ static func _for_reading(path: StringName, up: bool) -> Array[Array]:
 		&"org.self.ideology_drift":
 			# Ideals follow circumstances, so what stirs them is a change of them:
 			# away from however things stand.
-			var threat := GameState.world.global_monster_threat_level
-			return [[DIAL, &"monster", 1 if threat < 0.5 else -1]]
+			return [[DIAL, &"monster", -1 if GameState.world.monsters_high() else 1]]
 	return []
 
 

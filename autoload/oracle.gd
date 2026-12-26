@@ -49,7 +49,7 @@ const NEARING_MARKS := [0.6, 0.85]
 const PRESSING_YEARS := 5
 ## 連なり: what each prophecy kept in a row adds to the next one's reward, and how
 ## many of them count.
-const CHAIN_BONUS := 0.15
+const CHAIN_BONUS := 0.1
 const CHAIN_COUNTS := 4
 ## How many of the god's acts and of the readings of nearness are kept with a
 ## prophecy, for telling it afterwards.
@@ -98,7 +98,7 @@ var call_ticks: Array = []
 var last_call_tick := 0
 var last_turmoil_tick := 0
 var last_royal := ""
-## Prophecies kept in a row. Only a broken oath ends it.
+## Prophecies kept in a row. A broken oath ends it, or a short term run out.
 var chain := 0
 ## The dials as they last stood, in hundredths, to see when one has been turned.
 var dials_seen: Dictionary = {}
@@ -241,6 +241,9 @@ func _on_tick(tick: int) -> void:
 		_gain(MIGHT_PER_YEAR)
 	if not prophecies.is_empty():
 		_watch_dials(tick)
+	# The standings are weighed every tenth season; a deadline does not wait for that.
+	if prophecies.any(func(p: Dictionary) -> bool: return tick >= int(p["deadline"])):
+		_judge_all(tick)
 
 
 # ------------------------------------------------------------ prophecies
@@ -294,14 +297,18 @@ func _top_up(tick: int) -> void:
 	rng.seed = hash([GameState.world.seed if GameState.world != null else 0, tick, next_id,
 		offers.size()])
 	var spoken := prophecies + offers
-	for candidate in ProphecyBook.offers(rng, tick, spoken, OFFER_COUNT):
-		if offers.size() >= OFFER_COUNT:
-			break
-		var same_kind := false
-		for offer in offers:
-			same_kind = same_kind or offer["kind"] == candidate["kind"]
-		if not same_kind:
-			offers.append(candidate)
+	var drawn := ProphecyBook.offers(rng, tick, spoken, OFFER_COUNT)
+	# One that the dials alone bring is enough, unless there is nothing else.
+	for any_reach: bool in [false, true]:
+		for candidate in drawn:
+			if offers.size() >= OFFER_COUNT:
+				return
+			var fits := true
+			for offer in offers:
+				fits = fits and offer["kind"] != candidate["kind"] and (any_reach
+					or Levers.reach(offer) != Levers.Reach.EASY or Levers.reach(candidate) != Levers.Reach.EASY)
+			if fits:
+				offers.append(candidate)
 
 
 ## Speaks one of the offers, for a term of ProphecyBook.Term. It is judged against
@@ -326,6 +333,7 @@ func declare(index: int, sworn: bool = false, term: int = ProphecyBook.Term.PLAI
 	p["base"] = ProphecyBook.baseline(p, tick)
 	p["sworn"] = sworn
 	p["stake"] = ProphecyBook.stake_of(p) if sworn else 0
+	p["risks"] = sworn or term == ProphecyBook.Term.QUICK
 	p["acts"] = []
 	# Marks already passed when it was spoken are not news later.
 	var near := ProphecyBook.closeness(p, tick)
@@ -355,11 +363,11 @@ func oath_refused(offer: Dictionary, term: int = ProphecyBook.Term.PLAIN) -> Str
 	return why
 
 
-## What a prophecy pays if it comes true now: its reward, doubled under oath, and
-## more for every one kept before it.
+## What a prophecy pays if it comes true now: its reward, as much again under oath,
+## and a share of it more for every one kept before it.
 func promised(p: Dictionary) -> int:
-	var pays := float(p["reward"]) * (ProphecyBook.OATH_PAYS if bool(p.get("sworn", false)) else 1.0)
-	return roundi(pays * (1.0 + chain_bonus()))
+	var parts := ProphecyBook.pays(p, chain_bonus())
+	return int(parts["own"]) + int(parts["oath"]) + int(parts["run"])
 
 
 ## How much more might a reward could add before it spilled.
@@ -415,9 +423,13 @@ static func _in_hundredths(value: float) -> int:
 	return roundi(value * 100.0)
 
 
-func _judge_all(tick: int) -> void:
+## With `mid_season`, a prophecy in its last season is not failed yet: what it
+## foretells may still happen before the season is out.
+func _judge_all(tick: int, mid_season := false) -> void:
 	for p in prophecies.duplicate():
 		var verdict := ProphecyBook.judge(p, tick)
+		if mid_season and verdict == ProphecyBook.Verdict.FAILED and tick == int(p["deadline"]):
+			continue
 		if verdict != ProphecyBook.Verdict.PENDING:
 			_resolve(p, verdict == ProphecyBook.Verdict.FULFILLED, tick)
 
@@ -459,10 +471,11 @@ func _resolve(p: Dictionary, fulfilled: bool, tick: int) -> void:
 	if fulfilled:
 		var owed := promised(p)
 		p["chain"] = mini(chain, CHAIN_COUNTS)
+		p["from_run"] = int(ProphecyBook.pays(p, chain_bonus())["run"])
 		p["paid"] = _reward(owed)
 		p["spilled"] = owed - int(p["paid"])
 		chain += 1
-	elif bool(p.get("sworn", false)):
+	elif ProphecyBook.risks_the_run(p):
 		p["chain"] = chain
 		chain = 0
 		# The cost of a calamity may have waited on this oath: see free_mode.
@@ -508,12 +521,12 @@ func _on_event(e: HistoryEvent) -> void:
 			p["by_event"] = String(e.event_id)
 			decided = true
 	if decided:
-		_judge_all(e.tick)
+		_judge_all(e.tick, true)
 	_feats_from_event(e)
 
 
 func _on_epoch(tick: int) -> void:
-	_judge_all(tick)
+	_judge_all(tick, true)
 	_watch_progress(tick)
 	_feats_from_world(tick)
 
@@ -686,6 +699,15 @@ func _feats_from_event(e: HistoryEvent) -> void:
 			var org := GameState.get_organization(e.subject_org_id)
 			if org != null and org.is_noble():
 				_unlock("extinction")
+		HistoryEvent.EventType.DEED:
+			match String(e.payload.get("kind", "")):
+				"hunt":
+					if String(e.payload.get("outcome", "")) in ["slain", "both"]:
+						_unlock("beast_slain")
+				"build":
+					_unlock("named_work")
+				"open":
+					_unlock("open_granary")
 
 
 ## Every world's 偉人, kept in the annals beside the feats: the histories of all
@@ -856,7 +878,7 @@ static func _numbers_fixed(list: Array) -> Array:
 	for item in list:
 		var p: Dictionary = item.duplicate(true)
 		for key in ["declared", "deadline", "years", "reward", "resolved", "id", "told", "term",
-				"worth", "stake", "paid", "spilled", "chain"]:
+				"worth", "stake", "paid", "spilled", "chain", "from_run"]:
 			if p.has(key):
 				p[key] = int(p[key])
 		if p.has("trail"):

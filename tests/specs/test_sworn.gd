@@ -91,29 +91,32 @@ func _terms() -> void:
 	var offer := ProphecyBook._make(ProphecyBook.THRONE, "x", "甲", 0.0, tick, 60, 50, "60年のうちに、甲が座に就く", "")
 	var quick := ProphecyBook.with_term(offer, ProphecyBook.Term.QUICK, tick)
 	var slow := ProphecyBook.with_term(offer, ProphecyBook.Term.SLOW, tick)
-	check_eq([quick["years"], quick["reward"], quick["text"]], [36, 80, "36年のうちに、甲が座に就く"], "a short term")
-	check_eq([slow["years"], slow["reward"], slow["text"]], [90, 30, "90年のうちに、甲が座に就く"], "a long term")
-	check_eq(int(quick["deadline"]), tick + 36 * SimConfig.TICKS_PER_YEAR, "the deadline should follow the term")
+	check_eq([quick["years"], quick["reward"], quick["text"]], [24, 70, "24年のうちに、甲が座に就く"], "a short term")
+	check_eq([slow["years"], slow["reward"], slow["text"]], [90, 45, "90年のうちに、甲が座に就く"], "a long term")
+	check_eq(int(quick["deadline"]), tick + 24 * SimConfig.TICKS_PER_YEAR, "the deadline should follow the term")
 	check_eq(ProphecyBook.stars(quick), ProphecyBook.stars(offer), "a term does not make a prophecy bolder")
 	check_eq(int(offer["years"]), 60, "the offer itself should stay as it was")
-	for kind: String in [ProphecyBook.LONGEVITY, ProphecyBook.QUARREL]:
+	for kind: String in ProphecyBook.ONE_TERM + ProphecyBook.FORCED_BY_DIALS:
 		check_eq(ProphecyBook.terms(ProphecyBook._make(kind, "x", "", 0.0, tick, 13, 50, "", ""), tick),
 			[ProphecyBook.Term.PLAIN], "%s should have only the years its subject gives it" % kind)
+	# A doctrine that takes a lifetime to be forgotten is not forgotten in half of one.
+	for d in Doctrines.living():
+		if d.adopted_by().is_empty() and ProphecyBook._years_to_fade(d, tick) > 20.0:
+			check(not ProphecyBook.terms(ProphecyBook._make(ProphecyBook.DOCTRINE_FADE, String(d.doctrine_id), "", 0.0,
+				tick, ProphecyBook.FADE_YEARS, 40, "", ""), tick).has(ProphecyBook.Term.QUICK), "%s will not fade so soon" % d.name)
 	var someone := GameState.living_people()[0]
 	Oracle.offers = [ProphecyBook._make(ProphecyBook.LONGEVITY, String(someone.person_id), "", 999.0, tick, 13, 50, "", "")]
 	check(not Oracle.declare(0, false, ProphecyBook.Term.SLOW), "a term that is not offered should be refused")
 	check(Oracle.declare(0), "and the one that is should be taken")
-	# A regime overturned the other day cannot be overturned within a short term,
-	# however short its own rest.
 	var realm := HouseRank.dominant_realm()
 	var before: int = realm.last_fired_tick.get(&"regime_shift", -999999)
-	realm.last_fired_tick[&"regime_shift"] = tick - RegimeShift.COOLDOWN_TICKS \
-		+ RegimeShift.COOLDOWN_SPREAD + 20 * SimConfig.TICKS_PER_YEAR
+	# Its rest is the longest it can be less something told from the day, so this is
+	# barred for twenty years at the most.
+	realm.last_fired_tick[&"regime_shift"] = tick - RegimeShift.COOLDOWN_TICKS + 20 * SimConfig.TICKS_PER_YEAR
 	var regime := ProphecyBook._make(ProphecyBook.REGIME, "", "", 0.0, tick, 50, 50, "", "")
-	check(not ProphecyBook.terms(regime, tick).has(ProphecyBook.Term.QUICK), "a term mostly barred is no term")
+	check(ProphecyBook.still_open(regime, tick), "twenty years of fifty barred leave thirty")
 	# Whatever this world has been through, nothing has been overturned lately.
 	realm.last_fired_tick[&"regime_shift"] = -999999
-	check(ProphecyBook.terms(regime, tick).has(ProphecyBook.Term.QUICK), "and is one when it is open")
 	# An offer whose event came while it lay on the table is no offer: the next
 	# of its kind is barred for longer than its years.
 	check(ProphecyBook.still_open(regime, tick), "an offer nothing bars should stand")
@@ -129,12 +132,15 @@ func _terms() -> void:
 func _swearing() -> void:
 	_clear()
 	var p := _speak(ProphecyBook.INCIDENT, 50, true, "uprising")
-	check_eq(int(p["stake"]), 20, "an oath should stake two fifths of the reward")
-	check_near(Oracle.might, 80.0, 0.01, "and take it at once")
+	check_eq(int(p["stake"]), 28, "an oath should stake more than half of the reward")
+	check_near(Oracle.might, 72.0, 0.01, "and take it at once")
 	check_eq(Oracle.promised(p), 100, "for twice the reward")
+	# What the oath adds is worth its stake at a little over one chance in two.
+	var adds := float(Oracle.promised(p) - 50)
+	check(0.5 * adds < float(p["stake"]) and 0.6 * adds > float(p["stake"]), "an even chance is not worth an oath")
 	_rise()
 	check_eq(Oracle.record.size(), 1, "the oath should be settled")
-	check_near(Oracle.might, 180.0, 0.01, "an oath kept should pay double")
+	check_near(Oracle.might, 172.0, 0.01, "an oath kept should pay double")
 	check_eq(int(Oracle.record[0]["paid"]), 100, "what was paid should be on record")
 
 	_clear()
@@ -142,7 +148,7 @@ func _swearing() -> void:
 	_speak(ProphecyBook.INCIDENT, 50, true, "uprising", 0.0, 1)
 	SimTestHarness.advance(10)
 	check_eq(String(Oracle.record.back()["state"]), "failed", "an oath past its term should be broken")
-	check(Oracle.might < 100.0 - 20.0 + 4.0, "a broken oath should keep the stake")
+	check(Oracle.might < 100.0 - 28.0 + 4.0, "a broken oath should keep the stake")
 	check_eq(Oracle.chain, 0, "and end the run")
 
 	_clear()
@@ -152,11 +158,36 @@ func _swearing() -> void:
 	SimTestHarness.advance(10)
 	check_eq(Oracle.chain, 3, "a plain prophecy that fails should not end the run")
 
+	# A short term is a wager without an oath.
+	_clear()
+	Oracle.chain = 3
+	var hurried := _speak(ProphecyBook.INCIDENT, 50, false, "excommunication", 0.0, 3, ProphecyBook.Term.QUICK)
+	check_eq(int(hurried["stake"]), 0, "a word in a hurry stakes no might")
+	SimTestHarness.advance(10)
+	check_eq(String(hurried["state"]), "failed", "but if it does not come")
+	check_eq(Oracle.chain, 0, "the run is over")
+	check(ProphecyTale.outcome(hurried).contains("連なり"), "and the story says so: %s" % ProphecyTale.outcome(hurried))
+	var card := ProphecyCard.past(hurried)
+	check(card.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.contains("連なり3が途切れる")),
+		"and so does its card in the book")
+	card.free()
+	var news := NewsFeed.new()
+	news._on_prophecy(hurried)
+	check(not news.history.is_empty() and String(news.history.back()["text"]).contains("連なり3が途切れた"),
+		"and the news of it")
+	news.free()
+	_clear()
+	Oracle.chain = 3
+	hurried = _speak(ProphecyBook.INCIDENT, 50, false, "excommunication", 0.0, 3, ProphecyBook.Term.QUICK)
+	hurried.erase("risks")
+	SimTestHarness.advance(10)
+	check_eq(Oracle.chain, 3, "one spoken before that was the rule does not end it")
+
 
 func _what_may_not_be_sworn() -> void:
 	_clear()
 	var tick := SimClock.current_tick
-	for kind: String in ProphecyBook.HAPPENS_ANYWAY + ProphecyBook.FORCED_BY_DIALS:
+	for kind: String in ProphecyBook.FORCED_BY_DIALS:
 		check(not ProphecyBook.not_sworn_because(ProphecyBook._make(kind, "", "", 1.0e9, tick, 30, 30, "", ""),
 			tick).is_empty(), "%s should not be sworn" % kind)
 	var second := PowerCalculator.ranked(-1)[1]
@@ -170,10 +201,10 @@ func _what_may_not_be_sworn() -> void:
 	second.set("power_score", first.power_score * 0.5)
 	check(Oracle.oath_refused(near).is_empty(), "what is far off may be")
 	second.set("power_score", kept)
-	var far := ProphecyBook._make(ProphecyBook.INCIDENT, "uprising", "", 0.0, tick, 30, 50, "", "")
-	Oracle.might = 19.0
+	var far := ProphecyBook._make(ProphecyBook.INCIDENT, "excommunication", "", 0.0, tick, 30, 50, "", "")
+	Oracle.might = 27.0
 	check(not Oracle.oath_refused(far).is_empty(), "nobody stakes what they do not have")
-	Oracle.might = 21.0
+	Oracle.might = 29.0
 	check(Oracle.oath_refused(far).is_empty(), "and may stake the last of it")
 	check(not Oracle.oath_refused(far, ProphecyBook.Term.QUICK).is_empty(), "a shorter term asks a larger stake")
 	Oracle.set_free_mode(true)
@@ -249,7 +280,14 @@ func _the_run() -> void:
 		_speak(ProphecyBook.INCIDENT, 20, false, "uprising")
 		_rise()
 		paid.append(int(Oracle.record.back()["paid"]))
-	check_eq(paid, [20, 23, 26, 29, 32, 32], "each kept in a row should add 15%, up to 60%")
+	check_eq(paid, [20, 22, 24, 26, 28, 28], "each kept in a row should add a tenth, up to four")
+	# The run is a share of the reward, not of what an oath adds to it.
+	Oracle.might = 100.0
+	var p := _speak(ProphecyBook.INCIDENT, 20, true, "uprising")
+	check_eq(Oracle.promised(p), 48, "under oath it adds no more than without")
+	_rise()
+	check(ProphecyTale.outcome(Oracle.record.back()).contains("+8"), "and what it added is told")
+	Oracle.chain = 6
 	check_eq(Oracle.chain, 6, "the run should go on being counted")
 
 
@@ -523,18 +561,18 @@ func _the_desk() -> void:
 	# From an offer to an oath by the way a finger would go.
 	panel.open_page(panel.ORACLE)
 	Oracle.prophecies.clear()
-	Oracle.offers = [ProphecyBook._make(ProphecyBook.INCIDENT, "uprising", "民衆蜂起", 0.0,
-		SimClock.current_tick, 40, 50, "40年のうちに、民衆蜂起が起きる", "飢え")]
+	Oracle.offers = [ProphecyBook._make(ProphecyBook.INCIDENT, "excommunication", "破門", 0.0,
+		SimClock.current_tick, 40, 50, "40年のうちに、破門が起きる", "信仰")]
 	Oracle.offers_tick = SimClock.current_tick
 	panel._open_offers()
 	await _frames(3)
-	panel._choose(0, ProphecyBook.Term.QUICK)
+	panel._choose(0, ProphecyBook.Term.SLOW)
 	await _frames(3)
 	check(_button(panel._sheet, "誓う") != null, "an open offer should ask whether to swear it")
 	_button(panel._sheet, "誓う").pressed.emit()
 	await _frames(3)
 	check_eq(Oracle.prophecies.size(), 1, "and the oath should be taken")
-	check(bool(Oracle.prophecies[0]["sworn"]) and int(Oracle.prophecies[0]["years"]) == 24, "for the term chosen")
+	check(bool(Oracle.prophecies[0]["sworn"]) and int(Oracle.prophecies[0]["years"]) == 60, "for the term chosen")
 
 	# The news of it leads to its story.
 	var items: Array[Dictionary] = []
@@ -567,8 +605,8 @@ func _the_table_moves_on(panel: Control) -> void:
 			break
 	Oracle.offers = [ProphecyBook._make(ProphecyBook.THRONE, String(other.org_id), "甲", 0.0, tick, 60, 60,
 			"60年のうちに、甲の者が座に就く", "人しだい"),
-		ProphecyBook._make(ProphecyBook.INCIDENT, "uprising", "民衆蜂起", 0.0, tick, 40, 50,
-			"40年のうちに、民衆蜂起が起きる", "飢え")]
+		ProphecyBook._make(ProphecyBook.INCIDENT, "excommunication", "破門", 0.0, tick, 40, 50,
+			"40年のうちに、破門が起きる", "信仰")]
 	Oracle.offers_tick = tick
 	panel._open_offers()
 	panel._choose(1, ProphecyBook.Term.SLOW)

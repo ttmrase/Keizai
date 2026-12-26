@@ -161,6 +161,8 @@ const ADULT_AGE_YEARS := 16
 const MAX_AGE_YEARS := 95
 const BASE_FERTILITY_PER_TICK := 0.055
 const MARRIAGE_CHANCE_PER_TICK := 0.10
+## The named begin to die of a harvest below this share of the ordinary.
+const FAMINE_REACHES_THE_GREAT := 0.6
 
 # --- Organization membership ---
 # Share of the population each kind of institution can draw on, split between

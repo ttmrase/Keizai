@@ -82,6 +82,9 @@ static func _decides(p: Dictionary, e: HistoryEvent) -> bool:
 				return e.event_type == HistoryEvent.EventType.OFFICE \
 					and String(e.payload.get("action", "")) == "heirs" \
 					and not heirs.is_empty() and String(heirs[0]) == String(target)
+		ProphecyBook.HUNGER:
+			return not fulfilled and e.event_type == HistoryEvent.EventType.DEATH \
+				and e.subject_person_id == ProphecyBook.subject_of(p)
 		ProphecyBook.LONGEVITY:
 			if not fulfilled:
 				return e.event_type == HistoryEvent.EventType.DEATH and e.subject_person_id == target
@@ -99,7 +102,8 @@ static func _bearing(p: Dictionary, e: HistoryEvent) -> int:
 			or String(e.payload.get("house", "")) == String(target) \
 			or String(e.payload.get("instigator", "")) == String(target) \
 			or String(e.payload.get("target", "")) == String(target) \
-			or String(e.payload.get("doctrine_id", "")) == String(target)
+			or String(e.payload.get("doctrine_id", "")) == String(target) \
+			or _is_done_there(p, e)
 		if about:
 			match e.event_type:
 				HistoryEvent.EventType.BIRTH, HistoryEvent.EventType.MARRIAGE:
@@ -128,6 +132,16 @@ static func _bearing(p: Dictionary, e: HistoryEvent) -> int:
 	return 0
 
 
+## Whether an event is a deed at the place a prophecy is about, of the sort it
+## foretells: the hunter who fell before the one who did not.
+static func _is_done_there(p: Dictionary, e: HistoryEvent) -> bool:
+	var place := ProphecyBook.place_of(p)
+	return place != null and e.event_type == HistoryEvent.EventType.DEED \
+		and StringName(e.payload.get("settlement_id", "")) == place.id \
+		and String(Deeds.SORT.get(String(e.payload.get("kind", "")), "")) == {ProphecyBook.HUNT: "beast",
+			ProphecyBook.BUILD: "build", ProphecyBook.HUNGER: "hunger"}[String(p["kind"])]
+
+
 ## The end in words, where no single event was the end.
 static func _how_it_stood(p: Dictionary, tick: int, fulfilled: bool) -> String:
 	var name := String(p.get("target_name", ""))
@@ -154,8 +168,27 @@ static func _how_it_stood(p: Dictionary, tick: int, fulfilled: bool) -> String:
 	if tick < int(p["deadline"]):
 		if String(p["kind"]) == ProphecyBook.QUARREL:
 			return "政争は告げたようには決着しなかった。"
+		if String(p["kind"]) == ProphecyBook.HUNT:
+			return "%sの噂はいつしか絶え、誰にも討たれなかった。" % name
+		if String(p["kind"]) == ProphecyBook.HUNGER:
+			var place := ProphecyBook.place_of(p)
+			var lord := GameState.get_person(ProphecyBook.subject_of(p))
+			if lord != null and DeedOdds.has_answered(lord):
+				return "%sは、告げた飢えが来る前に、すでに答えを出していた。" % name
+			return "%sは%sの領主ではなくなり、告げた未来は断たれた。" % [name,
+				place.display_name if place != null else "その地"]
 		return "%sは世から消え、告げた未来は断たれた。" % name if not name.is_empty() \
 			else "告げた未来は断たれた。"
+	var place := ProphecyBook.place_of(p)
+	if place != null:
+		match String(p["kind"]):
+			ProphecyBook.HUNT:
+				return "刻限が来た。%sは討たれず、まだその地を離れない。" % name
+			ProphecyBook.BUILD:
+				return "刻限が来た。%sに普請の槌音は響かなかった。" % name
+			ProphecyBook.HUNGER:
+				return "刻限が来た。%s" % ("%sは飢えていたが、%sは動かなかった。" % [place.display_name, name]
+					if place.is_starving() else "%sに、告げた飢えは来なかった。" % place.display_name)
 	return "刻限が来た。%s。" % stood if not stood.is_empty() else NEVER_CAME
 
 
@@ -203,18 +236,24 @@ static func act_words(act: Dictionary) -> String:
 		def.display_name if def != null else "災厄"]
 
 
+## Whether a run of prophecies kept was lost by this one.
+static func ended_the_run(p: Dictionary) -> bool:
+	return p["state"] == "failed" and ProphecyBook.risks_the_run(p) and int(p.get("chain", 0)) > 0
+
+
 ## How the wager ended, in a line.
 static func outcome(p: Dictionary) -> String:
 	if p["state"] != "fulfilled":
 		if not bool(p.get("sworn", false)):
-			return "失ったものはない"
+			return "急いで外し、連なりは途切れた" if ended_the_run(p) else "失ったものはない"
 		return ("賭けた神威 %d を失い、連なりは途切れた" if int(p.get("chain", 0)) > 0
 			else "賭けた神威 %d を失った") % int(p["stake"])
 	var parts: Array[String] = ["神威 +%d" % paid(p)]
 	if bool(p.get("sworn", false)):
 		parts.append("誓いで倍")
-	if int(p.get("chain", 0)) > 0:
-		parts.append("連なりで %d%%増し" % roundi(int(p["chain"]) * Oracle.CHAIN_BONUS * 100.0))
+	# One settled before the run was counted apart does not say what it added.
+	if int(p.get("from_run", 0)) > 0 and paid(p) > 0:
+		parts.append("連なりで +%d" % int(p["from_run"]))
 	if int(p.get("spilled", 0)) > 0:
 		parts.append("%d は器から溢れた" % int(p["spilled"]))
 	return "・".join(parts)

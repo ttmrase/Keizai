@@ -62,10 +62,9 @@ static func open_tale(host: Control, p: Dictionary, on_follow: Callable = Callab
 	var decided := HistoryLog.find_event(StringName(p.get("by_event", "")))
 	if subject == &"" and decided != null:
 		subject = NewsFeed.subject_of(decided)
-	if subject != &"" and on_follow.is_valid() and (GameState.get_person(subject) != null
-			or GameState.get_organization(subject) != null or Doctrines.get_doctrine(subject) != null):
+	if subject != &"" and on_follow.is_valid() and ProphecyCard.can_follow(subject):
 		var follow := Button.new()
-		follow.text = "系譜で見る"
+		follow.text = ProphecyCard.follow_words(subject)
 		Palette.style_action(follow, false)
 		follow.pressed.connect(on_follow.bind(subject))
 		sheet.body.add_child(follow)

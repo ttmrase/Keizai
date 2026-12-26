@@ -657,6 +657,114 @@ func _capture_deeds(shell: Control) -> void:
 	await _settle()
 	await _capture("%s/deeds_glyphs.png" % _out_dir)
 	sheet.queue_free()
+	await _capture_foretold(shell)
+
+
+## 討伐, 普請 and 飢饉: on offer, running, and told once they are settled. The world
+## goes on under hard times until there is one of each.
+func _capture_foretold(shell: Control) -> void:
+	var kinds: Array[String] = [ProphecyBook.HUNT, ProphecyBook.BUILD, ProphecyBook.HUNGER]
+	var news: NewsFeed = shell._news
+	EventBus.event_recorded.disconnect(news._on_event)
+	EventBus.tick_advanced.disconnect(news._on_tick)
+	Oracle.prophecy_resolved.disconnect(news._on_prophecy)
+	Oracle.prophecy_nearing.disconnect(news._on_prophecy_nearing)
+	Oracle.prophecy_pressing.disconnect(news._on_prophecy_pressing)
+	Oracle.prophecies.clear()
+	Oracle.record.clear()
+	Oracle.chain = 2
+	GodPowerAPI.set_monster_spawn_rate(3.0)
+	GodPowerAPI.set_ore_supply_rate(3.0)
+	GodPowerAPI.set_wood_supply_rate(3.0)
+	var there: Array[Dictionary] = []
+	for year in 160:
+		there.assign(kinds.map(func(kind: String) -> Dictionary: return _offer(kind)).filter(
+			func(offer: Dictionary) -> bool: return not offer.is_empty()))
+		# All three at once if that can be had, or else 飢饉, the rarest, and another.
+		if there.size() == kinds.size() or year > 60 and there.size() > 1 and there.back()["kind"] == ProphecyBook.HUNGER:
+			break
+		# Hunger is neither always there nor never.
+		GodPowerAPI.set_harvest_modifier(0.3 if year % 40 < 20 else 0.9)
+		SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
+	Oracle.might = 140.0
+	Oracle.offers = there.duplicate(true)
+	Oracle.offers_tick = SimClock.current_tick
+	shell.show_tab("god")
+	var god: Control = shell._screens["god"]
+	god.open_page(god.ORACLE)
+	god._open_offers()
+	await _sheet_up("foretold_offers")
+	for i in Oracle.offers.size():
+		var terms := ProphecyBook.terms(Oracle.offers[i], SimClock.current_tick)
+		god._choose(i, ProphecyBook.Term.QUICK if terms.has(ProphecyBook.Term.QUICK) else ProphecyBook.Term.PLAIN)
+		await _sheet_up("foretold_offer_%s" % Oracle.offers[i]["kind"])
+	god._sheet.close()
+	await _settle()
+	for offer in there:
+		_spoken(offer, offer["kind"] == ProphecyBook.BUILD, SimClock.current_tick)
+	Oracle.offers.clear()
+	god._sync()
+	await _settle()
+	await _capture("%s/foretold_running.png" % _out_dir)
+	god.open_page(god.DIALS)
+	await _settle()
+	await _capture("%s/foretold_strip.png" % _out_dir)
+	# The same hunt after the beast was driven off under a call: nobody follows it.
+	for p: Dictionary in Oracle.prophecies:
+		if p["kind"] == ProphecyBook.HUNT:
+			var beast := ProphecyBook.place_of(p).beast
+			beast["called"] = true
+			god.open_page(god.ORACLE)
+			god._sync()
+			await _settle()
+			await _capture("%s/foretold_left_alone.png" % _out_dir)
+			beast["called"] = false
+	var told := {}
+	for year in 240:
+		for kind in kinds:
+			if Oracle.prophecies.size() < Oracle.MAX_ACTIVE \
+					and not Oracle.prophecies.any(func(p: Dictionary) -> bool: return p["kind"] == kind):
+				Oracle.offers = [_offer(kind)]
+				var quick: bool = not Oracle.offers[0].is_empty() \
+					and ProphecyBook.terms(Oracle.offers[0], SimClock.current_tick).has(ProphecyBook.Term.QUICK)
+				if not Oracle.offers[0].is_empty():
+					Oracle.declare(0, false, ProphecyBook.Term.QUICK if quick and year % 2 == 0 else ProphecyBook.Term.PLAIN)
+		GodPowerAPI.set_harvest_modifier(0.3 if year % 40 < 20 else 0.9)
+		SimClock.advance_n_ticks_instant(SimConfig.TICKS_PER_YEAR)
+		for p: Dictionary in Oracle.record:
+			var key := "%s_%s" % [p["kind"], p["state"]]
+			if not told.has(key) or ProphecyTale.ended_the_run(p) and not ProphecyTale.ended_the_run(told[key]):
+				told[key] = p
+		if told.size() == 2 * kinds.size() and year > 60:
+			break
+	Oracle.prophecies.clear()
+	Oracle.offers.clear()
+	Oracle.record.assign(told.values())
+	god.open_page(god.ORACLE)
+	# The years just told put their captions over everything.
+	await get_tree().create_timer(5.0).timeout
+	for key: String in told:
+		god._open_tale(told[key])
+		await _sheet_up("foretold_tale_%s" % key)
+		god._sheet.close()
+		await _settle()
+	god._put_up(ProphecySheets.open_book(god))
+	await _sheet_up("foretold_book")
+	god._sheet.close()
+	EventBus.event_recorded.connect(news._on_event)
+	EventBus.tick_advanced.connect(news._on_tick)
+	Oracle.prophecy_resolved.connect(news._on_prophecy)
+	Oracle.prophecy_nearing.connect(news._on_prophecy_nearing)
+	Oracle.prophecy_pressing.connect(news._on_prophecy_pressing)
+	news._clear()
+	# What the bar was showing is let go by first.
+	await get_tree().create_timer(6.0).timeout
+	for p: Dictionary in told.values():
+		if ProphecyTale.ended_the_run(p):
+			news._on_prophecy(p)
+			await _wait_frames(30)
+			await _capture("%s/foretold_news.png" % _out_dir)
+			break
 
 
 ## The land of a family that ended, wherever it is told who has it now: the place
@@ -753,7 +861,14 @@ func _foretell() -> void:
 			Oracle.chain = 2
 			Oracle._resolve(kept, true, e.tick)
 			break
-	var broken := _spoken(_offer(ProphecyBook.THRONE), true, tick - 36 * 4)
+	# These two are made by hand, for a world does not always offer them.
+	var ruling := ProphecyBook._ruling_house()
+	var hopeful: Organization = PowerCalculator.ranked(Organization.OrgKind.HOUSE).filter(
+		func(house: Organization) -> bool: return house.is_noble() and house.org_id != ruling)[0]
+	var realm := HouseRank.dominant_realm()
+	var broken := _spoken(ProphecyBook._make(ProphecyBook.THRONE, String(hopeful.org_id), hopeful.formal_name(), 0.0,
+		tick, 60, 60, "60年のうちに、%sの者が%sの座に就く" % [hopeful.formal_name(), realm.leadership_title],
+		"国の長を決めるのは人の側。家が力と家格を増し、いまの長の家が揺らげば道が開く"), true, tick - 36 * 4)
 	broken["acts"] = [{"tick": tick - 120, "kind": Levers.CALAMITY, "id": "drought", "place": ""},
 		{"tick": tick - 60, "kind": Levers.DIAL, "id": "harvest", "from": 100, "to": 40},
 		{"tick": tick - 20, "kind": Levers.DIAL, "id": "harvest", "from": 40, "to": 120}]
@@ -762,7 +877,10 @@ func _foretell() -> void:
 	Oracle.might = 118.0
 	Oracle.chain = 3
 	_spoken(_offer(ProphecyBook.INCIDENT, String(Incidents.KIND_UPRISING)), true, tick - 48)["trail"] = [0, 0, 0, 0]
-	_spoken(_offer(ProphecyBook.HEGEMONY), false, tick - 102)
+	var second: Organization = PowerCalculator.ranked(-1)[1]
+	_spoken(ProphecyBook._make(ProphecyBook.HEGEMONY, String(second.org_id), second.formal_name(), 0.0, tick, 30, 60,
+		"30年のうちに、%sが世で最も力ある組織となる" % second.formal_name(), ProphecyBook._hegemony_hint(second)),
+		false, tick - 102)
 	Oracle.current_offers()
 
 
@@ -799,7 +917,8 @@ func _capture_god(god: Control) -> void:
 	god._choose(0, ProphecyBook.Term.PLAIN)
 	await _sheet_up("oracle_offer_open")
 	for i in Oracle.offers.size():
-		if Oracle.oath_refused(Oracle.offers[i], ProphecyBook.Term.QUICK).is_empty():
+		if ProphecyBook.terms(Oracle.offers[i], SimClock.current_tick).has(ProphecyBook.Term.QUICK) \
+				and Oracle.oath_refused(Oracle.offers[i], ProphecyBook.Term.QUICK).is_empty():
 			god._choose(i, ProphecyBook.Term.QUICK)
 			break
 	await _sheet_up("oracle_offer_oath")

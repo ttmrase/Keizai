@@ -100,6 +100,12 @@ const ALL := [
 		"text": "国が一つの思想を国是として掲げる"},
 	{"id": "revival", "title": "思想の復興", "glyph": &"scroll",
 		"text": "廃れた思想が後の世の思想家の手で蘇る"},
+	{"id": "beast_slain", "title": "魔物討ち", "glyph": &"beast",
+		"text": "名のある魔物が、人の手で討たれる"},
+	{"id": "named_work", "title": "名を残す普請", "glyph": &"bridge",
+		"text": "学ある領主が、名の付いた橋か堤か塔を築く"},
+	{"id": "open_granary", "title": "開かれた倉", "glyph": &"granary",
+		"text": "飢えた町で、領主が自らの倉を開く"},
 ]
 
 ## The feats by what they are about, for a list that can be read. One added to ALL
@@ -113,6 +119,7 @@ const GROUPS := [
 	{"title": "信仰と思想", "ids": ["new_god", "faiths_divided", "first_doctrine", "creed", "revival"]},
 	{"title": "人と世", "ids": ["centenarian", "first_great", "great_pair", "all_fields",
 		"great_population", "golden_peace", "millennium"]},
+	{"title": "逸話", "ids": ["beast_slain", "named_work", "open_granary"]},
 	{"title": "神", "ids": ["first_prophecy", "ten_prophecies", "bold_prophecy", "failed_prophecy",
 		"seven_calamities", "wrath", "idle_god", "many_worlds"]},
 ]

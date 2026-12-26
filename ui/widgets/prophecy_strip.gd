@@ -53,6 +53,10 @@ static func line_for(p: Dictionary) -> Control:
 	var reading := "あと%d年" % left
 	if near >= 0.0:
 		reading = "近さ %d%%%s　%s" % [int(near * 100.0), ProphecyCard.trend(p, near), reading]
+	else:
+		var glance := ProphecyBook.glance(p, tick)
+		if not glance.is_empty():
+			reading = "%s　%s" % [glance, reading]
 	return _line(kind_look[1], kind_look[2], ProphecyBook.headline(p), reading,
 		Palette.DANGER.lightened(0.25) if left <= Oracle.PRESSING_YEARS else (kind_look[2] as Color).lightened(0.25),
 		bool(p.get("sworn", false)))

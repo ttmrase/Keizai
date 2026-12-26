@@ -33,22 +33,20 @@ const HEIR := "heir"
 const QUARREL := "quarrel"
 const CREED := "creed"
 const DOCTRINE_FADE := "doctrine_fade"
+## What people do when the times come to their door: see Deeds and DeedOdds.
+const HUNT := "hunt"
+const BUILD := "build"
+const HUNGER := "hunger"
 
 const KINDS := [HEGEMONY, THRONE, EXTINCTION, NEW_FAITH, BRANCH, INCIDENT, REGIME,
-	FALL, GROWTH, DECLINE, LONGEVITY, ASCENT, REGENT, HEIR, QUARREL, CREED, DOCTRINE_FADE]
+	FALL, GROWTH, DECLINE, LONGEVITY, ASCENT, REGENT, HEIR, QUARREL, CREED, DOCTRINE_FADE,
+	HUNT, BUILD, HUNGER]
 
-## Kinds that cannot be sworn, by tools/oracle_odds.gd. An oath stakes two fifths
-## of the reward for twice of it, so it breaks even at two chances in five; these
-## came true of themselves about that often or oftener with a god who touched
-## nothing (eight worlds, 700 years: 叙爵 53%, 断絶 51%, 繁栄 40%, 長寿 43%, 廃絶
-## 61%). 衰亡 never did, but did every time the harvest was simply shut off, which
-## is free and can be done again thirty years later. 啓示, 政変 and 興亡 answer to
-## the dials as surely and may still be sworn: a god played by script, starving the
-## world for every one of them, earned as much a century whether it might swear
-## them (381) or not (395, six worlds) — it is the run and the short terms that pay
-## such a god, while a world of a few hundred souls is what it has to look at.
-const HAPPENS_ANYWAY := [GROWTH, ASCENT, EXTINCTION, LONGEVITY, DOCTRINE_FADE]
-const FORCED_BY_DIALS := [DECLINE]
+## Kinds that cannot be sworn: those the dials alone bring about nine times in ten,
+## by tools/oracle_odds.gd, for turning a dial is free. What an oath adds to a
+## prophecy breaks even at a little over one chance in two (OATH_STAKE), and what is
+## offered is chosen so that no kind comes true oftener than that of itself.
+const FORCED_BY_DIALS: Array[String] = [DECLINE, NEW_FAITH, REGIME, FALL]
 
 enum Verdict { PENDING, FULFILLED, FAILED }
 
@@ -78,21 +76,19 @@ static func offers(rng: RandomNumberGenerator, tick: int, spoken: Array,
 
 	var out: Array[Dictionary] = []
 	# At least one the dials reach, so there is always a prophecy the god can work
-	# toward rather than only wait on.
-	for candidate in pool:
-		if Levers.reach(candidate) == Levers.Reach.EASY:
-			out.append(candidate)
-			break
-	# And one that may be sworn, for a god who came to wager.
+	# toward rather than only wait on. And one that may be sworn, for a god who came to
+	# wager. The rest are not more of what only the dials bring, while there is
+	# anything else: a god who leaves them alone would be offered nothing that comes.
+	var by_hand := pool.filter(func(p: Dictionary) -> bool: return Levers.reach(p) == Levers.Reach.EASY)
+	var by_people := pool.filter(func(p: Dictionary) -> bool: return not by_hand.has(p))
+	out.append_array(by_hand.slice(0, mini(1, count)))
 	if out.is_empty() or not not_sworn_because(out[0], tick).is_empty():
-		for candidate in pool:
-			if out.size() < count and not out.has(candidate) and not_sworn_because(candidate, tick).is_empty():
+		for candidate: Dictionary in by_people + by_hand.slice(1):
+			if out.size() < count and not_sworn_because(candidate, tick).is_empty():
 				out.append(candidate)
 				break
-	for candidate in pool:
-		if out.size() >= count:
-			break
-		if not out.has(candidate):
+	for candidate: Dictionary in by_people + by_hand:
+		if out.size() < count and not out.has(candidate):
 			out.append(candidate)
 	return out
 
@@ -122,17 +118,17 @@ static func _candidate(kind: String, rng: RandomNumberGenerator, tick: int) -> D
 			# A regime just overturned is not overturned again for a century.
 			if _settled_years(tick) > 20:
 				return {}
-			return _make(REGIME, "", "", 0.0, tick, 50, 55,
+			return _make(REGIME, "", "", 0.0, tick, 50, 25,
 				"%d年のうちに、統治のかたちが覆る" % 50,
 				"飢えと不満、それに力をつけすぎた者が体制を揺るがす")
 		FALL:
 			if _settled_years(tick) > 40:
 				return {}
-			return _make(FALL, "", "", 0.0, tick, 80, 95,
+			return _make(FALL, "", "", 0.0, tick, 80, 40,
 				"%d年のうちに、この国が倒れ、新たな国が興る" % 80,
 				"体制が覆るだけでは足りない。国そのものが血筋を捨てるほどの変革を")
 		GROWTH, DECLINE:
-			return _offer_population(kind, tick)
+			return _offer_population(kind, rng, tick)
 		LONGEVITY:
 			return _offer_longevity(rng, tick)
 		ASCENT:
@@ -145,7 +141,25 @@ static func _candidate(kind: String, rng: RandomNumberGenerator, tick: int) -> D
 			return _offer_quarrel(rng, tick)
 		CREED, DOCTRINE_FADE:
 			return _offer_doctrine(kind, rng, tick)
+		HUNT:
+			return _offer_hunt(rng, tick)
+		BUILD:
+			return _offer_build(rng, tick)
+		HUNGER:
+			return _offer_hunger(rng, tick)
 	return {}
+
+
+## What a wager with these odds pays, so that what may be hoped for of one is about
+## the same whichever it is. The odds are those of a god who touches nothing, or,
+## where nothing would come of that, of one who sees to its side of it.
+const WORTH := 15.0
+## Those of FORCED_BY_DIALS are priced by hand, and low: they are to be had for the
+## turning of a dial, and a god who did nothing else would earn twice what one who
+## did nothing at all does.
+
+static func _worth(odds: float) -> int:
+	return clampi(roundi(WORTH / maxf(0.05, odds)), 20, 90)
 
 
 ## A family that will give the crown its regent.
@@ -165,7 +179,7 @@ static func _offer_regent(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	houses.sort_custom(func(a, b): return HouseRank.precedence(a) > HouseRank.precedence(b))
 	var place := rng.randi_range(0, mini(2, houses.size() - 1))
 	var house: Organization = houses[place]
-	return _make(REGENT, String(house.org_id), house.formal_name(), 0.0, tick, 60, 60 + place * 15,
+	return _make(REGENT, String(house.org_id), house.formal_name(), 0.0, tick, 60, _worth(0.3 - 0.06 * place),
 		"%d年のうちに、%sが摂政を出す" % [60, house.formal_name()],
 		"摂政は幼い長、老いた長、強い外戚のもとで立つ。疫病と飢えは長を若くも弱くもする")
 
@@ -189,7 +203,7 @@ static func _offer_heir(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	houses.sort_custom(func(a, b): return HouseRank.precedence(a) > HouseRank.precedence(b))
 	var house: Organization = houses[rng.randi_range(0, mini(2, houses.size() - 1))]
 	return _make(HEIR, String(house.org_id), house.formal_name(), 0.0, tick, 40,
-		70 if realm.heir_houses.has(house.org_id) else 90,
+		_worth(0.3 if realm.heir_houses.has(house.org_id) else 0.18),
 		"%d年のうちに、%sが跡目家の筆頭に立つ" % [40, house.formal_name()],
 		"跡目家は王家の分家と外戚から、家格の順に選ばれる。政争で順位を落とす家もある")
 
@@ -207,29 +221,43 @@ static func _offer_quarrel(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	if house == null or other == null:
 		return {}
 	var years := maxi(3, int(ceil(float(int(state["resolve_tick"]) - tick) / float(Y))) + 2)
-	return _make(QUARREL, "%s|%s" % [state["id"], house.org_id], house.formal_name(), 0.0, tick,
-		years, 40 if side == "target" else 55,
+	var p := _make(QUARREL, "%s|%s" % [state["id"], house.org_id], house.formal_name(), 0.0, tick,
+		years, 0,
 		"%d年のうちに、%sとの政争に%sが勝つ" % [years, other.formal_name(), house.formal_name()],
 		"政争は家格・役職・長との近さ・味方・富・運で決まる。体制の正統性と不満が宮廷を揺らす")
+	p["reward"] = _worth(maxf(0.15, quarrel_odds(p)))
+	return p
 
 
 static func _offer_doctrine(kind: String, rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	var choices: Array[Doctrine] = []
 	for d in Doctrines.living():
-		if kind == CREED and d.adopted_by().is_empty():
-			choices.append(d)
-		elif kind == DOCTRINE_FADE and d.adopted_by().is_empty():
+		if not d.adopted_by().is_empty():
+			continue
+		if kind == CREED:
+			# Only one that a state without a creed already stands near enough to.
+			if _creed_pull(d) >= 1.0:
+				choices.append(d)
+		elif _years_to_fade(d, tick) >= FADE_YEARS * 0.4 and _years_to_fade(d, tick) <= FADE_YEARS * 1.2:
 			choices.append(d)
 	if choices.is_empty():
 		return {}
 	var d: Doctrine = choices[rng.randi_range(0, choices.size() - 1)]
 	if kind == CREED:
-		return _make(CREED, String(d.doctrine_id), d.name, 0.0, tick, 60, 70,
+		return _make(CREED, String(d.doctrine_id), d.name, 0.0, tick, 60, _worth(0.3),
 			"%d年のうちに、%sがいずれかの国の国是となる" % [60, d.name],
 			"国は新しい体制や、議場を握った派閥の綱領を通じて思想を掲げる。国の向きが教えに近いほど")
-	return _make(DOCTRINE_FADE, String(d.doctrine_id), d.name, 0.0, tick, 80, 55,
-		"%d年のうちに、%sが廃れる" % [80, d.name],
+	return _make(DOCTRINE_FADE, String(d.doctrine_id), d.name, 0.0, tick, FADE_YEARS, _worth(0.55),
+		"%d年のうちに、%sが廃れる" % [FADE_YEARS, d.name],
 		"掲げる国も派閥もない思想は声望を失って廃れる。それを説く国が衰えれば")
+
+
+const FADE_YEARS := 80
+
+## How long a doctrine nobody holds has to live, if nobody takes it up.
+static func _years_to_fade(d: Doctrine, tick: int) -> float:
+	return maxf((d.prestige - Doctrines.FADE_PRESTIGE) / Doctrines.NEGLECT,
+		Doctrines.FADE_MIN_YEARS - float(tick - d.born_tick) / float(Y))
 
 
 static func _make(kind: String, target: String, target_name: String, param: float,
@@ -253,16 +281,25 @@ static func _make(kind: String, target: String, target_name: String, param: floa
 
 
 static func _offer_hegemony(rng: RandomNumberGenerator, tick: int) -> Dictionary:
+	# The head of the world is not taken from far down it: whoever stands well below
+	# has never come to it within a prophecy's years.
 	var ranked := PowerCalculator.ranked(-1)
-	if ranked.size() < 3:
+	var near: Array[Organization] = []
+	for org in ranked.slice(1, 4):
+		if org.power_score >= ranked[0].power_score * CONTENDS:
+			near.append(org)
+	if near.is_empty():
 		return {}
-	var place := rng.randi_range(1, mini(5, ranked.size() - 1))
-	var org: Organization = ranked[place]
-	var gap := ranked[0].power_score - org.power_score
-	var reward := clampi(int(30 + place * 9 + gap * 0.5), 30, 120)
-	return _make(HEGEMONY, String(org.org_id), org.formal_name(), 0.0, tick, 30, reward,
+	var place := rng.randi_range(0, near.size() - 1)
+	var org := near[place]
+	return _make(HEGEMONY, String(org.org_id), org.formal_name(), 0.0, tick, 30,
+		_worth(remap(org.power_score / ranked[0].power_score, CONTENDS, 1.0, 0.15, 0.45)),
 		"%d年のうちに、%sが世で最も力ある組織となる" % [30, org.formal_name()],
 		_hegemony_hint(org))
+
+
+## The share of the leader's strength from which somebody may still overtake it.
+const CONTENDS := 0.85
 
 
 ## Which way of turning the world would lift a body over whoever stands first.
@@ -277,24 +314,49 @@ static func _hegemony_hint(org: Organization) -> String:
 
 static func _offer_throne(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	var realm := HouseRank.dominant_realm()
-	if realm == null:
+	if realm == null or not is_instance_valid(realm.ideology):
 		return {}
-	var ruler := GameState.get_current_leader(realm.org_id)
-	var ruling_house := ruler.house_org_id if ruler != null else &""
-	var houses: Array[Organization] = []
-	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
-		if house.standing == Organization.Standing.NOBLE and house.org_id != ruling_house:
-			houses.append(house)
+	var houses := _near_the_throne(realm)
 	if houses.is_empty():
 		return {}
-	houses.sort_custom(func(a, b): return HouseRank.precedence(a) > HouseRank.precedence(b))
-	var place := rng.randi_range(0, mini(3, houses.size() - 1))
-	var house: Organization = houses[place]
+	var place := rng.randi_range(0, houses.size() - 1)
+	var house := houses[place]
 	var seat := realm.leadership_title if not realm.leadership_title.is_empty() else "国の長"
-	return _make(THRONE, String(house.org_id), house.formal_name(), 0.0, tick, 60,
-		clampi(45 + place * 15, 45, 110),
+	return _make(THRONE, String(house.org_id), house.formal_name(), 0.0, tick, 60, _worth(0.3 - 0.08 * place),
 		"%d年のうちに、%sの者が%sの座に就く" % [60, house.formal_name(), seat],
 		"国の長を決めるのは人の側。家が力と家格を増し、いまの長の家が揺らげば道が開く")
+
+
+## The houses the seat could pass to: those named to follow, where it goes by blood;
+## the first by rank, where it goes by choice; and elsewhere nobody, unless the
+## house that holds it is dying out.
+static func _near_the_throne(realm: Organization) -> Array[Organization]:
+	var ruling := _ruling_house()
+	var out: Array[Organization] = []
+	match realm.ideology.legitimacy_basis:
+		PoliticalSystemAxes.LegitimacyBasis.HEREDITARY:
+			for id: StringName in realm.heir_houses.slice(0, 2):
+				var heir := GameState.get_organization(id)
+				if heir != null and heir.is_active() and id != ruling:
+					out.append(heir)
+			if not out.is_empty():
+				return out
+		PoliticalSystemAxes.LegitimacyBasis.ELECTED, PoliticalSystemAxes.LegitimacyBasis.MERITOCRATIC:
+			pass
+		_:
+			var holding := GameState.get_organization(ruling)
+			if holding != null and holding.member_count > FRAIL:
+				return out
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if house.standing == Organization.Standing.NOBLE and house.org_id != ruling \
+				and CivilWar.realm_of_house(house) == realm.org_id:
+			out.append(house)
+	out.sort_custom(func(a, b): return HouseRank.precedence(a) > HouseRank.precedence(b))
+	return out.slice(0, 2)
+
+
+## A house of no more than this many can end within a lifetime.
+const FRAIL := 4
 
 
 static func _offer_extinction(rng: RandomNumberGenerator, tick: int) -> Dictionary:
@@ -302,14 +364,14 @@ static func _offer_extinction(rng: RandomNumberGenerator, tick: int) -> Dictiona
 	var frail: Array[Organization] = []
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 		if house.standing == Organization.Standing.NOBLE and house.org_id != royal \
-				and house.member_count <= 6:
+				and house.member_count >= 2 and house.member_count <= 5:
 			frail.append(house)
 	if frail.is_empty():
 		return {}
 	frail.sort_custom(func(a, b): return a.member_count < b.member_count)
-	var house: Organization = frail[rng.randi_range(0, mini(2, frail.size() - 1))]
+	var house: Organization = frail[rng.randi_range(0, mini(3, frail.size() - 1))]
 	return _make(EXTINCTION, String(house.org_id), house.formal_name(), 0.0, tick, 50,
-		clampi(30 + 60 / maxi(1, house.member_count), 35, 70),
+		_worth(1.0 / float(house.member_count)),
 		"%d年のうちに、%sの血が絶える" % [50, house.formal_name()],
 		"疫病と飢えが家を細らせる。子が生まれる前に")
 
@@ -319,30 +381,38 @@ static func _offer_new_faith(tick: int) -> Dictionary:
 	# nothing left to foretell.
 	if Religion.root() == null or Levers.revelations_open().is_empty():
 		return {}
-	return _make(NEW_FAITH, "", "", 0.0, tick, 50, 45,
+	return _make(NEW_FAITH, "", "", 0.0, tick, 50, 25,
 		"%d年のうちに、新たな信仰が生まれる" % 50,
 		"凶作、続く災厄、跋扈する魔物、積み上がる鉱石——世が揺れると新たな啓示が下る")
 
 
 static func _offer_branch(rng: RandomNumberGenerator, tick: int) -> Dictionary:
+	# A family large enough to have more claims than seats, or a body whose own
+	# conditions for a split all but hold. The rest never do it within the years.
 	var bodies: Array[Organization] = []
 	for org in GameState.active_organizations():
-		if org.kind == Organization.OrgKind.POLITICAL_SYSTEM:
-			continue
-		if org.kind == Organization.OrgKind.HOUSE and org.standing != Organization.Standing.NOBLE:
-			continue
-		bodies.append(org)
+		match org.kind:
+			Organization.OrgKind.HOUSE:
+				if org.is_noble() and org.member_count >= CROWDED_HOUSE:
+					bodies.append(org)
+			Organization.OrgKind.FACTION, Organization.OrgKind.RELIGION:
+				var splits := Levers.splits_open_to(org)
+				if not splits.is_empty() and float(splits[0]["near"]) >= NOT_YET:
+					bodies.append(org)
 	if bodies.is_empty():
 		return {}
 	bodies.sort_custom(func(a, b): return a.power_score > b.power_score)
 	var org: Organization = bodies[rng.randi_range(0, mini(5, bodies.size() - 1))]
 	var house := org.kind == Organization.OrgKind.HOUSE
-	return _make(BRANCH, String(org.org_id), org.formal_name(), 0.0, tick, 40,
-		45 if house else 40,
+	return _make(BRANCH, String(org.org_id), org.formal_name(), 0.0, tick, 40, _worth(0.5),
 		"%d年のうちに、%sが割れて新たな%sが生まれる" % [40, org.formal_name(),
 			"分家" if house else "一派"],
 		"家督争いや婚姻のもつれで家は割れる" if house
 			else "境遇が急に変わると、組織の中の考えが割れる")
+
+
+## With fewer than this in it, a house has seldom anybody to spare.
+const CROWDED_HOUSE := 8
 
 
 static func _offer_incident(rng: RandomNumberGenerator, tick: int) -> Dictionary:
@@ -350,21 +420,48 @@ static func _offer_incident(rng: RandomNumberGenerator, tick: int) -> Dictionary
 	var horizon := tick + 40 * Y - 8 * Y
 	for entry in Incidents.pressures():
 		var kind: StringName = entry["kind"]
-		if Incidents.open_again(kind) > horizon or not _could_break_out(kind):
+		if Incidents.open_again(kind) > horizon or not _could_break_out(kind) or not _only_the_dials_short(entry):
 			continue
 		possible.append(entry)
 	if possible.is_empty():
 		return {}
 	var entry: Dictionary = possible[rng.randi_range(0, possible.size() - 1)]
-	var pressure := float(entry["pressure"])
-	var missing := String(entry.get("missing", ""))
+	var ready := float(entry["ready"]) >= 1.0
 	return _make(INCIDENT, String(entry["kind"]), String(entry["label"]), 0.0, tick, 40,
 		# Hunger alone brings a rising; the others wait on people as well.
-		clampi(int(45 + (1.0 - pressure) * 30), 45, 75) if entry["kind"] == Incidents.KIND_UPRISING
-			else clampi(int(55 + (1.0 - pressure) * 65), 55, 120),
+		_worth(0.35) if entry["kind"] == Incidents.KIND_UPRISING else _worth(0.3 if ready else 0.2),
 		"%d年のうちに、%sが起きる" % [40, entry["label"]],
-		"いま足りないもの：%s" % missing if not missing.is_empty()
-			else "条件はほぼ揃っている。あとは時を待つだけ")
+		"条件は揃っている。あとは時を待つだけ" if ready else "いま足りないもの：%s" % entry["missing"])
+
+
+## Whether everything a rupture takes of people is there already, so that what is
+## wanting, if anything, is what the dials can bring. One that still waits for
+## somebody to hate enough or be strong enough does not come within the years.
+static func _only_the_dials_short(entry: Dictionary) -> bool:
+	match entry["kind"]:
+		Incidents.KIND_UPRISING:
+			return true
+		Incidents.KIND_EXCOMMUNICATION:
+			return float(entry["ready"]) >= 1.0 and _somebody_to_cast_out()
+	# Hatred, or an army and a weak crown, seldom wait for the people to be angry
+	# too: not one seizure in twelve tries came of starving a country that lacked
+	# only that, and two murders in eight.
+	return float(entry["ready"]) >= 1.0
+
+
+## Whether the great faith has a house of another creed, holding its faithful, that
+## it could cut off.
+static func _somebody_to_cast_out() -> bool:
+	var faith := Religion.dominant_faith()
+	if faith == null:
+		return false
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		if house.is_noble() and house.faith_id != faith.org_id and house.power_score <= faith.power_score:
+			for id: StringName in house.held_settlement_ids:
+				var s: SettlementState = GameState.world.settlements.get(id)
+				if s != null and s.religion_id == faith.org_id:
+					return true
+	return false
 
 
 ## Some regimes are past a kind of rupture altogether: a state that rests on arms
@@ -381,19 +478,64 @@ static func _could_break_out(kind: StringName) -> bool:
 	return true
 
 
-static func _offer_population(kind: String, tick: int) -> Dictionary:
+static func _offer_population(kind: String, rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	var now := GameState.world.global_population
-	if now <= 0.0:
+	var lately := _growth_over(GROWTH_YEARS, tick)
+	if now <= 0.0 or is_nan(lately):
 		return {}
 	if kind == GROWTH:
-		var goal := ceilf(now * 1.25 / 100.0) * 100.0
-		return _make(GROWTH, "", "", goal, tick, 40, 35,
-			"%d年のうちに、世の人口が%sに達する" % [40, population_words(goal)],
+		var room := 1.0 - _fullness()
+		var more := 0.0
+		var most := pow(1.0 + SimConfig.BASE_BIRTH_RATE - SimConfig.BASE_DEATH_RATE, GROWTH_YEARS * Y) - 1.0
+		if lately >= most * 0.95:
+			# Multiplying as fast as people can, and sure to go on: no wager.
+			return {}
+		if lately >= WORTH_COUNTING:
+			# As it has been growing, less what a filling land takes off it, and
+			# somewhat over or under that: how much is the wager.
+			more = minf(lately * (1.0 + room) * 0.5, most) * rng.randf_range(0.9, 1.15)
+		elif room > 0.4 and not Levers.of({"kind": GROWTH, "target": ""}).is_empty():
+			# A land that has been brought low, and that the god could let up on.
+			more = 0.15
+		if more < WORTH_COUNTING * 0.4:
+			return {}
+		var goal := ceilf(now * (1.0 + more) / 100.0) * 100.0
+		return _make(GROWTH, "", "", goal, tick, GROWTH_YEARS, _worth(0.45),
+			"%d年のうちに、世の人口が%sに達する" % [GROWTH_YEARS, population_words(goal)],
 			"倉が満ち、魔物が静かなら、人はひとりでに増える")
-	var floor_value := floorf(now * 0.8 / 100.0) * 100.0
-	return _make(DECLINE, "", "", floor_value, tick, 30, 40,
+	# People do not dwindle where they have been multiplying, short of the god
+	# starving them; it is foretold of a world already in trouble.
+	var down := -_growth_over(10, tick)
+	if is_nan(down) or down < 0.01:
+		return {}
+	var floor_value := floorf(now * (1.0 - clampf(down * 2.0, 0.04, 0.2)) / 100.0) * 100.0
+	return _make(DECLINE, "", "", floor_value, tick, 30, 15,
 		"%d年のうちに、世の人口が%sまで減る" % [30, population_words(floor_value)],
 		"疫病、飢饉、魔物——どれも人を減らす")
+
+
+const GROWTH_YEARS := 40
+## Growth over those years too small to be told of.
+const WORTH_COUNTING := 0.03
+
+
+## How much the world's people have grown in this many years, by the five-yearly
+## table; NAN where it does not go back so far.
+static func _growth_over(years: int, tick: int) -> float:
+	var then := NAN
+	for row: Array in GameState.world.annals:
+		if int(row[Annals.TICK]) > tick - years * Y:
+			break
+		then = float(row[Annals.POPULATION])
+	return NAN if is_nan(then) or then <= 0.0 else GameState.world.global_population / then - 1.0
+
+
+## The share of all the land that is peopled.
+static func _fullness() -> float:
+	var room := 0.0
+	for id: StringName in GameState.world.settlements:
+		room += (GameState.world.settlements[id] as SettlementState).capacity
+	return clampf(GameState.world.global_population / maxf(1.0, room), 0.0, 1.0)
 
 
 static func _offer_longevity(rng: RandomNumberGenerator, tick: int) -> Dictionary:
@@ -409,7 +551,7 @@ static func _offer_longevity(rng: RandomNumberGenerator, tick: int) -> Dictionar
 			people.append(head)
 	var eligible: Array[NotableIndividual] = []
 	for p in people:
-		if p.is_alive() and p.age_years(tick) >= 45 and p.age_years(tick) <= 80:
+		if p.is_alive() and p.age_years(tick) >= 58 and p.age_years(tick) <= 73:
 			eligible.append(p)
 	if eligible.is_empty():
 		return {}
@@ -418,7 +560,7 @@ static func _offer_longevity(rng: RandomNumberGenerator, tick: int) -> Dictionar
 	var goal := age + 12
 	var years := goal - age + 1
 	return _make(LONGEVITY, String(person.person_id), person.full_name, float(goal), tick,
-		years, clampi(30 + maxi(0, goal - 60) * 3, 30, 90),
+		years, _worth(remap(float(age), 58.0, 73.0, 0.6, 0.15)),
 		"%sは%d歳まで生きる" % [person.full_name, goal],
 		"疫病と飢えを遠ざけておく。人の寿命は神にも決められない")
 
@@ -429,42 +571,144 @@ static func _offer_ascent(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 		if house.standing == Organization.Standing.NOBLE and house.rank_tier < top \
 				and not HouseRank.is_royal(house):
-			houses.append(house)
+			# One whose standing already asks for the title is only waiting for the day.
+			var near := _ascent_closeness(house, house.rank_tier + 1)
+			if near >= 0.4 and near < NOT_YET:
+				houses.append(house)
 	if houses.is_empty():
 		return {}
 	var house: Organization = houses[rng.randi_range(0, houses.size() - 1)]
 	var goal := house.rank_tier + 1
-	return _make(ASCENT, String(house.org_id), house.formal_name(), float(goal), tick, 50,
-		40 + goal * 8,
+	return _make(ASCENT, String(house.org_id), house.formal_name(), float(goal), tick, 50, _worth(0.42),
 		"%d年のうちに、%sが%sに叙される" % [50, house.formal_name(), HouseRank.TIER_NAMES[goal]],
 		"所領・力・官職、そして王家との近さが家格を上げる")
 
 
+# ------------------------------------------------- when the times come to a door
+
+## The share of a chance a term is set by: about as likely as not, for a god who
+## has seen to its side of it.
+const EVEN := 0.5
+
+
+## A beast spoken of for fewer years than this is as good as forgotten.
+const HUNT_LEAST := 8
+
+
+## The beast abroad at a place, brought down.
+static func _offer_hunt(rng: RandomNumberGenerator, tick: int) -> Dictionary:
+	var places := _places(func(s: SettlementState) -> bool:
+		return not DeedOdds.beast_of(s, tick).is_empty() and not DeedOdds.hunters_of(s, tick).is_empty() \
+			and DeedOdds.rumour_left(s, tick) >= HUNT_LEAST)
+	if places.is_empty():
+		return {}
+	var s := places[rng.randi_range(0, places.size() - 1)]
+	# No longer than it will be spoken of if nobody meets it again.
+	var years := mini(clampi(ceili(DeedOdds.years_for(DeedOdds.yearly_kill(), EVEN)), HUNT_LEAST, 40),
+		DeedOdds.rumour_left(s, tick))
+	var beast := String(DeedOdds.beast_of(s, tick)["name"])
+	return _make(HUNT, String(s.id), beast, 0.0, tick, years,
+		_worth(DeedOdds.of_hunt(s, tick, years, true) * (1.0 if DeedOdds.is_pressed(s) else 0.8)),
+		"%d年のうちに、%sが討たれる" % [years, beast],
+		"討ちに出るのは、領主の家の武を好む者か、狩人の長。魔物が増えるほど誰かが立つが、返り討ちもある")
+
+
+## A work that will stand under a name of its own.
+static func _offer_build(rng: RandomNumberGenerator, tick: int) -> Dictionary:
+	var places := _places(func(s: SettlementState) -> bool:
+		return DeedOdds.builder_of(s, tick) != null and DeedOdds.lord_of(s, tick).age_years(tick) < DeedOdds.OLD)
+	if places.is_empty():
+		return {}
+	var s := places[rng.randi_range(0, places.size() - 1)]
+	var ready := DeedOdds.is_rich(s) and DeedOdds.has_material(s)
+	var years := clampi(ceili(DeedOdds.years_for(Deeds.BUILD_CHANCE, EVEN)) + (0 if ready else 10), 10, 40)
+	return _make(BUILD, String(s.id), s.display_name, 0.0, tick, years,
+		_worth(DeedOdds.of_building(s, tick, years, true) * (1.0 if ready else 0.8)),
+		"%d年のうちに、%sに名を残す普請が成る" % [years, s.display_name],
+		"学ある領主の町が富み、石か材が余れば、橋や堤や塔が建つ。元手は鉱石と木材の理が生む")
+
+
+## What the lord of a place does when it goes hungry. The place, the lord and the
+## answer are all in the target: it is about this one, and dies with them.
+static func _offer_hunger(rng: RandomNumberGenerator, tick: int) -> Dictionary:
+	var places := _places(func(s: SettlementState) -> bool:
+		return DeedOdds.answer_of(s, tick) != "" and DeedOdds.could_hunger(s) \
+			and s.food_seasons() <= STORE_EATEN_IN * Y and DeedOdds.lord_of(s, tick).age_years(tick) < DeedOdds.OLD)
+	if places.is_empty():
+		return {}
+	var s := places[rng.randi_range(0, places.size() - 1)]
+	var lord := DeedOdds.lord_of(s, tick)
+	var answer := DeedOdds.answer_of(s, tick)
+	var wait := 0.0 if s.is_starving() else s.food_seasons() / Y
+	var years := clampi(ceili(wait + DeedOdds.years_for(Deeds.HUNGER_CHANCE, EVEN)) + 2, 6, 30)
+	return _make(HUNGER, "%s|%s|%s" % [s.id, lord.person_id, answer], lord.full_name, 0.0, tick, years,
+		_worth(DeedOdds.of_hunger(s, tick, years, true) * (1.0 if s.is_starving() else 0.8)),
+		"%d年のうちに、飢えた%sで領主の%sが%s" % [years, s.display_name, lord.full_name,
+			"倉を開く" if answer == "open" else "穀を買い占める"],
+		"%s人である。倉が空になるほどの飢えが来るかどうか。この地に干魃を下せば、飢える前に答えを出してしまうこともある"
+			% ("公正か、信心深い" if answer == "open" else "欲の深い"))
+
+
+## A store of more years than this outlasts any famine worth foretelling.
+const STORE_EATEN_IN := 10
+
+
+static func _places(fit: Callable) -> Array[SettlementState]:
+	var out: Array[SettlementState] = []
+	for id: StringName in GameState.world.settlements:
+		if fit.call(GameState.world.settlements[id]):
+			out.append(GameState.world.settlements[id])
+	return out
+
+
+static func place_of(p: Dictionary) -> SettlementState:
+	if not String(p["kind"]) in [HUNT, BUILD, HUNGER]:
+		return null
+	return GameState.world.settlements.get(StringName(String(p["target"]).get_slice("|", 0)))
+
+
 # ----------------------------------------------------------- terms and oaths
 
-## How long the god gives itself: a shorter term pays more, a longer one less.
+## How long the god gives itself. A long term is the likelier and pays less. A short
+## one pays more and is a wager: two fifths of the years are about half the odds, and
+## if it does not come the run of prophecies kept is over, as with an oath
+## (risks_the_run). What a god who touches nothing earns in a century is about the
+## same by all three; tools/oracle_odds.gd --gods measures it.
 enum Term { PLAIN, QUICK, SLOW }
 const TERMS := {
-	Term.QUICK: {"label": "急", "span": 0.6, "pay": 1.6},
+	Term.QUICK: {"label": "急", "span": 0.4, "pay": 1.4},
 	Term.PLAIN: {"label": "常", "span": 1.0, "pay": 1.0},
-	Term.SLOW: {"label": "緩", "span": 1.5, "pay": 0.6},
+	Term.SLOW: {"label": "緩", "span": 1.5, "pay": 0.9},
 }
-## What an oath pays when it is kept, and what share of the reward is staked.
+## What an oath pays when it is kept, and what share of the reward is staked. What
+## it adds is worth its stake where the odds are above the stake's share of it.
 const OATH_PAYS := 2.0
-const OATH_STAKE := 0.4
+const OATH_STAKE := 0.55
 ## A prophecy standing this near already is no wager.
 const TOO_NEAR_TO_SWEAR := 0.8
 
 
-## The terms a prophecy may be given. Where its years come from the subject
-## itself — somebody's age, a quarrel's end — there is only the one; and a term
-## is not offered if the thing foretold is barred for most of it.
+## Kinds with one term only. The years of some come from the subject itself:
+## somebody's age, a quarrel's end, how long a beast is spoken of, how fast the
+## people have been growing. The others come early or not at all, so that fewer
+## years would be no harder.
+const ONE_TERM: Array[String] = [LONGEVITY, QUARREL, HUNT, GROWTH, CREED, REGENT]
+
+
+## The terms a prophecy may be given. One that the dials bring has a single term as
+## well, for they bring it as surely in two fifths of the years. A short term is not
+## offered if what is foretold could not come for most of it.
 static func terms(p: Dictionary, tick: int) -> Array[int]:
-	if String(p["kind"]) in [LONGEVITY, QUARREL]:
+	if String(p["kind"]) in ONE_TERM or String(p["kind"]) in FORCED_BY_DIALS \
+			or String(p["target"]) == String(Incidents.KIND_UPRISING):
 		return [Term.PLAIN]
 	var out: Array[int] = []
 	var quick := float(p["years"]) * float(TERMS[Term.QUICK]["span"])
-	if float(_barred_years(p, tick)) <= quick * 0.5:
+	var wait := float(_barred_years(p, tick))
+	if String(p["kind"]) == DOCTRINE_FADE:
+		var d := Doctrines.get_doctrine(StringName(p["target"]))
+		wait = _years_to_fade(d, tick) if d != null else 0.0
+	if wait <= quick * 0.5:
 		out.append(Term.QUICK)
 	out.append(Term.PLAIN)
 	out.append(Term.SLOW)
@@ -478,7 +722,17 @@ static func _barred_years(p: Dictionary, tick: int) -> int:
 			return _settled_years(tick)
 		INCIDENT:
 			return maxi(0, int(ceil(float(Incidents.open_again(StringName(p["target"])) - tick) / float(Y))))
+		HUNGER:
+			# Not before the store is eaten, if nothing more were ever grown.
+			var s := place_of(p)
+			return 0 if s == null or s.is_starving() else ceili(s.food_seasons() / Y)
 	return 0
+
+
+## Whether failing to come true ends the run: for what was staked on it. One spoken
+## before short terms were a wager says nothing of it, and only its oath counts.
+static func risks_the_run(p: Dictionary) -> bool:
+	return bool(p.get("risks", p.get("sworn", false)))
 
 
 ## An offer as it would be spoken with this term: its years, its words, its pay.
@@ -501,8 +755,6 @@ static func stake_of(p: Dictionary) -> int:
 
 ## Why this future may not be sworn, in the god's own terms, or "" if it may.
 static func not_sworn_because(p: Dictionary, tick: int) -> String:
-	if String(p["kind"]) in HAPPENS_ANYWAY:
-		return "ひとりでに成りやすい未来は誓えない"
 	if String(p["kind"]) in FORCED_BY_DIALS:
 		return "理だけで成せてしまう未来は誓えない"
 	if closeness(p, tick) >= TOO_NEAR_TO_SWEAR:
@@ -515,7 +767,7 @@ static func not_sworn_because(p: Dictionary, tick: int) -> String:
 ## Marks a prophecy whose event has now happened. Events are the only way to
 ## see some outcomes — a faith born and gone between two looks is still born.
 static func notice(p: Dictionary, e: HistoryEvent) -> void:
-	if p["met"] or e.tick < int(p["declared"]):
+	if p["met"] or e.tick < int(p["declared"]) or e.tick > int(p["deadline"]):
 		return
 	match String(p["kind"]):
 		NEW_FAITH:
@@ -569,11 +821,39 @@ static func notice(p: Dictionary, e: HistoryEvent) -> void:
 					and String(e.payload.get("state", "")) == "faded" \
 					and String(e.payload.get("doctrine_id", "")) == String(p["target"]):
 				p["met"] = true
+		HUNT, BUILD, HUNGER:
+			if e.event_type == HistoryEvent.EventType.DEED:
+				p["met"] = _is_the_deed(p, e)
+
+
+## Whether a deed is the one foretold: this beast dead, a work at this place, this
+## lord's answer given there.
+static func _is_the_deed(p: Dictionary, e: HistoryEvent) -> bool:
+	var target := String(p["target"]).split("|")
+	if String(e.payload.get("settlement_id", "")) != target[0]:
+		return false
+	var kind := String(e.payload.get("kind", ""))
+	match String(p["kind"]):
+		HUNT:
+			return kind == "hunt" and String(e.payload.get("outcome", "")) in ["slain", "both"] \
+				and String(e.payload.get("beast", "")) == String(p["target_name"])
+		BUILD:
+			return kind == "build"
+		HUNGER:
+			# Hunger, and not a drought in a town that still eats: what a lord does
+			# under a call on their own place alone may come before it, and is spent.
+			return target.size() == 3 and kind == target[2] and String(e.subject_person_id) == target[1] \
+				and String(e.payload.get("trouble", "")) == "famine"
+	return false
 
 
 ## Whether an event has already settled the matter, one way or the other.
 static func is_decided(p: Dictionary) -> bool:
 	return bool(p["met"]) or bool(p.get("settled", false))
+
+
+## The share of an offered hunt's years the beast has to be spoken of for.
+const RUMOUR_COVERS := 0.75
 
 
 ## Whether an offer still foretells something: it has not happened while it lay on
@@ -600,6 +880,18 @@ static func still_open(p: Dictionary, tick: int) -> bool:
 		CREED, DOCTRINE_FADE:
 			var d := Doctrines.get_doctrine(target)
 			return d != null and Doctrines.living().has(d) and d.adopted_by().is_empty()
+		HUNT:
+			var s := place_of(p)
+			# Or it has lain there so long that the beast will be forgotten first.
+			return s != null and not DeedOdds.beast_of(s, tick).is_empty() \
+				and DeedOdds.rumour_left(s, tick) >= int(p["years"]) * RUMOUR_COVERS
+		BUILD:
+			# The one who would build it is gone, or has built it.
+			var s := place_of(p)
+			return s != null and DeedOdds.builder_of(s, tick) != null
+		HUNGER:
+			var s := place_of(p)
+			return s != null and DeedOdds.answer_of(s, tick) != ""
 	return true
 
 
@@ -660,6 +952,21 @@ static func judge(p: Dictionary, tick: int) -> int:
 			if p["met"]:
 				return Verdict.FULFILLED
 			if bool(p.get("settled", false)):
+				return Verdict.FAILED
+		HUNT:
+			if p["met"]:
+				return Verdict.FULFILLED
+			# Gone without being killed: nobody has heard of it in an age.
+			var s := place_of(p)
+			if s == null or String(Deeds.beast_at(s, tick).get("name", "")) != String(p["target_name"]):
+				return Verdict.FAILED
+		HUNGER:
+			if p["met"]:
+				return Verdict.FULFILLED
+			# Dead, gone from the seat, or known already for having done it elsewhere.
+			var s := place_of(p)
+			var lord := DeedOdds.lord_of(s, tick) if s != null else null
+			if lord == null or lord.person_id != subject_of(p) or DeedOdds.has_answered(lord):
 				return Verdict.FAILED
 		_:
 			if p["met"]:
@@ -768,6 +1075,73 @@ static func progress(p: Dictionary, tick: int) -> String:
 				return ""
 			return "%s・声望%d%%・国是%d国" % [Doctrines.state_label(d.state), int(d.prestige * 100.0),
 				d.adopted_by().size()]
+		HUNT:
+			var s := place_of(p)
+			if s == null or DeedOdds.beast_of(s, tick).is_empty() and Deeds.beast_at(s, tick).is_empty():
+				return "その噂はもう聞かれない"
+			var rumour := "噂はあと%d年" % DeedOdds.rumour_left(s, tick)
+			var hunters := DeedOdds.hunters_of(s, tick).size()
+			if _is_left_alone(s, tick):
+				return "一度は追い払われた魔物で、進んで追う者はまずいない。%s　%s" % ["再びこの地に下せば討ち手が立つ"
+					if hunters > 0 else "討ちに出られる者も、いまはいない", rumour]
+			return "%s　%s　%s" % ["魔物が里に迫っている" if Deeds.are_monsters_about(s, tick)
+				else "魔物が少なく、誰も討ちに出ない",
+				"討ち手になりうる者 %d人" % hunters if hunters > 0 else "討ちに出られる者がいない", rumour]
+		BUILD:
+			var s := place_of(p)
+			if s == null:
+				return ""
+			var lord := DeedOdds.builder_of(s, tick)
+			if lord == null:
+				return "いまの領主は、普請を起こす人ではない"
+			var short: Array[String] = []
+			if not DeedOdds.is_rich(s):
+				short.append("富")
+			if not DeedOdds.has_material(s):
+				short.append("石と材")
+			return "領主の%s（%d歳）　%s" % [lord.full_name, lord.age_years(tick),
+				"元手は揃っている" if short.is_empty() else "足りないもの：%s" % "・".join(short)]
+		HUNGER:
+			var s := place_of(p)
+			var lord := GameState.get_person(subject_of(p))
+			if s == null or lord == null:
+				return ""
+			return "領主の%s（%d歳）　%s" % [lord.full_name, lord.age_years(tick),
+				"町はいま飢えている" if s.is_starving() else ("倉の蓄えはあと%d年" % maxi(1, int(s.years_of_store()))
+				if s.years_of_store() < 100.0 else "町は足りている")]
+	return ""
+
+
+## Whether the beast at a place is one that was called down there and driven off,
+## and no call is on that would send somebody after it again.
+static func _is_left_alone(s: SettlementState, tick: int) -> bool:
+	if Deeds.beast_at(s, tick).is_empty() or not DeedOdds.beast_of(s, tick).is_empty():
+		return false
+	return not GameState.world.active_disasters.any(func(inst: DisasterInstance) -> bool:
+		return inst.definition_id == &"monster_incursion" and inst.target_settlement_id == s.id and inst.is_active(tick))
+
+
+## The same in a word or two, for the kinds that have no number for how near they
+## are and only a line to be shown on; "" for the rest.
+static func glance(p: Dictionary, tick: int) -> String:
+	var s := place_of(p)
+	if s == null:
+		return ""
+	match String(p["kind"]):
+		HUNT:
+			if DeedOdds.hunters_of(s, tick).is_empty():
+				return "討ち手なし"
+			if _is_left_alone(s, tick):
+				return "追う者なし"
+			return "魔物が迫る" if Deeds.are_monsters_about(s, tick) else "魔物は少ない"
+		BUILD:
+			if DeedOdds.builder_of(s, tick) == null:
+				return "建てる者なし"
+			return "元手あり" if DeedOdds.is_rich(s) and DeedOdds.has_material(s) else "元手が足りない"
+		HUNGER:
+			if s.is_starving():
+				return "飢えている"
+			return "蓄え%d年" % maxi(1, int(s.years_of_store())) if s.years_of_store() < 100.0 else "足りている"
 	return ""
 
 
@@ -794,9 +1168,9 @@ static func headline(p: Dictionary) -> String:
 static func stars(p: Dictionary) -> int:
 	# A term changes what it pays, not how bold the thing foretold is.
 	var reward := int(p.get("worth", p["reward"]))
-	if reward <= 45:
+	if reward <= WORTH / 0.4:
 		return 1
-	return 2 if reward <= 80 else 3
+	return 2 if reward <= WORTH / 0.25 else 3
 
 
 ## Where the world stood on the thing a prophecy measures when it was spoken:
@@ -970,16 +1344,27 @@ static func quarrel_odds(p: Dictionary) -> float:
 static func _creed_closeness(d: Doctrine) -> float:
 	if d == null:
 		return -1.0
-	var near := 0.0
-	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
-		if not is_instance_valid(polity.ideology):
-			continue
-		var pull := (Doctrines.closeness(d, polity.ideology) + 0.25 * d.prestige) / Doctrines.ADOPT_CLOSENESS
-		# A state that already has a creed takes up no other.
-		if Doctrines.creed_of(polity) != null:
-			pull = minf(pull, 0.5)
-		near = maxf(near, pull)
+	var near := _creed_pull(d)
+	# A state that already has a creed takes up no other.
+	if near < 0.5:
+		for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+			if is_instance_valid(polity.ideology):
+				near = maxf(near, minf(_pull_on(d, polity), 0.5))
 	return clampf(near, 0.0, CHANCE_REMAINS)
+
+
+## How strongly a doctrine draws the states that have no creed: at 1 one of them
+## might take it up any year.
+static func _creed_pull(d: Doctrine) -> float:
+	var pull := 0.0
+	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		if is_instance_valid(polity.ideology) and Doctrines.creed_of(polity) == null:
+			pull = maxf(pull, _pull_on(d, polity))
+	return pull
+
+
+static func _pull_on(d: Doctrine, polity: Organization) -> float:
+	return (Doctrines.closeness(d, polity.ideology) + 0.25 * d.prestige) / Doctrines.ADOPT_CLOSENESS
 
 
 ## Which dials and calamities reach this prophecy, and which way: see Levers.
@@ -988,10 +1373,20 @@ static func levers(p: Dictionary) -> Array[Dictionary]:
 
 
 ## Whoever a prophecy names, as an id a screen can open: a quarrel's target is
-## the quarrel and the side in it, of which only the house is somebody.
+## the quarrel and the side in it, of which only the house is somebody, and that of
+## a hunger the place, its lord and what they will do.
 static func subject_of(p: Dictionary) -> StringName:
 	var target := String(p["target"])
 	return StringName(target.get_slice("|", 1) if target.contains("|") else target)
+
+
+## The run and the oath apart: what a prophecy pays for itself, what an oath adds
+## to it, and what the run does. The run is a share of the first alone, or a long
+## one would make every oath a good one.
+static func pays(p: Dictionary, run: float) -> Dictionary:
+	var own := float(p["reward"])
+	return {"own": roundi(own), "oath": roundi(own * (OATH_PAYS - 1.0)) if bool(p.get("sworn", false)) else 0,
+		"run": roundi(own * run)}
 
 
 static func years_left(p: Dictionary, tick: int) -> int:
@@ -1000,5 +1395,5 @@ static func years_left(p: Dictionary, tick: int) -> int:
 
 static func population_words(value: float) -> String:
 	if value >= 10000.0:
-		return "%.1f万" % (value / 10000.0)
+		return "%.2f万" % (value / 10000.0)
 	return "%d" % int(value)

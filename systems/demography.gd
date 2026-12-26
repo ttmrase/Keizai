@@ -63,9 +63,9 @@ static func _mortality_modifier(burdens: Dictionary = {}) -> float:
 	mod += world.global_monster_threat_level * 0.5
 	burdens["unrest"] = world.global_unrest * 0.4
 	burdens["monsters"] = world.global_monster_threat_level * 0.5
-	if world.global_harvest_modifier < 0.6:
-		mod += (0.6 - world.global_harvest_modifier) * 1.2
-		burdens["famine"] = (0.6 - world.global_harvest_modifier) * 1.2
+	if world.global_harvest_modifier < SimConfig.FAMINE_REACHES_THE_GREAT:
+		mod += (SimConfig.FAMINE_REACHES_THE_GREAT - world.global_harvest_modifier) * 1.2
+		burdens["famine"] = (SimConfig.FAMINE_REACHES_THE_GREAT - world.global_harvest_modifier) * 1.2
 	for inst in world.active_disasters:
 		# A plague called down on one place takes the people there, who are
 		# numbers. It does not reach for the named: that would be a way to aim at
