@@ -15,6 +15,7 @@ func run() -> void:
 	_check_titles(chapters)
 	_check_moments(chapters)
 	_check_what_is_told(chapters)
+	_check_the_greats_of_their_year()
 	_check_land(chapters)
 	_check_deeds(chapters)
 	check_eq(_state(), before, "reading the book should change nothing in the world")
@@ -23,6 +24,8 @@ func run() -> void:
 	_check_a_rupture_names_its_age()
 	_check_a_state_called_as_it_was()
 	_check_a_deed_names_a_quiet_age()
+	_check_a_truce_before_it_is_broken()
+	_check_whose_first_crown()
 	_check_counting()
 	_check_a_quiet_age()
 	_check_an_old_record()
@@ -193,6 +196,9 @@ func _check_what_is_told(chapters: Array[Dictionary]) -> void:
 			var head := EraTale._first_of(StringName((e.payload["war"] as Dictionary).get("side_b", "")))
 			if not head.is_empty() and int(e.payload["war"].get("start", e.tick)) <= int(head["start"]):
 				check(text.contains(GameState.get_person(head["person"]).given_name), "and who was first to head the half that broke away")
+			for end: HistoryEvent in EraBook.noted()[c["index"]]["peace_made"]:
+				if String(end.payload["war_id"]) == String(e.event_id):
+					check((c["told"] as Dictionary).has(end.event_id), "a war told to its end is not listed again after the chapter")
 		for e: HistoryEvent in EraBook.noted()[c["index"]]["refounded"]:
 			var heir := GameState.get_organization(e.subject_org_id)
 			check(text.contains(heir.display_name), "and what came of it: %s" % heir.display_name)
@@ -203,6 +209,32 @@ func _check_what_is_told(chapters: Array[Dictionary]) -> void:
 
 
 	_check_who_is_met(chapters)
+
+
+## Somebody called great is said to have died the year they did, and not to have died
+## at all if they had not.
+func _check_the_greats_of_their_year() -> void:
+	var great := HistoryEvent.new()
+	great.event_type = HistoryEvent.EventType.GREATNESS
+	great.payload = {"title": "ためしの君"}
+	var tried := 0
+	for p: NotableIndividual in GameState.people.values():
+		# Late in a year, so that the judgement falls in the next.
+		if p.death_tick < 400 or p.death_tick % SimConfig.TICKS_PER_YEAR != SimConfig.TICKS_PER_YEAR - 1 or tried >= 5:
+			continue
+		tried += 1
+		great.subject_person_id = p.person_id
+		var index := int(p.death_tick / EraBook.CHAPTER_TICKS)
+		great.tick = p.death_tick + 2
+		var said := EraTale._great(EraTale._voice(index, EraBook.noted()[index], true), great)
+		check(said.begins_with("%sに没した" % ChronicleText.year(p.death_tick)), "the year of the death: %s" % said)
+		great.tick = p.death_tick - 8
+		said = EraTale._great(EraTale._voice(index, EraBook.noted()[index], true), great)
+		check(said.begins_with("%s、" % ChronicleText.year(great.tick)) and not said.contains("没"), "called so alive: %s" % said)
+		great.tick = p.death_tick + 40
+		said = EraTale._great(EraTale._voice(index, EraBook.noted()[index], true), great)
+		check(said.begins_with("没後10年を経た%s" % ChronicleText.year(great.tick)), "or long afterwards: %s" % said)
+	check_eq(tried, 5, "there are dead enough to try it on")
 
 
 ## Nobody is thrown out of a seat the reader never saw them take, and the count of
@@ -299,7 +331,8 @@ func _check_a_deed_names_a_quiet_age() -> void:
 	SimTestHarness.advance(60 * SimConfig.TICKS_PER_YEAR)
 	var town: SettlementState = GameState.world.settlements.values()[0]
 	var lord := GameState.get_current_leader(town.ruling_house_id)
-	for quiet: bool in [true, false]:
+	for told_of: String in ["quiet", "fall", "after a tower"]:
+		var quiet := told_of != "fall"
 		WorldMemory.forget()
 		var age := EraBook._nothing_noted()
 		SimClock.current_tick = 2 * EraBook.CHAPTER_TICKS
@@ -327,14 +360,31 @@ func _check_a_deed_names_a_quiet_age() -> void:
 			fall.description = "民が立ち上がった。"
 			HistoryLog._by_id[fall.event_id] = fall
 			age["incident"].append(fall)
-		EraBook._titles[0] = ["ためしの長き治世", "peace", true, &""]
+		EraBook._titles[0] = ["ためしの長き治世", "peace", true, &""] if told_of != "after a tower" \
+			else ["ためしの塔の建った頃", "bounty", true, e.event_id]
+		# With nobody long on the throne in it, and a new faith besides.
+		EraBook._reigns = EraBook.reigns().filter(func(r: Dictionary) -> bool: return int(r["start"]) == 0)
+		EraBook._reigns[0]["end"] = 1
+		var faith := HistoryEvent.new()
+		faith.event_id = &"evt_faith"
+		faith.event_type = HistoryEvent.EventType.SCHISM
+		faith.tick = e.tick + 8
+		faith.subject_org_id = GameState.organizations_of_kind(Organization.OrgKind.RELIGION)[0].org_id
+		faith.payload = {"schism_kind": "revelation"}
+		faith.description = "教えが分かれた。"
+		HistoryLog._by_id[faith.event_id] = faith
+		age["faith"].append(faith)
 		var offers := EraBook._offers(1)
 		check(offers.any(func(o: Array) -> bool: return o[1] == "ためし橋の架かった頃"), "what was built is offered: %s" % [offers])
 		check_eq(EraBook.title_of(1) == "ためしの一揆の時代", not quiet, "a rising names its age before a bridge does: %s" % EraBook.title_of(1))
+		if told_of != "fall":
+			check_eq(EraBook.title_of(1) == "ためし橋の架かった頃", told_of == "quiet",
+				"a bridge names an age, but not the one after a tower's: %s" % EraBook.title_of(1))
 		var text := "".join(EraBook.chapter(1)["lines"])
 		check(text.contains("ためし橋") and text.contains(lord.given_name), "and either way it is told of: %s" % text)
 		HistoryLog._by_id.erase(&"evt_try")
 		HistoryLog._by_id.erase(&"evt_fall")
+		HistoryLog._by_id.erase(&"evt_faith")
 	WorldMemory.forget()
 
 
@@ -419,6 +469,77 @@ func _check_a_state_called_as_it_was() -> void:
 	check_eq(EraBook.state_name(state, tick + 1), state.display_name, "and its new one after")
 	var told := "".join(EraBook.chapter(2)["lines"])
 	check_eq(told.count("以後、この国は%sと呼ばれる。" % state.display_name), 1, "and that is said once: %s" % told)
+
+
+## An age that opens with a truce being broken tells first of the truce, and of nobody
+## else's war; and no body is known by what the chapter has yet to tell of it.
+func _check_a_truce_before_it_is_broken() -> void:
+	SimTestHarness.fresh_world(5)
+	EraBook.read_on()
+	var wars: Dictionary = Timeline.facts()["wars"]
+	var stories: Array[Dictionary] = []
+	for entry: Array in [["evt_again", 90, 100.0, "a", "b", ""], ["evt_truce", 40, 80.0, "b", "a", "evt_first"],
+			["evt_other", 50, 80.0, "a", "c", "evt_third"], ["evt_last", 95, 80.0, "a", "b", "evt_fourth"]]:
+		var e := HistoryEvent.new()
+		e.event_id = StringName(entry[0])
+		e.tick = entry[1]
+		e.event_type = HistoryEvent.EventType.CONFLICT_RESOLVED if entry[5] != "" else HistoryEvent.EventType.CONFLICT_DECLARED
+		e.payload = {"war_id": entry[5]} if entry[5] != "" else {"war": {}}
+		HistoryLog._by_id[e.event_id] = e
+		wars[entry[5] if entry[5] != "" else entry[0]] = {"start": 0, "end": e.tick, "a": StringName(entry[3]), "b": StringName(entry[4]), "outcome": ""}
+		EraTale._offer(stories, EraTale.DEEDS, e.tick, entry[2], Callable(), [e] as Array[HistoryEvent])
+	EraTale._open_with(stories)
+	check_eq(stories.map(func(s: Dictionary) -> int: return s["part"]),
+		[EraTale.OPENING, EraTale.OPENING, EraTale.DEEDS, EraTale.DEEDS], "the truce comes with its breaking, and nothing else does")
+	var guild := GameState.organizations_of_kind(Organization.OrgKind.FACTION)[0]
+	var fall := HistoryEvent.new()
+	fall.event_id = &"evt_fall"
+	fall.event_type = HistoryEvent.EventType.CONFLICT_DECLARED
+	fall.tick = 20
+	fall.payload = {"claimant_org_id": String(guild.org_id), "war": {}}
+	EraBook._noted[0]["war"].append(fall)
+	var v := EraTale._voice(0, EraBook._noted[0], true)
+	check_eq(EraTale._toppled_before(v, guild.org_id, 60), "", "not known by what is still to be told")
+	v.broken[fall.event_id] = true
+	check(EraTale._toppled_before(v, guild.org_id, 60) != "", "but by what has been")
+	EraBook._noted.append(EraBook._nothing_noted())
+	check(EraTale._toppled_before(EraTale._voice(1, {}, true), guild.org_id, 260) != "", "in this chapter or an earlier one")
+	for id: StringName in [&"evt_again", &"evt_truce", &"evt_other", &"evt_last"]:
+		HistoryLog._by_id.erase(id)
+	WorldMemory.forget()
+
+
+## A house whose member already had the seat, having married into it while they ruled,
+## does not give the country its head for the first time.
+func _check_whose_first_crown() -> void:
+	for joined: bool in [false, true]:
+		SimTestHarness.fresh_world(5)
+		SimTestHarness.advance(60 * SimConfig.TICKS_PER_YEAR)
+		var state := GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)[0]
+		var ruler := GameState.get_current_leader(state.org_id)
+		var ended := EraBook.reigns().map(func(r: Dictionary) -> StringName: return GameState.get_person(r["person"]).house_org_id)
+		var heir: NotableIndividual = null
+		for p in GameState.living_people():
+			if heir == null and p.house_org_id != &"" and not ended.has(p.house_org_id) 					and EraBook.years_on_top(p.house_org_id, SimClock.current_tick) == 0:
+				heir = p
+		var house := GameState.get_organization(heir.house_org_id)
+		if joined:
+			HouseNaming.adopt_into_house(ruler, house.org_id)
+			HistoryLog.emit_event(HistoryEvent.EventType.POWER_TRANSFER, SimClock.current_tick, "引き取られた。",
+				{"shelter": true, "person_fate": "taken_in"}, house.org_id, ruler.person_id)
+		SimClock.current_tick += 1
+		HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "国の長が替わった。",
+			{"previous_leader_id": String(ruler.person_id), "house": String(house.org_id)}, state.org_id, heir.person_id)
+		var reign: Dictionary = EraBook.reigns()[-1]
+		check_eq(reign["person"], heir.person_id, "somebody new has the seat")
+		check_eq(EraTale._first_crown(reign), not joined, "whether %s ever had it" % house.short_name())
+		var index := EraBook.current_index()
+		var said := EraTale._say_one_reign(EraTale._voice(index, EraBook.noted()[index], true), reign, "")
+		if joined:
+			check(not said.contains("移った") and not said.contains("初めて"), "it is not said to have passed to them: %s" % said)
+			check(said.contains("同じ家の者") or said.contains("先代の"), "but what the two were to each other: %s" % said)
+		else:
+			check(said.contains("初めて") or said.contains("先代の"), "but a first time is said to be one: %s" % said)
 
 
 ## つ counts to nine.

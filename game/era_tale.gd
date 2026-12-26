@@ -49,6 +49,7 @@ class Voice:
 	var named_after: StringName = &""
 	var known := {}           # who and what has been named, by id
 	var risen := {}           # the bodies whose rise has been told
+	var broken := {}          # the falls and splits told, by event id
 	var given := {}           # given name -> who bears it here
 	var year := -1            # the last year written
 	var at := 0               # the season being told of: states go by the name they had then
@@ -131,6 +132,30 @@ static func _open_with(stories: Array[Dictionary]) -> void:
 		if story.has("reigns") and int(story["tick"]) <= int(largest["tick"]) \
 				or story["part"] == DEEDS and story["tick"] == largest["tick"] and float(story["weight"]) >= 80.0:
 			story["part"] = OPENING
+	# A truce broken there was made first: whatever passed between the same two states
+	# before it in this age comes with it.
+	for later in stories:
+		var sides := _sides_of(later) if later["part"] == OPENING else []
+		if sides.is_empty():
+			continue
+		for story in stories:
+			if story["part"] == DEEDS and int(story["tick"]) < int(later["tick"]) and _sides_of(story) == sides:
+				story["part"] = OPENING
+
+
+## The two states a story of a war, or of a country come apart, is about, or [].
+static func _sides_of(story: Dictionary) -> Array:
+	var e := HistoryLog.find_event(story["about"][0]) if not (story["about"] as Array).is_empty() else null
+	if e == null:
+		return []
+	var out: Array[String] = []
+	var war: Dictionary = Timeline.facts()["wars"].get(String(e.payload.get("war_id", e.event_id)), {})
+	if not war.is_empty():
+		out = [String(war["a"]), String(war["b"])]
+	elif e.event_type == HistoryEvent.EventType.SCHISM and EraBook._sort_of(e) == "seceded":
+		out = [String((e.payload.get("organization", {}) as Dictionary).get("parent_org_id", "")), String(e.subject_org_id)]
+	out.sort()
+	return out
 
 
 static func _voice(index: int, age: Dictionary, complete: bool) -> Voice:
@@ -191,7 +216,7 @@ static func _stories(v: Voice) -> Array[Dictionary]:
 	for e: HistoryEvent in v.age["refounded"]:
 		_offer(out, DEEDS, e.tick, 95, _refounding.bind(e), [e], _first_rulers(v, [String(e.subject_org_id)]))
 	for e: HistoryEvent in v.age["war"]:
-		_offer(out, DEEDS, e.tick, 100, _war.bind(e), [e], _first_rulers(v, [String(e.payload["war"].get("side_b", ""))]))
+		_offer(out, DEEDS, e.tick, 100, _war.bind(e), _with_its_end(v, e), _first_rulers(v, [String(e.payload["war"].get("side_b", ""))]))
 	for e: HistoryEvent in v.age["peace_made"]:
 		if not _began_here(v, e):
 			_offer(out, DEEDS, e.tick, 80, _war_ends.bind(e), [e])
@@ -243,6 +268,15 @@ static func _first_of(state: StringName) -> Dictionary:
 static func _began_here(v: Voice, e: HistoryEvent) -> bool:
 	return (v.age["war"] as Array).any(func(w: HistoryEvent) -> bool:
 		return String(w.event_id) == String(e.payload.get("war_id", "")))
+
+
+## A war and, if it was over within the chapter, the end of it, which is told with it.
+static func _with_its_end(v: Voice, e: HistoryEvent) -> Array[HistoryEvent]:
+	var out: Array[HistoryEvent] = [e]
+	for ended: HistoryEvent in v.age["peace_made"]:
+		if String(ended.payload.get("war_id", "")) == String(e.event_id):
+			out.append(ended)
+	return out
 
 
 ## A rising or a capital taken that brought a state down the same season.
@@ -508,7 +542,7 @@ static func _challenger(v: Voice, org_id: StringName, ground: String, tick: int)
 	var name := _org(v, org_id)
 	if not fresh or born == null or born.event_type != HistoryEvent.EventType.SCHISM or born.tick <= 0:
 		return "%sは、%s" % [name, grown]
-	var again := _toppled_before(org_id, tick)
+	var again := _toppled_before(v, org_id, tick)
 	if again != "":
 		return "%s%sは、ふたたび%s" % [again, name, grown.trim_prefix("いつしか")]
 	var reason := String(born.payload.get("reason", "")).get_slice("、", 0)
@@ -519,13 +553,15 @@ static func _challenger(v: Voice, org_id: StringName, ground: String, tick: int)
 		else ("%sをくぐって" % reason if reason != "" else ""), _year(v, born.tick), name, grown]
 
 
-## 「215年に尚武の軍事評議制を倒した」, for a body that has done it before.
-static func _toppled_before(org_id: StringName, tick: int) -> String:
+## 「215年に尚武の軍事評議制を倒した」, for a body that has done it before; not by what
+## this chapter has still to tell.
+static func _toppled_before(v: Voice, org_id: StringName, tick: int) -> String:
 	var out := ""
 	for i in int(tick / EraBook.CHAPTER_TICKS) + 1:
 		for sort: String in ["war", "refounded"]:
 			for e: HistoryEvent in EraBook._noted[i][sort]:
-				if e.tick < tick and StringName(e.payload.get("claimant_org_id", "")) == org_id:
+				if e.tick < tick and StringName(e.payload.get("claimant_org_id", "")) == org_id \
+						and (e.tick < v.from or v.broken.has(e.event_id)):
 					var old := e.subject_org_id if sort == "war" \
 						else StringName((e.payload.get("organization", {}) as Dictionary).get("parent_org_id", ""))
 					out = "%sに%s%s" % [ChronicleText.year(e.tick), _brief_name(old, e.tick), "から国の半ばを奪った" if sort == "war" else "を倒した"]
@@ -549,10 +585,12 @@ static func _refounding(v: Voice, e: HistoryEvent) -> String:
 		if rupture.tick == e.tick and String(rupture.payload.get("incident_kind", "")) in ["uprising", "capital_seizure"]:
 			trigger = rupture
 	var before := _challenger(v, claimant, ground, e.tick)
+	v.broken[e.event_id] = true
 	var words := {"body": _org(v, claimant) if GameState.get_organization(claimant) != null else "力を得た者たち", "lead": _leader_of(v, e), "old": _org(v, old.org_id) if old != null else "国",
 		"n": _years(old.founding_tick, e.tick) if old != null else 0, "called": _called(e),
 		"new": _org(v, e.subject_org_id)}
-	words["band"] = words["lead"] + "一団" if words["lead"] != "" else words["body"]
+	# Not named the sentence before, because the chapter has met it already: named here.
+	words["band"] = words["lead"] + "一団" if words["lead"] != "" and before != "" else words["lead"] + words["body"]
 	words["eve"] = _before_the_fall(v, e.tick) if ground in ["民衆", "武力"] else ""
 	words["year"] = _year(v, e.tick)
 	if trigger != null and String(trigger.payload.get("incident_kind", "")) == "uprising":
@@ -656,7 +694,19 @@ static func _first_crown(reign: Dictionary) -> bool:
 			return true
 		if other["house"] == reign["house"]:
 			return false
+		# Only somebody who ended there is followed through every match to see when.
+		var ruler := GameState.get_person(other["person"])
+		if ruler != null and ruler.house_org_id == reign["house"] and _house_at_end(other) == reign["house"]:
+			return false
 	return true
+
+
+## The house whoever ruled was of when the reign ended: they may have married into
+## another since it began. &"" while it lasts.
+static func _house_at_end(reign: Dictionary) -> StringName:
+	var tenure := _tenure(reign)
+	var ended := HistoryLog.find_event(tenure.end_event_id) if tenure != null and tenure.end_tick >= 0 else null
+	return Biography._house_before(GameState.get_person(reign["person"]), ended) if ended != null else &""
 
 
 static func _war(v: Voice, e: HistoryEvent) -> String:
@@ -664,6 +714,7 @@ static func _war(v: Voice, e: HistoryEvent) -> String:
 	var a := StringName(war.get("side_a", ""))
 	var b := StringName(war.get("side_b", ""))
 	var out := ""
+	v.broken[e.event_id] = true
 	if String(war.get("cause", "")) == "renewal":
 		out = "%s、休戦は破れ、%sと%sはふたたび戦になった%s。" % [_year(v, e.tick), _org(v, a), _org(v, b), _called(e)]
 	else:
@@ -889,6 +940,9 @@ static func _say_one_reign(v: Voice, reign: Dictionary, state: String) -> String
 			"{year}、{prev}が{n}年の治世を終え、{tie}の{who}が跡を継いだ。"], e)
 	elif before["house"] == reign["house"]:
 		shape = "{year}、{n}年務めた{prev}の跡を、同じ家の{who}が継いだ。"
+	elif _house_at_end(before) == reign["house"]:
+		shape = "{year}、{n}年国を率いた{prev}に代わり、{who}が{title}に立った。" \
+			+ ("先代の{tie}に当たる。" if tie != "" else "先代も、このころには同じ家の者となっていた。")
 	else:
 		shape = _pick(["{prev}の{n}年の治世が終わると、{year}、{title}の座は{who}に移った。",
 			"{year}、{n}年国を率いた{prev}に代わり、{who}が{title}に立った。"], e)
@@ -1431,10 +1485,17 @@ static func _great(v: Voice, e: HistoryEvent) -> String:
 	var person := GameState.get_person(e.subject_person_id)
 	if person == null:
 		return ""
-	var after := _years(person.death_tick, e.tick) if person.death_tick >= 0 else 0
-	var words := {"year": _year(v, e.tick), "who": _who(v, person, Biography._house_before(person, e)), "title": e.payload.get("title", ""), "n": after}
-	if after < 2:
+	var words := {"who": _who(v, person, Biography._house_before(person, e)), "title": e.payload.get("title", "")}
+	# Some are called great while they live; and whoever died is judged seasons later,
+	# often in another year.
+	if person.death_tick < 0 or person.death_tick > e.tick:
+		words["year"] = _year(v, e.tick)
+		return "{year}、{who}は「{title}」と称えられた。".format(words)
+	words["n"] = _years(person.death_tick, e.tick)
+	if int(words["n"]) < 2:
+		words["year"] = _year(v, person.death_tick)
 		return "{year}に没した{who}は、「{title}」と称えられた。".format(words)
+	v.year = ChronicleText.year_of(e.tick)
 	words["year"] = ChronicleText.year(e.tick)
 	return "没後{n}年を経た{year}、{who}は「{title}」として歴史に名を刻んだ。".format(words)
 

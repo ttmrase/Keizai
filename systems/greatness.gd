@@ -660,7 +660,7 @@ static func _judge_thinkers(tick: int) -> void:
 			# Counted last and only here: it walks the whole tree of thought.
 			var heirs := Doctrines.descendants_count(d.doctrine_id)
 			if heirs >= THOUGHT_DESCENDANTS:
-				why = "その教えは国是となり、そこから%dの思想が生まれた" % heirs
+				why = "その教えは国是となり、そこから%sの思想が生まれた" % ("%dつ" % heirs if heirs <= 9 else str(heirs))
 		if why == "":
 			continue
 		_recognise(founder, "thought", "%sの祖" % d.name,

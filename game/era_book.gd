@@ -450,6 +450,13 @@ static func _named(index: int) -> Array:
 		for offer: Array in offers:
 			if offer[2] == "peace":
 				offer[0] = float(offer[0]) - minf(16.0, sat * 4.0)
+		# Nor does it to call one more after a bridge.
+		var after_deeds := 0
+		for i in index:
+			after_deeds += 1 if _is_a_deed(_titles[i]) else 0
+		for offer: Array in offers:
+			if _is_a_deed(offer):
+				offer[0] = float(offer[0]) - minf(16.0, after_deeds * 4.0)
 	offers.sort_custom(func(a: Array, b: Array) -> bool:
 		return a[0] > b[0] if a[0] != b[0] else String(a[1]) < String(b[1]))
 	var used := {}
@@ -465,6 +472,7 @@ static func _named(index: int) -> Array:
 		offers[0][3] if offers[0].size() > 3 else &""]
 
 
+## Of an offer, or of what a chapter was called in the end: both keep the event last.
 static func _is_a_deed(offer: Array) -> bool:
 	var e := HistoryLog.find_event(offer[3]) if offer.size() > 3 else null
 	return e != null and e.event_type == HistoryEvent.EventType.DEED
@@ -472,7 +480,7 @@ static func _is_a_deed(offer: Array) -> bool:
 
 ## The words a title is made with, whoever it names.
 static func _shape_of(title: String) -> String:
-	for words: String in ["の討たれた頃", "の架かった頃", "の築かれた頃", "の建った頃", "治世", "の世", "の乱の時代", "排斥事件の時代", "暗殺事件の時代", "の終わり", "の芽吹き", "の興り"]:
+	for words: String in ["た頃", "治世", "の世", "の乱の時代", "排斥事件の時代", "暗殺事件の時代", "の終わり", "の芽吹き", "の興り"]:
 		if title.ends_with(words):
 			return words
 	return title

@@ -53,6 +53,8 @@ static var SECTIONS: Array[Callable] = [
 const WORK_USEC := 4500
 ## The most lines of prophecies and of calamities the ledger spells out.
 const LEDGER_LINES := 24
+## What being called great once is worth among those who could have a life in the book.
+const GREAT := 40
 ## Lives weighed in one turn of work.
 const LOOK_AT := 4
 ## How far in a branch of a tree of houses is set.
@@ -290,7 +292,7 @@ static func _places(world: WorldState) -> String:
 	var names: Array[String] = []
 	for id: StringName in world.settlements:
 		names.append((world.settlements[id] as SettlementState).display_name)
-	return "%sなど%dの地" % ["・".join(names.slice(0, 3)), names.size()] if names.size() > 3 else "・".join(names)
+	return "%sなど%sの地" % ["・".join(names.slice(0, 3)), EraTale.many(names.size())] if names.size() > 3 else "・".join(names)
 
 
 static func _colophon(_world_: WorldState) -> Dictionary:
@@ -331,8 +333,8 @@ static func _chapter(index: int) -> Array:
 
 # ==================================================================== 列伝
 
-## The greats, and with the room that is left those the world gave a name to: the
-## heads of states first. Nobody is called what somebody before them was.
+## The greats, every one, and with the room that is left those the world gave a name
+## to: the heads of states first. Nobody is called what somebody before them was.
 static func _lives(_world_: WorldState) -> Dictionary:
 	# The greats first: many of them never headed anything.
 	var found := {}
@@ -355,7 +357,7 @@ static func _worth(p: NotableIndividual) -> int:
 	var out := 0
 	for great: Dictionary in GameState.greats:
 		if StringName(great["person_id"]) == p.person_id:
-			out += 40
+			out += GREAT
 	if Biography.epithet_word(p.person_id) != "":
 		out += 10
 		if Retainers.has_ruled(p):
@@ -372,9 +374,9 @@ static func _chosen_lives(found: Dictionary) -> Array:
 	var chosen: Array[StringName] = []
 	for id: StringName in ids:
 		var word := Biography.epithet_word(id)
-		if chosen.size() >= room:
+		if found[id] < GREAT and chosen.size() >= room:
 			break
-		if found[id] < 40 and called.has(word):
+		if found[id] < GREAT and called.has(word):
 			continue
 		called[word] = true
 		chosen.append(id)
@@ -393,7 +395,7 @@ static func _life(id: StringName) -> Array:
 			titles.append("「%s」" % great["title"])
 	if titles.is_empty():
 		titles.append(Biography.epithet_of(id))
-	var life := Biography.life_of(id)
+	var life := _named_as_ruler(p) + Biography.life_of(id)
 	for great in Greatness.entries_of(id):
 		# The life of somebody who held neither seat nor office does not come to it.
 		if not life.contains(great["text"]):
@@ -401,6 +403,16 @@ static func _life(id: StringName) -> Array:
 		life = life.replace(great["text"], _as_it_turned_out(great))
 	return [{"head": "%s　%s　%s〜%s" % [p.full_name, "".join(titles), ChronicleText.year(p.birth_tick),
 		ChronicleText.year(p.death_tick) if p.death_tick >= 0 else "いま"]}, life]
+
+
+## The name somebody came to the head of a state under, where it is not the one they
+## ended with: the chapters and the roll of reigns call them by it.
+static func _named_as_ruler(p: NotableIndividual) -> String:
+	for reign in EraBook.reigns():
+		if reign["person"] == p.person_id:
+			var name := EraTale._styled(p, reign["house"])
+			return "国の長の座に就いたときの名は、%sである。" % name if name != p.full_name else ""
+	return ""
 
 
 ## What a great is remembered for was written down when they were recognised, of a
@@ -583,17 +595,18 @@ static func _doctrines(_world_: WorldState) -> Dictionary:
 
 static func _doctrine(d: Doctrine) -> String:
 	var parent := Doctrines.get_doctrine(d.parent_id)
-	var founder := d.founder()
 	var work := String((d.thinkers[0] as Dictionary).get("work", "")) if not d.thinkers.is_empty() else ""
 	var out := "%s　%s\n%sが%s説いた。" % [d.name, ChronicleText.year(d.born_tick),
-		founder.full_name if founder != null else "名の伝わらぬ者", "%sで" % work if work != "" else ""]
+		_founder_name(d), "%sで" % work if work != "" else ""]
 	if parent != null:
 		out += ("%sに抗して生まれた教えである。" if d.derivation == "reaction" else "%sの流れを汲む。") % parent.name
 	var held: Array[String] = []
 	for a: Dictionary in d.adoptions:
 		var polity := GameState.get_organization(StringName(a.get("polity", "")))
 		if polity != null:
-			held.append("%s（%d〜%s）" % [EraBook.state_name(polity, int(a.get("start", 0))), ChronicleText.year_of(int(a.get("start", 0))),
+			# One that still holds it goes by the name it has now.
+			var name := EraBook.state_name(polity, int(a.get("start", 0))) if int(a.get("end", -1)) >= 0 else polity.display_name
+			held.append("%s（%d〜%s）" % [name, ChronicleText.year_of(int(a.get("start", 0))),
 				ChronicleText.year(int(a["end"])) if int(a.get("end", -1)) >= 0 else "いま"])
 	if not held.is_empty():
 		out += "国是としたのは%s。" % "、".join(held)
@@ -603,6 +616,17 @@ static func _doctrine(d: Doctrine) -> String:
 		"underground":
 			out += "いまは人目を忍んで語られている。"
 	return out
+
+
+## Whoever first taught it, by the name they had then, as the chapter that tells of it
+## has them, and the one they ended with if that was another.
+static func _founder_name(d: Doctrine) -> String:
+	var founder := d.founder()
+	if founder == null:
+		return "名の伝わらぬ者"
+	var born := HistoryLog.find_event(d.origin_event_id)
+	var then := EraTale._styled(founder, Biography._house_before(founder, born)) if born != null else founder.full_name
+	return then if then == founder.full_name else "%s（のちの%s）" % [then, founder.full_name]
 
 
 # ==================================================================== 因縁

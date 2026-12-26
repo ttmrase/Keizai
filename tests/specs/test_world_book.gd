@@ -13,6 +13,7 @@ func run() -> void:
 	_check_the_text(book)
 	_check_the_houses(book)
 	_check_the_reigns(book)
+	_check_one_name_for_one_thing(book)
 	_check_frames(book)
 	check_eq(_state(), before, "writing the book should change nothing in the world")
 	_check_a_section_of_ones_own()
@@ -133,13 +134,8 @@ func _check_a_section_of_ones_own() -> void:
 ## Whoever the world calls great is in it, headed anything or not, and what they are
 ## remembered for is told as it turned out.
 func _check_the_lives() -> void:
-	# A young world that has not yet called more people great than the book has room
-	# for: which seed that is moves whenever the rules do.
-	for world_seed: int in range(41, 51):
-		SimTestHarness.fresh_world(world_seed)
-		SimTestHarness.advance(140 * SimConfig.TICKS_PER_YEAR)
-		if GameState.greats.size() <= 3:
-			break
+	SimTestHarness.fresh_world(41)
+	SimTestHarness.advance(140 * SimConfig.TICKS_PER_YEAR)
 	var plain := GameState.people.values().filter(func(p: NotableIndividual) -> bool:
 		return p.role_history.is_empty() and not p.is_alive() and not Greatness.is_great(p.person_id))
 	var state := GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)[0]
@@ -147,10 +143,14 @@ func _check_the_lives() -> void:
 	HistoryLog.emit_event(HistoryEvent.EventType.GREATNESS, SimClock.current_tick, "史に名を刻んだ。",
 		{"field": "rule", "title": "ためしの父", "text": "国を開き、その国は120年を経てなお続いている。",
 			"basis": [String(state.origin_event_id)]}, who.house_org_id, who.person_id)
+	# And more of them than there is room for those who only have a name.
+	for i in range(1, 9):
+		HistoryLog.emit_event(HistoryEvent.EventType.GREATNESS, SimClock.current_tick, "史に名を刻んだ。",
+			{"field": "arms", "title": "ためしの%d" % i, "text": "戦に勝った。", "basis": []}, plain[i].house_org_id, plain[i].person_id)
 	SimTestHarness.advance(10 * SimConfig.TICKS_PER_YEAR)
 	var text := WorldBook.compile().to_text()
 	text = text.substr(text.find("■ 列伝"), text.find("■ 諸家") - text.find("■ 列伝"))
-	check(GameState.greats.size() <= 4, "there is room for all of them (%d)" % GameState.greats.size())
+	check(GameState.greats.size() >= 9, "every one of them (%d)" % GameState.greats.size())
 	for great: Dictionary in GameState.greats:
 		check(text.contains("◆ %s　" % GameState.get_person(StringName(great["person_id"])).full_name),
 			"%s has a life in it" % great["title"])
@@ -159,6 +159,37 @@ func _check_the_lives() -> void:
 	check(not text.contains("なお続いている"), "nothing is said to be so still that was only so then")
 	check(text.contains("年を経たいまも続いている") if whose.is_active()
 		else text.contains("なお続き、%sに倒れた" % ChronicleText.year(whose.dissolved_tick)), "but how it turned out: %s" % text)
+
+
+## Whoever taught or ruled goes by the name they had then, as in the chapters, and is
+## said to be the one who ended with another; a state that still holds a creed goes
+## by the name it has now.
+func _check_one_name_for_one_thing(book: WorldBook) -> void:
+	var titles := _titles(book)
+	var thought := WorldBook.text_of(book.sections[titles.find("思想の系譜")])
+	var others := 0
+	for d in Doctrines.all():
+		var founder := d.founder()
+		var born := HistoryLog.find_event(d.origin_event_id)
+		if founder == null or born == null:
+			continue
+		var then := EraTale._styled(founder, Biography._house_before(founder, born))
+		var said := WorldBook._doctrine(d)
+		check(thought.contains(said), "%s is in it" % d.name)
+		check(said.contains(then) and said.contains(founder.full_name), "by the name of the day and the last: %s" % said)
+		check_eq(said.contains("のちの"), then != founder.full_name, "and two only where there were two: %s" % said)
+		others += 1 if then != founder.full_name else 0
+		for a: Dictionary in d.adoptions:
+			if int(a.get("end", -1)) < 0:
+				check(said.contains("%s（%d〜いま）" % [GameState.get_organization(StringName(a["polity"])).display_name,
+					ChronicleText.year_of(int(a["start"]))]), "a state is called what it is called now: %s" % said)
+	for reign in EraBook.reigns():
+		var p := GameState.get_person(reign["person"])
+		var crowned := EraTale._styled(p, reign["house"])
+		others += 1 if crowned != p.full_name else 0
+		check(crowned == p.full_name or WorldBook._named_as_ruler(p) != "", "%s is known by the name they ruled under" % p.full_name)
+	print("    %d went by another name later" % others)
+	check(WorldBook._title_words(GameState.world)[0].contains("など%sの地" % EraTale.many(GameState.world.settlements.size())), "places are counted")
 
 
 ## A house that gave the country its head is in the lineages though it never held
