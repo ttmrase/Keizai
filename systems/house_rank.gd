@@ -455,7 +455,8 @@ static func _deed_ground(house: Organization, tick: int) -> Dictionary:
 	var total := 0.0
 	var best := {}
 	for merit: Dictionary in house.merits:
-		if not merit.has("deed"):
+		# What was done under a call on one place is a tale and no ground (see Deeds).
+		if not merit.has("deed") or bool(merit.get("called", false)):
 			continue
 		var years := float(tick - int(merit["tick"])) / SimConfig.TICKS_PER_YEAR
 		var key := String(merit["result"]) if merit["deed"] == "hunt" else String(merit["deed"])

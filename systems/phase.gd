@@ -13,6 +13,10 @@ extends RefCounted
 ## Ids are the same in every world, so whatever is told from one is told from the
 ## world's seed as well: otherwise the houses of two worlds rise, and their
 ## countries break, in the same seasons. Ask `due` or `wait_of` and it is.
+##
+## Never ask with the id of an entry in the record. Those are one count of
+## everything written down, and what a reader does is written down as well: a town
+## renamed would move every war after it to another season.
 
 const SEED_STEP := 37
 

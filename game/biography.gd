@@ -1200,6 +1200,10 @@ static func _say_deed(t: Telling, m: Dictionary) -> String:
 		"flee": ["疫病の{place}を捨てて[逃れた|逃れ]", "疫病を恐れ、{place}の民を残して[去った|去り]"],
 		"build": ["{place}に{what}を[築いた|築き]", "{place}に、いまも名の残る{what}を[築いた|築き]"],
 	}.get(key, [])
+	if bool((m["record"] as Dictionary).get("again", false)):
+		key += "_again"
+		shapes = ["{place}の飢えに、ふたたび倉を[開いた|開き]"] if m["deed"] == "open" \
+			else ["{place}が飢えると、またも穀を[買い占めた|買い占め]"]
 	if shapes.is_empty():
 		return ""
 	var what: String = m["what"]

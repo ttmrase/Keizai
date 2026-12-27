@@ -1548,6 +1548,9 @@ static func deed(facts: Dictionary, s: SettlementState, p: NotableIndividual, ti
 				"{trouble}の{place}で、{lord}は蓄えを惜しまず、倉の戸を開け放った。",
 				"{place}の人々は、{trouble}を{who}の倉で食いつないだ。{nature}",
 				"{lord}が{place}に炊き出しの列をつくらせた。倉は空になったが、{trouble}の民は生きのびた。"]
+			if facts.has("again"):
+				shapes = ["{trouble}の{place}で、{lord}はふたたび倉を開いた。",
+					"{lord}は{place}の民のために、もう一度倉の戸を開け放った。{trouble}の年のことである。"]
 		"hoard":
 			words["trouble"] = "飢饉" if facts.get("trouble") == "famine" else "干魃"
 			shapes = ["{place}が{trouble}に苦しむなか、{lord}は穀を買い占め、値を吊り上げた。",
@@ -1555,6 +1558,9 @@ static func deed(facts: Dictionary, s: SettlementState, p: NotableIndividual, ti
 				"{trouble}の{place}で穀の値が跳ね上がった。買い占めたのは{lord}である。",
 				"{who}は{place}の穀を残らず買い集め、{trouble}のあいだ高く売った。{nature}",
 				"{place}の民が{trouble}にあえぐ横で、{lord}の倉だけが満ちていた。"]
+			if facts.has("again"):
+				shapes = ["{trouble}の{place}で、{lord}はまたも穀を買い占めた。",
+					"{lord}は{trouble}の{place}で、このたびも倉の戸を閉ざした。"]
 		"stay":
 			shapes = ["疫病の広がる{place}を、{lord}は離れなかった。",
 				"{who}は疫病の{place}にとどまり、病む者の家々を見舞った。{nature}",

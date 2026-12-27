@@ -218,6 +218,7 @@ func _is_spoken_of(target: Dictionary, words: String) -> bool:
 	var org := GameState.get_organization(StringName(target.get("org", "")))
 	if org != null and not target.has("event") and not target.has("uji"):
 		return words.contains(org.short_name()) or words.contains(org.display_name) \
+			or (org.uji_id != &"" and words.contains(HouseNaming.uji_label(org.uji_id))) \
 			or BY_READING.any(func(word: String) -> bool: return words.contains(word))
 	var doctrine := Doctrines.get_doctrine(StringName(target.get("doctrine", "")))
 	return doctrine == null or words.contains(doctrine.name)
@@ -524,8 +525,9 @@ func _a_family_is_moved_clear() -> void:
 		for stage: int in [DetailSheet.Stage.PEEK, DetailSheet.Stage.HALF]:
 			field.focus_on({"org": chosen, "stage": stage})
 			await _wait(0.4)
-			check(field._canvas.view_zoom >= 0.4, "%s is looked at from near enough to read (%.2f)" % [chosen,
-				field._canvas.view_zoom])
+			# But for one whose nearest tie is a long way off: it is shown with that tie.
+			check(field._canvas.view_zoom >= 0.4 or (field._in_sight() as Array).size() == 2,
+				"%s is looked at from near enough to read (%.2f)" % [chosen, field._canvas.view_zoom])
 			check(field._labels.any(func(l: Dictionary) -> bool: return l["id"] == chosen), "%s has its name" % chosen)
 			var clear: Rect2 = field._clear_part()
 			var kept: Array = field._in_sight()

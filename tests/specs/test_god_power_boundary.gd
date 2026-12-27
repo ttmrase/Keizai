@@ -98,6 +98,8 @@ const FORBIDDEN := [
 	"Terrain.deal(",
 	"Trade.step(",
 	"Trade._carry",
+	"Trade.carry_bread(",
+	"Trade.open_the_reach(",
 	".trade_flows =",
 	".trade_flows[",
 	".trade_volume =",
@@ -109,6 +111,10 @@ const FORBIDDEN := [
 	".relief =",
 	".grown =",
 	".peak =",
+	".withheld =",
+	".stirred =",
+	".hunger_called =",
+	".monsters_this_year =",
 	# A calamity reaches a place through GodPowerAPI and the record, never by
 	# being put on the list of those running.
 	"active_disasters.append(",

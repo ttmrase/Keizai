@@ -37,6 +37,12 @@ extends Resource
 @export var harvest_rate_modifier: float = 1.0
 @export var monster_spawn_rate: float = 1.0
 
+## The monster dial as it stood when the year turned: what the towns answer to all
+## year. Each does so in a season of its own (see Deeds), and one that read the dial
+## of that season could be picked out by turning it for that season alone. Written
+## by the resource step.
+@export var monsters_this_year: float = 1.0
+
 @export var active_disasters: Array[DisasterInstance] = []
 
 ## Rolling count of disasters that began recently. Drives the temple faction's
@@ -105,7 +111,7 @@ func to_dict() -> Dictionary:
 	var fighting: Array = []
 	for w in wars:
 		fighting.append(w.to_dict())
-	return {
+	var out := {
 		"wars": fighting,
 		"great_pending": great_pending.duplicate(true),
 		"grudges": grudges.duplicate(true),
@@ -141,6 +147,10 @@ func to_dict() -> Dictionary:
 		"monster_suppression": monster_suppression,
 		"faith_concentration": faith_concentration,
 	}
+	# Only while it differs: what is not written is as the dial stands.
+	if monsters_this_year != monster_spawn_rate:
+		out["monsters_this_year"] = monsters_this_year
+	return out
 
 
 static func from_dict(d: Dictionary) -> WorldState:
@@ -168,6 +178,7 @@ static func from_dict(d: Dictionary) -> WorldState:
 	w.wood_supply_rate = float(d.get("wood_supply_rate", 1.0))
 	w.harvest_rate_modifier = float(d.get("harvest_rate_modifier", 1.0))
 	w.monster_spawn_rate = float(d.get("monster_spawn_rate", 1.0))
+	w.monsters_this_year = float(d.get("monsters_this_year", w.monster_spawn_rate))
 	var disasters: Array[DisasterInstance] = []
 	for entry in d.get("active_disasters", []):
 		disasters.append(DisasterInstance.from_dict(entry))

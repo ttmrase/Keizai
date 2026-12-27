@@ -18,6 +18,9 @@ func run() -> void:
 	_check_the_person_decides()
 	_check_nobody_goes()
 	_check_a_call_kills_nobody()
+	_check_a_call_moves_no_standing()
+	_check_a_called_hunger_uses_up_nothing()
+	_check_no_town_has_a_dial_of_its_own()
 	_check_a_village_is_lost_once()
 	_check_a_beast_has_a_story()
 	_check_what_it_is_worth()
@@ -317,6 +320,142 @@ func _check_a_call_kills_nobody() -> void:
 		Deeds._plague(s, sick, SimClock.current_tick)
 		dead += int(not p.is_alive())
 	check_eq(dead, 1, "a plague over the world may take who stays")
+
+
+## Nor to choose who falls: what a lord does under a call on their place alone is told
+## and remembered, and is worth nothing to their house or to those who serve it. The
+## same under what lies on the whole world is.
+func _check_a_call_moves_no_standing() -> void:
+	for told: Array in [["plague", &"cautious", "flee"], ["plague", &"just", "stay"], ["drought", &"greedy", "hoard"],
+			["drought", &"pious", "open"], ["monster_incursion", &"martial", "hunt"], ["store", &"greedy", "hoard"]]:
+		for called: bool in [true, false]:
+			SimTestHarness.fresh_world(SEED)
+			SimTestHarness.advance(9)
+			var s := _town()
+			var tick := SimClock.current_tick
+			var p := _lord(told[1])
+			for q in GameState.house_members(s.ruling_house_id):
+				if q != p:
+					q.personality_tags.clear()
+			for guild in GameState.organizations_of_kind(Organization.OrgKind.GUILD):
+				guild.dynasty_seat_settlement_id = &""
+			s.dominant_guild_id = &""
+			var house := GameState.get_organization(p.house_org_id)
+			var calamity := StringName(told[0])
+			var sky := _sky().merged({calamity: 1.0})
+			if called and told[0] != "store":
+				sky["here"] = {calamity: true}
+				sky["raid"] = 0.6 if calamity == &"monster_incursion" else 0.0
+			# The world's hunger, or one that a call left behind it.
+			s.starving = told[2] in ["hoard", "open"]
+			s.hunger_called = called and s.starving
+			for turn in 400:
+				if not _deeds(told[2]).is_empty() or not p.is_alive():
+					break
+				s.last_deeds.clear()
+				match told[2]:
+					"hunt":
+						Deeds._beast(s, sky, tick)
+					"flee", "stay":
+						Deeds._plague(s, sky, tick)
+					_:
+						Deeds._hunger(s, sky, tick)
+			var what := "%s under %s, called %s" % [told[2], told[0], called]
+			check_eq(_deeds(told[2]).size(), 1, "%s should be done once" % what)
+			var e: HistoryEvent = _deeds(told[2])[0]
+			check_eq(e.payload.has("called"), called, "and the record say whether it was called: %s" % what)
+			check(Deeds.has_done(p, told[2]), "it is on their record: %s" % what)
+			check(Biography.life_of(p.person_id).contains(s.display_name), "and in their life: %s" % what)
+			check_eq(HouseRank._deed_ground(house, tick).is_empty(), called, "what it is worth to the house: %s" % what)
+			if told[0] == "plague":
+				check_eq(is_zero_approx(Deeds.servants_regard(house, tick)), called, "and to those who serve: %s" % what)
+			# And through a save.
+			var kept: Array = JSON.parse_string(JSON.stringify(p.to_dict()))["deeds"]
+			check_eq(bool(kept.back().get("called", false)), called, "which is saved: %s" % what)
+	# The mood such a deed leaves is the call's too, and it takes back no more than that.
+	var s := _town()
+	s.unrest = 0.3
+	s.stirred = 0.0
+	Deeds._felt(s, "open", true)
+	check_near(s.unrest, 0.3, 0.0001, "a calamity does not calm a place below what it was")
+	Deeds._felt(s, "flee", true)
+	check_near(s.unrest - s.stirred, 0.3, 0.0001, "what a lord's flight stirs up was called down")
+	Deeds._felt(s, "open", true)
+	check_near(s.unrest, 0.3, 0.0001, "and can be calmed again")
+
+
+## A lord answers one hunger in a life and a town hears of one in forty years. One that
+## a call brought takes away neither, or a god could strike the neighbours of a good lord
+## and leave the town's own hunger with nobody to answer it.
+func _check_a_called_hunger_uses_up_nothing() -> void:
+	for told: Array in [[&"just", "open"], [&"greedy", "hoard"]]:
+		SimTestHarness.fresh_world(SEED)
+		SimTestHarness.advance(9)
+		var s := _town()
+		var tick := SimClock.current_tick
+		var p := _lord(told[0])
+		s.starving = true
+		# The call, and the call again; then the town's own hunger, though the call still
+		# lies there, and that again; then the call once more.
+		for step: Array in [[true, 1], [true, 1], [false, 2], [false, 2], [true, 2]]:
+			s.hunger_called = step[0]
+			var sky := _sky()
+			sky["here"] = {&"drought": true}
+			sky[&"drought"] = 1.0
+			s.unrest = 0.4
+			s.stirred = 0.0
+			for turn in 200:
+				Deeds._hunger(s, sky, tick)
+			check_eq(_deeds(told[1]).size(), step[1], "%s %s" % [told, step])
+			tick += 1
+		var own: HistoryEvent = _deeds(told[1])[1]
+		check(not own.payload.has("called") and own.payload.has("again"), "the second is the lord's own: %s" % own.payload)
+		check(own.description.contains("ふたたび") or own.description.contains("もう一度")
+			or own.description.contains("またも") or own.description.contains("このたびも"), "and told as such: %s" % own.description)
+		var life := Biography.life_of(p.person_id)
+		check(life.contains("ふたたび倉を" if told[1] == "open" else "またも穀を"), "in their life too: %s" % life)
+		check(not HouseRank._deed_ground(GameState.get_organization(p.house_org_id), tick).is_empty(), "and weighs what it would have")
+		var back := SettlementState.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+		check(back.last_deeds == s.last_deeds and back.hunger_called, "both are saved")
+		check_eq(NotableIndividual.from_dict(JSON.parse_string(JSON.stringify(p.to_dict()))).deeds, p.deeds, "on both records")
+	# It calms the town as it would have, however little of the trouble was the call's.
+	var s := _town()
+	s.unrest = 0.4
+	s.stirred = 0.0
+	Deeds._felt(s, "open")
+	check_near(s.unrest, 0.28, 0.0001, "bread in the town's own hunger is felt")
+
+
+## Each town is asked in a season of its own, so a dial turned for one season must be
+## the same dial to all of them.
+func _check_no_town_has_a_dial_of_its_own() -> void:
+	SimTestHarness.fresh_world(SEED)
+	# From the turn of a year.
+	SimTestHarness.advance(200 * SimConfig.TICKS_PER_YEAR - 1)
+	for turned: int in SimConfig.TICKS_PER_YEAR:
+		var asked := {}
+		for t in 3 * SimConfig.TICKS_PER_YEAR:
+			var next := SimClock.current_tick + 1
+			GodPowerAPI.set_monster_spawn_rate(3.0 if next % SimConfig.TICKS_PER_YEAR == turned else 1.0)
+			SimTestHarness.advance(1)
+			var skies := Deeds._of_the_year(next)
+			for s: SettlementState in GameState.world.settlements.values():
+				if Phase.due(s.id, next, SimConfig.TICKS_PER_YEAR):
+					var pressed := Deeds._monsters_press(s, skies[&""])
+					check_eq(Deeds._monsters_rampage(s, skies[&""]), pressed, "a dial is one dial")
+					(asked.get_or_add(s.id, []) as Array).append(pressed)
+		var first: Array = asked.values()[0]
+		check_eq(first.size(), 3, "every town is asked once a year")
+		check(asked.values().all(func(answers: Array) -> bool: return answers == first),
+			"and all answer alike to a dial turned in season %d only: %s" % [turned, asked])
+	# Kept across a save made after the dial was turned, and in an old one read as it stands.
+	GodPowerAPI.set_monster_spawn_rate(1.0)
+	SimTestHarness.advance(4)
+	GodPowerAPI.set_monster_spawn_rate(2.2)
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(GameState.world.to_dict()))
+	check_near(WorldState.from_dict(saved).monsters_this_year, 1.0, 0.0001, "the year's dial is saved")
+	saved.erase("monsters_this_year")
+	check_near(WorldState.from_dict(saved).monsters_this_year, 2.2, 0.0001, "and in an old save it is the dial")
 
 
 func _check_a_village_is_lost_once() -> void:

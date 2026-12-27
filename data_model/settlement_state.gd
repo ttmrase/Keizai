@@ -68,6 +68,17 @@ extends Resource
 ## fallen; while it stands below that, grown at the pace of the towns that have not,
 ## up to what its ground carries. Written by the resource step.
 @export var peak: float = 0.0
+## How much more its granary would hold but for the calamities called down on single
+## places: on this one, or on one it has had to feed. Gone when that is eaten or the
+## granary full again. What it hungers for while this lasts is not its own hunger
+## (see GameState.step_resources, which alone writes it).
+@export var withheld: float = 0.0
+## How much of its unrest such calamities have stirred up: what it would lose if
+## they had never come. Written by the resource step and by Deeds.
+@export var stirred: float = 0.0
+## Its people go hungry this season only for such a calamity: nothing called down
+## anywhere, they would have eaten. Written by the resource step.
+@export var hunger_called: bool = false
 
 
 ## What its people eat in a season.
@@ -137,7 +148,7 @@ func terrain_label() -> String:
 
 
 func to_dict() -> Dictionary:
-	return {
+	var out := {
 		"id": String(id),
 		"display_name": display_name,
 		"population": population,
@@ -170,6 +181,13 @@ func to_dict() -> Dictionary:
 		"villages_lost": villages_lost.duplicate(),
 		"last_deeds": last_deeds.duplicate(),
 	}
+	if withheld > 0.0:
+		out["withheld"] = withheld
+	if stirred > 0.0:
+		out["stirred"] = stirred
+	if hunger_called:
+		out["hunger_called"] = true
+	return out
 
 
 static func from_dict(d: Dictionary) -> SettlementState:
@@ -200,6 +218,9 @@ static func from_dict(d: Dictionary) -> SettlementState:
 	s.grown = float(d.get("grown", 1.0))
 	# Before anybody counted, what it has now is the most anybody knows of.
 	s.peak = float(d.get("peak", s.population))
+	s.withheld = float(d.get("withheld", 0.0))
+	s.stirred = float(d.get("stirred", 0.0))
+	s.hunger_called = bool(d.get("hunger_called", false))
 	for entry: Variant in d.get("landmarks", []):
 		var copy: Dictionary = (entry as Dictionary).duplicate()
 		copy["tick"] = int(copy.get("tick", 0))

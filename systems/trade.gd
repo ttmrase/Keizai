@@ -187,6 +187,32 @@ static func step(tick: int, raids: Dictionary = {}) -> void:
 	world.trade_flows = flows
 
 
+## Whether a call on one place brings monsters down on its roads.
+static func raided(regions: Dictionary) -> bool:
+	return regions.values().any(func(here: Dictionary) -> bool: return float(here.get("raid", 0.0)) > 0.0)
+
+
+## How well the roads would reach each town but for such a call. For
+## GameState._untouched_stores, which puts back what was.
+static func open_the_reach() -> void:
+	var monsters := Wilds.thick(GameState.world.tick)
+	for road in roads():
+		var food := float(_stands(road, {}, monsters)["food"])
+		for id: StringName in [road["a"], road["b"]]:
+			var s: SettlementState = GameState.world.settlements[id]
+			s.reach = maxf(s.reach, food)
+
+
+## The year's bread alone, as it would go but for such a call; for the same.
+static func carry_bread(tick: int) -> void:
+	if tick <= 0 or tick % SimConfig.TICKS_PER_YEAR != 0:
+		return
+	var monsters := Wilds.thick(tick)
+	for road in roads():
+		_carry_food(GameState.world.settlements[road["a"]], GameState.world.settlements[road["b"]],
+			float(_stands(road, {}, monsters)["food"]))
+
+
 ## Bread goes from the better stocked town to the worse, by how many seasons each
 ## could last. Returns what left, positive when it went from `a` to `b`.
 static func _carry_food(a: SettlementState, b: SettlementState, open: float) -> float:

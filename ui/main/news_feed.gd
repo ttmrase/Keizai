@@ -900,6 +900,12 @@ static func focus_of(item: Dictionary) -> Dictionary:
 		if not place.is_empty():
 			focus["settlement"] = StringName(place)
 			break
+	# The map opens the place an event happened at, and is asked for it by name: or
+	# the way back would not know that it shows what was followed.
+	if focus["tab"] == "map" and not focus.has("settlement"):
+		var where := LandRecord.place_of(e)
+		if where != &"":
+			focus["settlement"] = where
 	return focus
 
 

@@ -1227,7 +1227,7 @@ static func _trials(out: Array[Dictionary], v: Voice) -> void:
 				beasts.append([e])
 			else:
 				same[0].append(e)
-		elif by_kind.has(kind):
+		elif by_kind.has(kind) and not e.payload.has("again"):
 			by_kind[kind].append(e)
 	var weighed: Array = beasts.map(func(one: Array) -> Array: return [_worth_of_beast(v, one), one])
 	weighed.sort_custom(func(a: Array, b: Array) -> bool:

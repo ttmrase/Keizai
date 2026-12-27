@@ -18,6 +18,9 @@ func run() -> void:
 	_check_blessings()
 	_check_nothing_piles_up()
 	_check_brink()
+	_check_an_emptied_granary()
+	_check_the_last_of_the_store()
+	_check_a_blow_on_the_brink()
 	_check_pressure_is_a_share()
 	_check_the_door()
 	_check_the_record()
@@ -203,7 +206,8 @@ func _check_brink() -> void:
 		if how != "untouched":
 			GodPowerAPI.trigger_disaster(&"drought", id, 3.0)
 		GodPowerAPI.set_harvest_modifier(0.0 if how == "struck and starving" else 1.0)
-		for t in 40:
+		# What is its own hunger takes it there at its own pace, whatever was called.
+		for t in 40 if how != "struck and starving" else 70:
 			# Its people have a fear of their own already, well short of the line.
 			GameState.world.global_monster_threat_level = 0.6
 			# The realm feeds its own, so hunger here is hunger everywhere.
@@ -233,6 +237,94 @@ func _check_brink() -> void:
 		lean[struck] = worst
 	check(float(lean[true]) >= float(lean[false]), "a drought makes a lean year no better: %s" % lean)
 	check(float(lean[true]) < Incidents.UPRISING_UNREST, "nor brings anybody to rise by the hunger it makes: %s" % lean)
+
+
+## The hunger a call leaves behind it is the call's too. When the harvests end a town
+## lives on what it has laid by; droughts called down on it before that have eaten it,
+## and it comes to rise when it would have, not years before — nor is it kept from it
+## for ever.
+func _check_an_emptied_granary() -> void:
+	var rose := {}
+	var emptied := {}
+	var fed := {}
+	for struck: bool in [false, true]:
+		var id := _world()
+		GodPowerAPI.set_harvest_modifier(0.8)
+		for other in GameState.world.settlements:
+			_at(other).food_stock = 9.0 * _at(other).food_use()
+		for t in 200:
+			SimClock.current_tick += 1
+			if struck and t in [20, 50, 80]:
+				GodPowerAPI.trigger_disaster(&"drought", id, 3.0)
+			if t == 100:
+				GodPowerAPI.set_harvest_modifier(0.0)
+			for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+				polity.legitimacy = 0.9
+			GameState.step_resources(SimClock.current_tick)
+			if _at(id).starving and not emptied.has(struck):
+				emptied[struck] = t
+			if _at(id).unrest >= Incidents.UPRISING_UNREST and not rose.has(struck):
+				rose[struck] = t
+			if struck and t == 30:
+				# Those who feed it give more for its sake, and that is remembered as well.
+				fed = GameState.world.settlements.values().reduce(func(sum: Dictionary, s: SettlementState) -> Dictionary:
+					sum[s.id] = s.withheld
+					return sum, {})
+				var back := SettlementState.from_dict(JSON.parse_string(JSON.stringify(_at(id).to_dict())))
+				check_near(back.withheld, _at(id).withheld, 0.001, "what was withheld is saved")
+				check_near(back.stirred, _at(id).stirred, 0.001, "and what was stirred up")
+		if struck:
+			check_gt(float(fed[id]), 1.0, "a drought keeps bread from the store: %s" % fed)
+			check_eq(_at(id).withheld, 0.0, "until it would have been eaten anyway")
+			check_near(SettlementState.from_dict({"population": 9.0, "unrest": 0.5}).stirred, 0.0, 0.0001,
+				"a save from before knows of neither")
+		else:
+			check(GameState.world.settlements.values().all(func(s: SettlementState) -> bool:
+				return s.withheld == 0.0 and s.stirred == 0.0), "where nothing was called nothing is the god's doing")
+	check(emptied.has(true) and emptied.has(false) and int(emptied[true]) < int(emptied[false]) - 3,
+		"the drought should empty the granary early: %s" % emptied)
+	check(rose.has(false) and rose.has(true), "a land with no harvest rises in the end: %s, its stores empty at %s" % [rose, emptied])
+	check(int(rose.get(true, 0)) >= int(rose.get(false, 0)) - 2, "but no sooner for having been struck: %s" % rose)
+	check(int(rose.get(true, 999)) <= int(rose.get(false, 0)) + 30, "and hardly later: %s" % rose)
+
+
+## In the season the granary would have come out even, nothing is left to be withheld,
+## and the hunger is the call's all the same.
+func _check_the_last_of_the_store() -> void:
+	for struck: bool in [false, true]:
+		var id := _world()
+		GodPowerAPI.trigger_disaster(&"drought", id if struck else &"", 1.0)
+		for t in 6:
+			GameState.step_resources(SimClock.current_tick + 1 + t)
+		for s: SettlementState in GameState.world.settlements.values():
+			s.food_stock = 0.0
+			s.withheld = 0.0
+			s.stirred = 0.0
+		GameState.step_resources(SimClock.current_tick + 7)
+		var s := _at(id)
+		check(s.starving, "with nothing in store a drought is hunger")
+		check_eq(s.hunger_called, struck, "the god's, if it was called down there")
+		check_eq(s.stirred > 0.0, struck, "and so is what it stirs up")
+		var back := SettlementState.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+		check_eq(back.hunger_called, struck, "which is saved")
+
+
+## A town brought to the brink by a call is not pushed over by the next bad news, if
+## that alone would not have done it; and where it would have, the call is no shelter.
+func _check_a_blow_on_the_brink() -> void:
+	for own: float in [0.2, 0.5]:
+		var id := _world()
+		var tick := SimClock.current_tick
+		GodPowerAPI.trigger_disaster(&"drought", id, 3.0)
+		for t in 22:
+			GameState.step_resources(tick + 1 + t)
+		check_near(_at(id).unrest, SimConfig.HARDSHIP_CEILING, 0.02, "a great drought brings it to the brink")
+		_at(id).stirred = _at(id).unrest - own
+		# As a murder at court does (see Incidents).
+		_at(id).unrest += 0.2
+		GameState.step_resources(tick + 23)
+		check_eq(_at(id).unrest >= Incidents.UPRISING_UNREST, own == 0.5, "of itself at %.1f, struck and shaken: %.2f"
+			% [own, _at(id).unrest])
 
 
 func _check_pressure_is_a_share() -> void:

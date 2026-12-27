@@ -1216,16 +1216,24 @@ func _apply_deed(e: HistoryEvent) -> void:
 	var house: Organization = organizations.get(e.subject_org_id)
 	var s: SettlementState = world.settlements.get(StringName(p.get("settlement_id", "")))
 	if person != null:
-		person.deeds.append({"kind": kind, "tick": e.tick, "place": String(p.get("settlement_id", "")),
+		var deed := {"kind": kind, "tick": e.tick, "place": String(p.get("settlement_id", "")),
 			"outcome": outcome, "what": what, "thing": String(p.get("thing", "")),
 			"capital": bool(p.get("capital", false)), "dead": bool(p.get("dead", false)),
 			"avenged": String(p.get("avenged", "")),
-			"event": String(e.event_id)})
+			"event": String(e.event_id)}
+		var merit := {"deed": kind, "result": outcome, "tick": e.tick, "event_id": String(e.event_id)}
+		# Under a calamity called down on that place alone (see Deeds).
+		if bool(p.get("called", false)):
+			deed["called"] = true
+			merit["called"] = true
+		if bool(p.get("again", false)):
+			deed["again"] = true
+		person.deeds.append(deed)
 		if house != null and house.kind == Organization.OrgKind.HOUSE:
-			house.merits.append({"deed": kind, "result": outcome, "tick": e.tick, "event_id": String(e.event_id)})
+			house.merits.append(merit)
 	if s == null:
 		return
-	s.last_deeds[String(Deeds.SORT.get(kind, kind))] = e.tick
+	s.last_deeds[Deeds.rest_key(kind, bool(p.get("called", false)))] = e.tick
 	if p.has("landmark"):
 		s.landmarks.append({"name": what, "thing": String(p.get("thing", "")), "tick": e.tick,
 			"person": String(e.subject_person_id), "house": String(e.subject_org_id), "event": String(e.event_id)})
@@ -1343,6 +1351,8 @@ func step_resources(tick: int) -> void:
 	world.tick = tick
 	var mods := _disaster_modifiers(tick)
 	world.global_harvest_modifier = maxf(0.0, world.harvest_rate_modifier * float(mods.get("harvest", 1.0)))
+	if tick % SimConfig.TICKS_PER_YEAR == 0:
+		world.monsters_this_year = world.monster_spawn_rate
 
 	var total_ore := 0.0
 	var total_wood := 0.0
@@ -1356,6 +1366,7 @@ func step_resources(tick: int) -> void:
 	# A realm feeds its mining towns from its farming ones. Without this, any
 	# region whose industry is not food simply starves to the floor and stays
 	# there, which is not a country so much as eight unrelated villages.
+	var untouched := _untouched_stores(tick, regions)
 	_redistribute_food()
 	Trade.step(tick, regions)
 	var cleared := _ground_cleared(tick)
@@ -1389,8 +1400,10 @@ func step_resources(tick: int) -> void:
 			ordinary *= SimConfig.SIEGE_HARVEST
 		var food_gain := ordinary * float(here.get("harvest", 1.0))
 		var food_use: float = SimConfig.FOOD_CONSUMPTION_PER_CAPITA * pop
-		# How hungry it would be this season but for what was called down on it.
-		var own_hunger := clampf((food_use - ordinary - s.food_stock) / maxf(1.0, food_use), 0.0, 1.0)
+		# How hungry it would be this season but for what was called down on it, now
+		# or in the years its store was laid by.
+		var own_store := float(untouched.get(id, s.food_stock))
+		var own_hunger := clampf((food_use - ordinary - own_store) / maxf(1.0, food_use), 0.0, 1.0)
 
 		s.grown = food_gain / maxf(1.0, food_use)
 
@@ -1405,6 +1418,14 @@ func step_resources(tick: int) -> void:
 			starvation_severity = clampf(-s.food_stock / maxf(1.0, food_use), 0.0, 1.0)
 			s.food_stock = 0.0
 		s.food_stock = minf(s.food_stock, s.granary())
+		# What it hungers for beyond that is the call's, in the very season the store
+		# runs out as well, when there is nothing left to be withheld.
+		var hungrier := not untouched.is_empty() and starvation_severity - own_hunger > 0.001
+		s.hunger_called = hungrier and own_hunger <= 0.001
+		if not untouched.is_empty():
+			s.withheld = clampf(own_store + ordinary - food_use, 0.0, s.granary()) - s.food_stock
+			if s.withheld < 1.0:
+				s.withheld = 0.0
 
 		s.wealth = clampf(
 			s.wealth + (ore_gain * SimConfig.WEALTH_PER_ORE + wood_gain * SimConfig.WEALTH_PER_WOOD)
@@ -1463,8 +1484,13 @@ func step_resources(tick: int) -> void:
 		# A calamity laid on one place brings it to the brink of rising and no
 		# further, the hunger and the fear it brings counted in. Past that only what
 		# the place would suffer anyway takes it, or a god could choose which house
-		# the crowd pulls down.
-		if hardship > 0.0:
+		# the crowd pulls down. So for as long as what was called down is still felt
+		# in the granary or the streets, and not only while it lies there: whatever
+		# else stirs the town up meanwhile, a murder or a lost battle, takes it over
+		# the line only where it would have without the call.
+		var of_itself := s.unrest - s.stirred
+		var called := hardship > 0.0 or hungrier or s.withheld > 0.0 or s.stirred > 0.0
+		if called:
 			var its_own: float = SimConfig.UNREST_FROM_STARVATION * own_hunger \
 				+ SimConfig.UNREST_FROM_MONSTERS * world.global_monster_threat_level \
 				+ SimConfig.UNREST_FROM_FAITH * Religion.friction_in(s)
@@ -1472,15 +1498,14 @@ func step_resources(tick: int) -> void:
 			# ruled town.
 			its_own += (1.0 - minf(its_own, 1.0)) * float(misrule.get(s.controlling_org_id, 0.0))
 			its_own -= relief
+			of_itself = _mood(of_itself, its_own, 0.0, relief)
 			troubles = maxf(its_own, minf(troubles + hardship, SimConfig.HARDSHIP_CEILING))
-		var unrest_target: float = clampf(troubles, 0.0, 1.0)
-		# Quicker only the way the calamity or the blessing pulls: a drought does
-		# not hurry a rising town back to calm.
-		var pace := SimConfig.UNREST_ADJUST_RATE
-		if (hardship > relief and unrest_target > s.unrest) \
-				or (relief > hardship and unrest_target < s.unrest):
-			pace *= SimConfig.REGIONAL_MOOD_RATE
-		s.unrest = move_toward(s.unrest, unrest_target, pace)
+		s.unrest = _mood(s.unrest, troubles, hardship, relief)
+		if called:
+			s.unrest = maxf(of_itself, minf(s.unrest, SimConfig.HARDSHIP_CEILING))
+			s.stirred = s.unrest - of_itself
+			if s.stirred < 0.001:
+				s.stirred = 0.0
 
 		total_ore += s.local_ore
 		total_wood += s.local_wood
@@ -1503,6 +1528,49 @@ func step_resources(tick: int) -> void:
 	_step_monsters(mods)
 	_expire_disasters(tick)
 	world.recent_disaster_pressure = maxf(0.0, world.recent_disaster_pressure * 0.9965)
+
+
+## A town's unrest a season on, on its way to what its troubles deserve. Quicker only
+## the way the calamity or the blessing pulls: a drought does not hurry a rising town
+## back to calm.
+func _mood(unrest: float, troubles: float, hardship: float, relief: float) -> float:
+	var target := clampf(troubles, 0.0, 1.0)
+	var pace := SimConfig.UNREST_ADJUST_RATE
+	if (hardship > relief and target > unrest) or (relief > hardship and target < unrest):
+		pace *= SimConfig.REGIONAL_MOOD_RATE
+	return move_toward(unrest, target, pace)
+
+
+## What each town would have in store by now had nothing ever been called down on one
+## place: the same wagons and carts sent out from the stores as they would be, with
+## no raid on any road and no field dried up by a call. Empty, and at no cost, where
+## nothing of the kind lies on anybody's granary.
+func _untouched_stores(tick: int, regions: Dictionary) -> Dictionary:
+	var felt := not regions.is_empty()
+	for id in world.settlements:
+		felt = felt or world.settlements[id].withheld > 0.0
+	if not felt:
+		return {}
+	var as_it_is := {}
+	for id in world.settlements:
+		var s: SettlementState = world.settlements[id]
+		as_it_is[id] = [s.food_stock, s.reach, s.grown]
+		s.food_stock += s.withheld
+		if regions.has(id):
+			s.grown = SimConfig.FOOD_YIELD_PER_CAPITA * world.global_harvest_modifier * s.fertility \
+				* Industry.yield_modifier(s.industry, "food") / SimConfig.FOOD_CONSUMPTION_PER_CAPITA
+	if Trade.raided(regions):
+		Trade.open_the_reach()
+	_redistribute_food()
+	Trade.carry_bread(tick)
+	var out := {}
+	for id in world.settlements:
+		var s: SettlementState = world.settlements[id]
+		out[id] = s.food_stock
+		s.food_stock = as_it_is[id][0]
+		s.reach = as_it_is[id][1]
+		s.grown = as_it_is[id][2]
+	return out
 
 
 ## The share of its ground below which a town fills again (see

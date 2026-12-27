@@ -22,6 +22,7 @@ func run() -> void:
 	_whose_news_it_is()
 	_a_deed_of_theirs()
 	_the_world_does_not_know()
+	_nor_what_it_is_called()
 	_no_flood()
 	_what_it_says_of_them()
 	_the_seek()
@@ -273,6 +274,81 @@ func _the_world_does_not_know() -> void:
 	EventBus.event_recorded.disconnect(reader)
 	check_gt(float(heard[0]), 50.0, "those watched should have had news")
 	check(_fingerprint() == plain, "and the world should be the one nobody was watching")
+
+
+## The same for everything else a reader does that is no act of the environment: towns
+## and houses renamed, one of them to another's name, prophecies spoken, a world put
+## away and its record thinned. Each renaming is an entry in the record and moves the id
+## of every later one, so nothing may be decided by those, nor by what anything is
+## called. Long enough for the country to go to war.
+func _nor_what_it_is_called() -> void:
+	var told: Array = []
+	var spoken := 0
+	for reading: bool in [false, true]:
+		SimTestHarness.fresh_world(41)
+		for turn in 13:
+			SimTestHarness.advance(50)
+			if not reading:
+				continue
+			var houses := _nobles()
+			check(NamingService.rename_settlement(GameState.world.settlements.keys()[turn % 8], "ヨミ%d谷" % turn), "a town is renamed")
+			check(NamingService.rename_organization(houses[turn % houses.size()].org_id, "ヨミ%d" % turn), "and a house")
+			if turn % 4 == 1:
+				# Two families of one surname are two families.
+				NamingService.rename_organization(houses[0].org_id, houses[1].display_name)
+			Watchlist.watch(houses[turn % houses.size()].org_id)
+			Oracle.might = 100.0
+			if not Oracle.current_offers().is_empty():
+				spoken += int(Oracle.declare(0))
+			if turn == 9:
+				HistoryLog.compact(SimClock.current_tick)
+		told.append(_all_but_the_names())
+	check_gt(float(spoken), 2.0, "there should have been something to foretell")
+	check(HistoryLog.backbone.any(func(e: HistoryEvent) -> bool: return e.payload.has("war")), "and a war to be told of")
+	check_eq((told[1]["record"] as Array).size(), (told[0]["record"] as Array).size(), "as much should have happened")
+	for i in mini(told[0]["record"].size(), told[1]["record"].size()):
+		if told[0]["record"][i] != told[1]["record"][i]:
+			check(false, "what the reader calls things changed the record: %s instead of %s" % [told[1]["record"][i], told[0]["record"][i]])
+			break
+	check(told[0]["world"] == told[1]["world"], "and the world should stand where it would have")
+
+
+## Every entry of the backbone but what it is told in, and the whole world with its
+## dice: numbers, and ids other than those of entries. The stream names are drawn from
+## is left out with the names.
+func _all_but_the_names() -> Dictionary:
+	var record: Array[String] = []
+	for e in HistoryLog.backbone:
+		record.append(var_to_str([e.type_name(), e.tick, e.subject_org_id, e.subject_person_id, _bare(e.payload)]))
+	var state := GameState.to_dict()
+	state.erase("next_event_seq")
+	var dice := RngService.to_dict()
+	(dice["streams"] if dice.has("streams") else dice).erase("naming")
+	return {"record": record, "world": var_to_str(_bare([state, dice]))}
+
+
+func _bare(value: Variant) -> Variant:
+	if value is Dictionary:
+		var out := {}
+		for key: Variant in value:
+			if _is_plain(String(str(key))):
+				out[str(key)] = _bare(value[key])
+		return out
+	if value is Array:
+		return (value as Array).map(_bare)
+	if value is String or value is StringName:
+		return String(value) if _is_plain(String(value)) else ""
+	return value
+
+
+## Neither a name nor the id of an entry.
+func _is_plain(word: String) -> bool:
+	if word.contains("evt_"):
+		return false
+	for i in word.length():
+		if word.unicode_at(i) > 126:
+			return false
+	return true
 
 
 func _fingerprint() -> String:

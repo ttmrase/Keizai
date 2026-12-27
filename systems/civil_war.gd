@@ -528,9 +528,11 @@ static func step(tick: int) -> void:
 		_decay_fortunes()
 	for war in GameState.world.wars:
 		Offices.leave_the_other_side(war, tick)
-	# Each war has a season for its campaigns, its own (see Phase).
+	# Each war has a season for its campaigns, its own (see Phase): told from the
+	# state that broke away, as a war goes by the id of an entry in the record, and
+	# those move by one whenever the reader renames something.
 	for war in GameState.world.wars.duplicate():
-		if Phase.due(war.war_id, tick, SimConfig.TICKS_PER_YEAR):
+		if Phase.due(war.side_b, tick, SimConfig.TICKS_PER_YEAR):
 			_campaign_year(war, tick)
 	if tick % SimConfig.TICKS_PER_YEAR == 1 and GameState.world.wars.is_empty():
 		_consider_renewal(tick)

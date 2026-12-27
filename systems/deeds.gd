@@ -37,6 +37,14 @@ extends RefCounted
 ## their life it would be a way to choose whose. Those who answer it come home; only
 ## what lies on the whole world takes them.
 ##
+## And it moves nobody's standing, for the same reason: a lord whose sheet says he
+## would run from a plague could be sent one. What was done under such a call
+## (`called` on the entry, on the doer's record and on the house's) is told like any
+## other deed, epithet and all, and weighs nothing in rank or in anybody's loyalty.
+## Nor does it use up what a lord would have done of themselves: one who opened the
+## granary in a hunger that a call had brought is there to open it again when the
+## town's own comes, or a call on the neighbours would take that comfort from it.
+##
 ## Each place is looked at once a year, in a season of its own (see Phase), or half
 ## the news of a troubled country would come in one season of the four; from a stream
 ## of its own.
@@ -128,6 +136,7 @@ const REGARD_YEARS := 25.0
 ## Which sort of tale a deed is, for REST.
 const SORT := {"hunt": "beast", "harm": "beast", "open": "hunger", "hoard": "hunger",
 	"stay": "plague", "flee": "plague", "build": "build"}
+const CALLED := "_called"
 
 ## What a lord does, by the first of their traits that has an answer.
 const BY_TRAIT_IN_HUNGER := {&"just": "open", &"pious": "open", &"greedy": "hoard"}
@@ -140,7 +149,7 @@ static func step(tick: int) -> void:
 		if not Phase.due(id, tick, SimConfig.TICKS_PER_YEAR):
 			continue
 		if skies.is_empty():
-			skies = _calamities(tick)
+			skies = _of_the_year(tick)
 		var s: SettlementState = GameState.world.settlements[id]
 		var sky: Dictionary = skies.get(id, skies[&""])
 		_beast(s, sky, tick)
@@ -182,17 +191,33 @@ static func _calamities(tick: int) -> Dictionary:
 	return out
 
 
+## The same, as the deeds of a year are asked under it: `sent` is the monster dial of
+## the year. Every town answers to the same one, whichever season it is asked in, or a
+## god could turn the dial for one town's season and hunt its lord.
+static func _of_the_year(tick: int) -> Dictionary:
+	var out := _calamities(tick)
+	for sky: Dictionary in out.values():
+		sky["sent"] = GameState.world.monsters_this_year
+	return out
+
+
 ## Monsters come down on this place.
 static func _monsters_press(_s: SettlementState, sky: Dictionary) -> bool:
-	return GameState.world.monsters_high() or GameState.world.monster_spawn_rate >= PRESS_SPAWN \
+	return GameState.world.monsters_high() or _sent(sky) >= PRESS_SPAWN \
 		or _is_incursion(sky) or float(sky["raid"]) >= PRESS_RAID
 
 
 ## And do as they like there, unless somebody stands up to them.
 static func _monsters_rampage(_s: SettlementState, sky: Dictionary) -> bool:
 	return GameState.world.global_monster_threat_level >= RAMPAGE_THREAT \
-		or GameState.world.monster_spawn_rate >= RAMPAGE_SPAWN \
+		or _sent(sky) >= RAMPAGE_SPAWN \
 		or _is_incursion(sky) or float(sky["raid"]) >= RAMPAGE_RAID
+
+
+## How many monsters the dial sends: in the year, where a deed hangs on it, or as it
+## stands now, for whoever only looks.
+static func _sent(sky: Dictionary) -> float:
+	return float(sky.get("sent", GameState.world.monster_spawn_rate))
 
 
 ## A great incursion is on.
@@ -228,9 +253,19 @@ static func _has_material(s: SettlementState) -> bool:
 	return maxf(s.local_ore, s.local_wood) >= s.population * SPARE_PER_HEAD
 
 
-static func _is_rested(s: SettlementState, sort: String, tick: int) -> bool:
-	return not s.last_deeds.has(sort) \
-		or tick - int(s.last_deeds[sort]) >= int(REST[sort]) * SimConfig.TICKS_PER_YEAR
+## With `of_itself`, no tale of a hunger that was called down is counted.
+static func _is_rested(s: SettlementState, sort: String, tick: int, of_itself := false) -> bool:
+	for key: String in [sort] if of_itself else [sort, sort + CALLED]:
+		if s.last_deeds.has(key) and tick - int(s.last_deeds[key]) < int(REST[sort]) * SimConfig.TICKS_PER_YEAR:
+			return false
+	return true
+
+
+## What a deed is written down under in SettlementState.last_deeds. Only of hunger is
+## there one that comes of itself and one that is called down.
+static func rest_key(kind: String, called: bool) -> String:
+	var sort := String(SORT.get(kind, kind))
+	return sort + CALLED if called and sort == "hunger" else sort
 
 
 ## The head of the house that holds a place, if grown.
@@ -239,8 +274,10 @@ static func _lord_of(s: SettlementState, tick: int) -> NotableIndividual:
 	return lord if lord != null and lord.is_alive() and lord.is_adult(tick) else null
 
 
-static func has_done(p: NotableIndividual, kind: String) -> bool:
-	return p.deeds.any(func(d: Dictionary) -> bool: return d["kind"] == kind)
+## With `of_itself`, not counting what was done under a call.
+static func has_done(p: NotableIndividual, kind: String, of_itself := false) -> bool:
+	return p.deeds.any(func(d: Dictionary) -> bool:
+		return d["kind"] == kind and not (of_itself and bool(d.get("called", false))))
 
 
 # ------------------------------------------------------------------ monsters
@@ -338,7 +375,7 @@ static func _hunt(s: SettlementState, p: NotableIndividual, known: Dictionary, o
 				facts["avenged"] = String(id)
 	var e := _record(facts, s, p, _whence(known, sky, &"monster_incursion", p.birth_event_id), tick)
 	if outcome != "fell":
-		_felt(s, "driven" if outcome == "driven" else "slain")
+		_felt(s, "driven" if outcome == "driven" else "slain", facts.has("called"))
 	if facts["dead"]:
 		Demography.fall_in_a_deed(p, tick, "beast", e.event_id)
 
@@ -356,7 +393,7 @@ static func _harm(s: SettlementState, known: Dictionary, sky: Dictionary, tick: 
 	var house := GameState.get_organization(s.ruling_house_id)
 	_record(facts, s, null, _whence(known, sky, &"monster_incursion",
 		house.origin_event_id if house != null else &""), tick)
-	_felt(s, "harm")
+	_felt(s, "harm", facts.has("called"))
 	s.population = maxf(SimConfig.MIN_POPULATION,
 		s.population * (1.0 - (VILLAGE_LOST if facts["loss"] == "village" else SIEGE_LOST)))
 
@@ -374,19 +411,26 @@ static func _beast_facts(s: SettlementState, known: Dictionary, sky: Dictionary,
 # --------------------------------------------------------- hunger and plague
 
 static func _hunger(s: SettlementState, sky: Dictionary, tick: int) -> void:
-	var here := _is_parched(s, sky)
+	# A town that would starve without the drought on it as well starves of itself.
+	var called := s.hunger_called or not s.is_starving()
+	var here := called and _is_parched(s, sky)
 	var p := _lord_of(s, tick)
-	if p == null or not _is_rested(s, "hunger", tick):
+	if p == null or not _is_rested(s, "hunger", tick, not called):
 		return
 	var kind := _by_trait(p, BY_TRAIT_IN_HUNGER)
-	if kind == "" or has_done(p, "open") or has_done(p, "hoard"):
+	if kind == "" or has_done(p, "open", not called) or has_done(p, "hoard", not called):
 		return
 	if RngService.stream(&"deeds").randf() >= (HUNGER_CHANCE_HERE if here else HUNGER_CHANCE):
 		return
 	var facts := _facts(kind, s, p, tick)
 	facts["trouble"] = "famine" if s.is_starving() else "drought"
-	_record(facts, s, p, _whence({}, sky, &"drought", p.birth_event_id), tick)
-	_felt(s, kind)
+	if called:
+		facts["called"] = true
+	if has_done(p, kind):
+		facts["again"] = true
+	var brought := called or not (sky["here"] as Dictionary).has(&"drought")
+	_record(facts, s, p, _whence({}, sky, &"drought" if brought else &"", p.birth_event_id), tick)
+	_felt(s, kind, called)
 
 
 static func _plague(s: SettlementState, sky: Dictionary, tick: int) -> void:
@@ -403,8 +447,10 @@ static func _plague(s: SettlementState, sky: Dictionary, tick: int) -> void:
 	var facts := _facts(kind, s, p, tick)
 	facts["dead"] = kind == "stay" and not here and rng.randf() < VIGIL_DEATH
 	facts["capital"] = _is_capital(s)
+	if here:
+		facts["called"] = true
 	var e := _record(facts, s, p, _whence({}, sky, &"plague", p.birth_event_id), tick)
-	_felt(s, kind)
+	_felt(s, kind, facts.has("called"))
 	if facts["dead"]:
 		Demography.fall_in_a_deed(p, tick, "vigil", e.event_id)
 
@@ -515,26 +561,33 @@ static func _whence(known: Dictionary, sky: Dictionary, calamity: StringName, ot
 
 
 ## The mood of the town. As with the hardship of a calamity on one place, what is
-## added here never brings it to the point of rising by itself.
-static func _felt(s: SettlementState, how: String) -> void:
+## added here never brings it to the point of rising by itself. Under a call on the
+## place what is added is the call's, and what is taken away is no more than it stirred.
+static func _felt(s: SettlementState, how: String, called := false) -> void:
 	var by: float = UNREST[how]
+	var before := s.unrest
 	if by > 0.0:
 		s.unrest = maxf(s.unrest, minf(s.unrest + by, SimConfig.HARDSHIP_CEILING))
 	else:
-		s.unrest = maxf(0.0, s.unrest + by)
+		s.unrest = maxf(0.0, s.unrest + (maxf(by, -s.stirred) if called else by))
+	if called:
+		s.stirred = maxf(0.0, s.stirred + s.unrest - before)
+	else:
+		s.stirred = minf(s.stirred, s.unrest)
 
 
 # ------------------------------------------------------------------- readers
 
 ## What the families in its service make of a house whose head stood by the sick or
-## left them: a term of their loyalty, gone with the head or with the years.
+## left them: a term of their loyalty, gone with the head or with the years. A sickness
+## called down on that place alone is not held for or against anybody.
 static func servants_regard(liege: Organization, tick: int) -> float:
 	var head := GameState.get_current_leader(liege.org_id)
 	if head == null or head.deeds.is_empty():
 		return 0.0
 	var total := 0.0
 	for d: Dictionary in head.deeds:
-		if SERVANTS_REGARD.has(d["kind"]):
+		if SERVANTS_REGARD.has(d["kind"]) and not bool(d.get("called", false)):
 			var years := float(tick - int(d["tick"])) / SimConfig.TICKS_PER_YEAR
 			total += float(SERVANTS_REGARD[d["kind"]]) * maxf(0.0, 1.0 - years / REGARD_YEARS)
 	return total

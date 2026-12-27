@@ -207,14 +207,15 @@ static func _find_partner(a: NotableIndividual, pool: Array[NotableIndividual],
 		return null
 	# Pick at random rather than taking the first match: always pairing the
 	# earliest-listed person funnels every marriage into one family line, and
-	# within a few generations the whole world shares a surname.
+	# within a few generations the whole world is one house. Told by the house and
+	# not by the surname, which is the reader's to change.
 	#
 	# Rank is the other half of it. A noble family marries its equals, and looks
 	# below itself only when it has fallen out with everyone at its own level —
 	# which is precisely when the line between the ranks gets crossed.
 	var weights: Array = []
 	for b in eligible:
-		var weight: float = 2.0 if b.family_name != a.family_name else 0.4
+		var weight: float = 2.0 if b.house_org_id != a.house_org_id else 0.4
 		weights.append(weight * Retainers.match_weight(a, b))
 	return RngService.pick_weighted(&"demography", eligible, weights)
 
