@@ -110,7 +110,7 @@ func _terms() -> void:
 	var offer := ProphecyBook._make(ProphecyBook.THRONE, "x", "甲", 0.0, tick, 60, 50, "60年のうちに、甲が座に就く", "")
 	var quick := ProphecyBook.with_term(offer, ProphecyBook.Term.QUICK, tick)
 	var slow := ProphecyBook.with_term(offer, ProphecyBook.Term.SLOW, tick)
-	check_eq([quick["years"], quick["reward"], quick["text"]], [24, 70, "24年のうちに、甲が座に就く"], "a short term")
+	check_eq([quick["years"], quick["reward"], quick["text"]], [24, 90, "24年のうちに、甲が座に就く"], "a short term")
 	check_eq([slow["years"], slow["reward"], slow["text"]], [90, 45, "90年のうちに、甲が座に就く"], "a long term")
 	check_eq(int(quick["deadline"]), tick + 24 * SimConfig.TICKS_PER_YEAR, "the deadline should follow the term")
 	check_eq(ProphecyBook.stars(quick), ProphecyBook.stars(offer), "a term does not make a prophecy bolder")

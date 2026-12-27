@@ -446,7 +446,11 @@ static func _shares(counts: Array) -> String:
 	return "/".join(counts.map(func(n: int) -> String: return "%d" % roundi(100.0 * n / maxf(1.0, total)))) + "%"
 
 
-## The worlds of a run together, a line for each thing there is a target for.
+## The worlds of a run together, a line for each thing there is a target for. 静 is a
+## world left alone, 動 one with troubles sent (--mode=eventful). A target is for the
+## run as a whole, over several worlds, and single worlds stray past it: a turning point
+## comes every 5 to 10 years by world untouched and every 4 to 9 in trouble. Rulers set
+## that pace, and they reign 25 years: a divided country has two heads to lose.
 static func sum_up(label: String) -> void:
 	var n := float(shape.get("世界", 0))
 	if n == 0.0:
@@ -457,11 +461,11 @@ static func sum_up(label: String) -> void:
 		_shares(range(4).map(func(i: int) -> int: return shape["季%d" % i]))])
 	print("  世界ごとの最大の季 %s 見出しでは %s（35%%まで）" % [shape["季の最大"], shape["見出しの季の最大"]])
 	print("  最多の季 %s（10行まで） 越えた季 %d" % [shape["最多"], shape["越す"]])
-	print("  転機 %.1f年に一度（8〜15） 最長の空白 %s（40まで）" % [centuries * 100.0 / maxf(1.0, shape["転機"]), shape["空白"]])
-	print("  破局 %s（静2〜6・動6〜15） 満ちたまま %s（20年まで）" % [shape["破局の数"],
+	print("  転機 %.1f年に一度（静6〜10・動5〜7） 最長の空白 %s（多くは40まで）" % [centuries * 100.0 / maxf(1.0, shape["転機"]), shape["空白"]])
+	print("  破局 %s（四つに三つは静2〜6・動6〜15） 満ちたまま %s（20年まで）" % [shape["破局の数"],
 		(shape["満ちて"] as Array).map(func(y: float) -> int: return int(y))])
 	print("  破局の間 中央%.0f年、%s" % [_median(shape.get("破局の間", [])), _heap(shape.get("破局の間", []), 4)])
-	print("  戦 %.2f／百年（静0.3〜1・動1〜3） 年数 %s" % [shape.get("戦", 0) / centuries, shape.get("戦の年数", [])])
+	print("  戦 %.2f／百年（静0.3〜1・動0.5〜3） 年数 %s" % [shape.get("戦", 0) / centuries, shape.get("戦の年数", [])])
 	print("  政変%d 国の交代%d 国割れ%d 支配家の交代%d" % [shape.get("政変", 0), shape.get("国の交代", 0),
 		shape.get("国割れ", 0), shape.get("支配家の交代", 0)])
 	print("  領主の交代 一町あたり%.1f年に一度（25） 取り返し%d 若い分家の奪取%d" % [

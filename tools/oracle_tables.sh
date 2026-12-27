@@ -30,7 +30,8 @@
 #   ruptures   暗殺, 王都制圧 and 破門 with hands off, over more seeds: too few in
 #              plain to tell. Behind ProphecyBook.READY_COMES.
 #   gods       might a century for a god of each habit. Should be: plain, quick and slow
-#              about 100 each, farm and farm_plain under twice plain.
+#              about the same, near 90, farm and farm_plain under twice plain: over a
+#              dozen seeds or more, for six may read 75 to 105 and the farm 1.3 to 2.4.
 #   levers     each dial held high or low for thirty years, against the same world
 #              left alone and the figures in Levers.PUSHED. (tools/Trials.tscn
 #              --only=levers does the same for the world as a whole.)

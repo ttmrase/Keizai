@@ -372,7 +372,8 @@ static func _offer_extinction(rng: RandomNumberGenerator, tick: int) -> Dictiona
 	frail.sort_custom(func(a, b): return a.member_count < b.member_count)
 	var house: Organization = frail[rng.randi_range(0, mini(3, frail.size() - 1))]
 	return _make(EXTINCTION, String(house.org_id), house.formal_name(), 0.0, tick, 50,
-		_worth(1.6 / float(house.member_count)),
+		# Two in five of them come, all sizes together, now that heirs stay at home.
+		_worth(1.3 / float(house.member_count)),
 		"%d年のうちに、%sの血が絶える" % [50, house.formal_name()],
 		"疫病と飢えが家を細らせる。子が生まれる前に")
 
@@ -727,10 +728,11 @@ static func place_of(p: Dictionary) -> SettlementState:
 ## one pays more and is a wager: two fifths of the years are about half the odds, and
 ## if it does not come the run of prophecies kept is over, as with an oath
 ## (risks_the_run). What a god who touches nothing earns in a century is about the
-## same by all three; tools/oracle_odds.gd --gods measures it.
+## same by all three; tools/oracle_odds.gd --gods measures it. The short term's pay can go
+## no higher: a god who farms the world stands just under twice one who does not.
 enum Term { PLAIN, QUICK, SLOW }
 const TERMS := {
-	Term.QUICK: {"label": "急", "span": 0.4, "pay": 1.4},
+	Term.QUICK: {"label": "急", "span": 0.4, "pay": 1.8},
 	Term.PLAIN: {"label": "常", "span": 1.0, "pay": 1.0},
 	Term.SLOW: {"label": "緩", "span": 1.5, "pay": 0.9},
 }
