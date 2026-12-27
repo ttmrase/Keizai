@@ -1742,7 +1742,7 @@ static func _afterwards(t: Telling, m: Dictionary) -> String:
 ## of it. Whoever quotes it to a reader of today asks here; what is told under the
 ## year of the judgement itself keeps the words of that day.
 static func as_it_turned_out(great: Dictionary) -> String:
-	var text: String = great["text"]
+	var text := _as_counted_now(great["text"])
 	var basis: Array = great.get("basis", [])
 	var began := HistoryLog.find_event(StringName(basis[0])) if not basis.is_empty() else null
 	var work := GameState.get_organization(began.subject_org_id) if began != null else null
@@ -1756,6 +1756,13 @@ static func as_it_turned_out(great: Dictionary) -> String:
 		became = "%s年を経てなお%sき、%sに%s" % [then.get_string(1), then.get_string(2), ChronicleText.year(work.dissolved_tick),
 			"倒れた" if work.kind == Organization.OrgKind.POLITICAL_SYSTEM else "絶えた"]
 	return text.replace(then.get_string(), became)
+
+
+## A judgement written down before the counting was put right says 「4の思想」 where
+## one written now says 「4つの思想」. The record keeps its words; the reader gets
+## today's. つ counts to nine.
+static func _as_counted_now(text: String) -> String:
+	return RegEx.create_from_string("(?<![0-9])([1-9])の思想").sub(text, "$1つの思想", true)
 
 
 static func _known_as(t: Telling, after: Array[Dictionary]) -> String:

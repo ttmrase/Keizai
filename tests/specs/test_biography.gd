@@ -34,6 +34,7 @@ func run() -> void:
 	_check_a_lost_war_is_told()
 	_check_causes_of_death()
 	_check_the_first_houses_are_no_branches()
+	_check_old_judgements_count_as_new_ones()
 	finish()
 
 
@@ -396,6 +397,15 @@ func _check_the_first_houses_are_no_branches() -> void:
 				told += "%s%s" % [block.get("heading", ""), block.get("text", "")]
 			check(not told.contains("分か") and not told.contains("分派") and not told.contains("分家") and not told.contains("本家"),
 				"on the first day no house has come out of another: %s" % told)
+
+
+## A save keeps the ground a great was judged on as it was written that day.
+func _check_old_judgements_count_as_new_ones() -> void:
+	var said := "その教えは国是となり、そこから%sの思想が生まれた。"
+	for pair: Array in [["4", "4つ"], ["9", "9つ"], ["4つ", "4つ"], ["12", "12"]]:
+		var great := {"text": said % pair[0], "basis": []}
+		check_eq(Biography.as_it_turned_out(great), said % pair[1], "what is read of %s doctrines" % pair[0])
+		check_eq(great["text"], said % pair[0], "the record itself is left as it was")
 
 
 func _check_the_same_words_twice() -> void:

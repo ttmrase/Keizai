@@ -965,7 +965,7 @@ static func _say_one_reign(v: Voice, reign: Dictionary, state: String) -> String
 		shape = "{year}、{n}年務めた{prev}の跡を、同じ家の{who}が継いだ。"
 	elif _house_at_end(before) == reign["house"]:
 		shape = "{year}、{n}年国を率いた{prev}に代わり、{who}が{title}に立った。" \
-			+ ("先代の{tie}に当たる。" if tie != "" else "先代も、このころには同じ家の者となっていた。")
+			+ ("先代の{tie}に当たる。" if tie != "" else "先代もすでに同じ家の者であった。")
 	else:
 		shape = _pick(["{prev}の{n}年の治世が終わると、{year}、{title}の座は{who}に移った。",
 			"{year}、{n}年国を率いた{prev}に代わり、{who}が{title}に立った。"], e)

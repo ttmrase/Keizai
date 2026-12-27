@@ -244,7 +244,9 @@ var _saga: Array[StringName] = []
 
 func _open_saga(a: StringName, b: StringName) -> void:
 	_saga = [a, b]
-	SagaSheet.open(self, a, b).closed.connect(func() -> void: _saga = [])
+	# Another may have been opened by the time this one has faded.
+	var mine := _saga
+	SagaSheet.open(self, a, b).closed.connect(func() -> void: if is_same(mine, _saga): _saga = [])
 
 
 ## A row of the sheet that leads somewhere else than to a chart.

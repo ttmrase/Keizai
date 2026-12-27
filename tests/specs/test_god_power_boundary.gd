@@ -45,6 +45,9 @@ const FORBIDDEN := [
 	"take_thinned(",
 	"note_left(",
 	"_move_house(",
+	"note_house_move(",
+	"HouseNaming.adopt_into_house(",
+	"HouseNaming.restyle_members(",
 	"HouseRank.refresh_all(",
 	"HouseRank._settle_rank(",
 	"HouseRank._move(",
@@ -177,7 +180,9 @@ const FORBIDDEN := [
 	".merits.erase(",
 	"_apply_deed(",
 	# The clock, the season's reckoning and the world's dice are the world's.
-	"GameState.step_resources(",
+	"step_resources(",
+	"_untouched_stores(",
+	"GameState._",
 	"GameState.from_dict(",
 	"GameState.reset(",
 	"SimClock.advance_n_ticks_instant(",
@@ -204,6 +209,7 @@ const FORBIDDEN_API_TERMS := [
 
 func run() -> void:
 	_check_a_write_is_known_for_one()
+	_check_an_entry_point_is_known_for_one()
 	_check_ui_never_writes_simulation_state()
 	_check_oracle_never_writes_simulation_state()
 	_check_god_powers_take_no_political_target()
@@ -251,6 +257,21 @@ func _check_a_write_is_known_for_one() -> void:
 		check_eq(_writes_in(line).size(), 1, "this writes to the world: %s" % line)
 	for line: String in ["if town.unrest == 1.0:", "x = town.population", "if s.wealth >= 3.0 and s.unrest <= 1.0:", "# s.unrest = 1.0"]:
 		check(_writes_in(line).is_empty(), "this only reads it: %s" % line)
+
+
+## The same of the list: the doors to the season's reckoning, by whatever name they
+## are reached, and beside them what may be asked of the same files.
+func _check_an_entry_point_is_known_for_one() -> void:
+	for line: String in ["GameState.step_resources(0)", "state.step_resources(tick)", "GameState._untouched_stores(0, {})",
+			"GameState._mood(0.5, 0.0, 0.0, 0.0)", "GameState._move_house(p, id, e)", "GameState.note_left(id)",
+			"GameState.note_house_move(p)", "HouseNaming.adopt_into_house(p, id)", "Offices.leave_the_other_side(war, 0)",
+			"Trade.open_the_reach()", "Trade.carry_bread(0)"]:
+		check(FORBIDDEN.any(func(needle: String) -> bool: return line.contains(needle)),
+			"this is a door to the simulation: %s" % line)
+	for line: String in ["CivilWar.others_stand(a, b)", "GameState.house_members(id)", "GameState.left_house(id)",
+			"HouseNaming.is_of_the_blood(p, house)", "Trade.roads()"]:
+		check(not FORBIDDEN.any(func(needle: String) -> bool: return line.contains(needle)),
+			"this only asks: %s" % line)
 
 
 func _check_ui_never_writes_simulation_state() -> void:

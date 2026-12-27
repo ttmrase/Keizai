@@ -305,8 +305,11 @@ func _ready() -> void:
 	await _settle()
 	await _capture("%s/map_faith.png" % _out_dir)
 	atlas._on_overlay(3)
+	# Dice of the tool's own, always thrown the same, so that two runs can be compared.
+	var dice := RandomNumberGenerator.new()
+	dice.seed = 1
 	for id in GameState.world.settlements:
-		GameState.world.settlements[id].unrest = randf_range(0.2, 0.95)
+		GameState.world.settlements[id].unrest = dice.randf_range(0.2, 0.95)
 	atlas._refresh()
 	await _settle()
 	await _capture("%s/map_unrest.png" % _out_dir)
@@ -1090,7 +1093,6 @@ func _capture_told(shell: Control) -> void:
 			continue
 		var item := Watching.mark(e, NewsFeed.classify(e))
 		item["at"] = e.tick
-		news.history.append(item)
 		shell._news_bar._waiting.clear()
 		shell._news_bar._current = item
 		shell._news_bar._shown_for = 0.0
@@ -1098,6 +1100,13 @@ func _capture_told(shell: Control) -> void:
 		await _wait_frames(4)
 		await _capture("%s/told_headline.png" % _out_dir)
 		var sheet := WatchSheet.open(shell, &"news")
+		# The sheet reads the record back as far as it keeps; a deed older than that is
+		# given to it as news just heard.
+		if not sheet.told_before().any(func(known: Dictionary) -> bool: return known["source"] == e):
+			sheet._sheet.close()
+			await _wait_frames(12)
+			news.history.append(item)
+			sheet = WatchSheet.open(shell, &"news")
 		await _wait_frames(24)
 		await _capture("%s/told_news.png" % _out_dir)
 		sheet._sheet.close()

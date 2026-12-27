@@ -220,6 +220,27 @@ func _texts(node: Node) -> String:
 	return out
 
 
+## From one house to the other within the tree, the saga over the first goes, and the
+## way back finds it again: once, and still remembered when the other has faded.
+func _over_the_family_tree(shell: Control, a: StringName, b: StringName) -> void:
+	shell.reveal({"tab": "lineage", "org": a})
+	await _frames(6)
+	var tree: Control = shell._screens["lineage"]
+	tree._open_saga(a, b)
+	shell.reveal({"tab": "lineage", "org": b})
+	await _frames(20)
+	check_eq(tree.current_focus().get("org", &""), b, "the tree is on the other house")
+	check(_open_sheet() == null, "without the saga that lay over the first")
+	tree._open_saga(b, a)
+	shell.step_back()
+	await _frames(40)
+	check_eq(tree.current_focus().get("org", &""), a, "back on the first")
+	check_eq(_host.get_tree().get_nodes_in_group(Sheet.GROUP).size(), 1, "with its saga open, once")
+	check_eq(tree.current_focus().get("saga", []), [a, b], "and known to be")
+	shell._on_dock("lineage")
+	await _frames(20)
+
+
 func _the_incidents_tab(shell: Control) -> void:
 	# The oldest quarrel, which the page would not list on its own.
 	var oldest: HistoryEvent = null
@@ -272,6 +293,9 @@ func _the_incidents_tab(shell: Control) -> void:
 	await _frames(20)
 	check(_open_sheet() == null, "which the back button closes")
 	check(page.current_focus().get("saga", []) == [], "and the page forgets")
+	await _over_the_family_tree(shell, StringName(oldest.payload["instigator"]), StringName(oldest.payload["target"]))
+	shell._on_dock("incidents")
+	await _frames(3)
 
 	# What is happening or may be comes before what is over, and a card of what is
 	# over is not made twice.

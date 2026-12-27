@@ -368,12 +368,18 @@ func _go(focus: Dictionary) -> void:
 	var screen: Control = _screens.get(focus["tab"])
 	if screen == null or _current_id != focus["tab"]:
 		return
+	# Not the sheets the screen opens for what it is being given now.
+	var over := _screen_sheets()
+	var before := _here()
 	if screen.has_method("focus_on"):
 		screen.focus_on(focus)
 	elif screen.has_method("reveal"):
 		var id := _who_or_what(focus)
 		if id != &"":
 			screen.reveal(id)
+	if not _is_still_there(before, _here(), focus):
+		for sheet in over:
+			sheet.close()
 
 
 func _as_focus(target: Variant) -> Dictionary:
@@ -427,6 +433,16 @@ static func _same_subject(a: Dictionary, b: Dictionary) -> bool:
 	return shared
 
 
+## Whether following `focus` left a screen on what it was showing. Asked of the
+## screen, before and after, because a headline may name only a battle or a house,
+## and the town that comes to is the screen's to say; a screen that was on nothing
+## in particular is on something else as soon as anything is named.
+static func _is_still_there(before: Dictionary, after: Dictionary, focus: Dictionary) -> bool:
+	if _names_something(before):
+		return _same_subject(before, after)
+	return not _names_something(after) and not _names_something(focus)
+
+
 func _sync_back_chip() -> void:
 	_back_chip.visible = not _trail.is_empty()
 	if _trail.is_empty():
@@ -475,10 +491,18 @@ func _on_dock(id: String) -> void:
 ## A sheet a screen opened goes with the screen, by whichever way it is left: what it
 ## was about is not what the screen will be showing when it is next come to. A story
 ## that is to be there on the way back is said in `current_focus`, and opened again.
+## The same where one thing on a screen leads to another on it (see `_go`).
 func _close_screen_sheets() -> void:
+	for sheet in _screen_sheets():
+		sheet.close()
+
+
+func _screen_sheets() -> Array[Sheet]:
+	var out: Array[Sheet] = []
 	for node in get_tree().get_nodes_in_group(Sheet.GROUP):
 		if _screen_host.is_ancestor_of(node):
-			(node as Sheet).close()
+			out.append(node as Sheet)
+	return out
 
 
 # -------------------------------------------------------------- the back button

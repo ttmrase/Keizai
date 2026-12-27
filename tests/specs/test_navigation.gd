@@ -306,15 +306,56 @@ func _a_sheet_goes_with_its_screen() -> void:
 		_shell.reveal({"tab": "map", "settlement": towns[1]})
 		await _wait(0.3)
 		check(map.find_children("*", "Sheet", true, false).is_empty(), "nor over the next town (%s)" % road)
-	# On the screen itself, one thing leading to another closes nothing.
+	await _a_sheet_goes_with_its_subject(map, towns[0], towns[1])
+	# What only comes to the same town, or to the same screen, closes nothing.
 	map._open_hand()
-	_shell.reveal({"tab": "map"})
-	await _frames(2)
-	check_eq(_open_sheets(), 1, "staying on the screen leaves its sheet be")
+	var here: StringName = map._selected_id
+	for road: Dictionary in [{"tab": "map"}, {"tab": "map", "settlement": here}, {"tab": "map", "settlement": &"nowhere"}]:
+		_shell.reveal(road)
+		await _frames(3)
+		check_eq(map._selected_id, here, "still on the town")
+		check_eq(_open_sheets(), 1, "staying on it leaves its sheet be: %s" % road)
 	_shell._on_dock("map")
 	check_eq(_open_sheets(), 0, "but its own tab puts it away")
 	await _wait(0.3)
 	map.go_back(false)
+
+
+## Nor does a sheet stay over another town when a road beside it leads there without
+## leaving the map: the seven, or the naming of the first, would act on the first.
+func _a_sheet_goes_with_its_subject(map: Control, first: StringName, second: StringName) -> void:
+	var there := HistoryEvent.new()
+	there.payload = {"settlement_id": String(first)}
+	var roads: Dictionary[String, Callable] = {
+		"a headline": func() -> void: _shell._news.follow({"tab": "map", "subject": &"", "source": there}),
+		"the way back": func() -> void: _shell._back_chip.pressed.emit(),
+		"a link": func() -> void: _shell.reveal({"tab": "map", "settlement": first}),
+	}
+	for road: String in roads:
+		for opened: Callable in [map._open_hand, map._on_rename_pressed]:
+			_shell._on_dock("map")
+			_shell.reveal({"tab": "map", "settlement": first})
+			await _frames(3)
+			_shell.reveal({"tab": "map", "settlement": second})
+			await _frames(3)
+			opened.call()
+			check_eq(_open_sheets(), 1, "a sheet is open over the second town")
+			roads[road].call()
+			await _frames(3)
+			check_eq(_shell.current_tab(), "map", "%s stays on the map" % road)
+			check_eq(map._selected_id, first, "and leads to the first town (%s)" % road)
+			check_eq(_open_sheets(), 0, "without the sheet of the second (%s)" % road)
+	# With the record shut, what the sheet was about is gone as well.
+	_shell.reveal({"tab": "map", "settlement": second})
+	await _frames(3)
+	map._open_hand()
+	_shell.reveal({"tab": "map", "overlay": "unrest"})
+	await _frames(3)
+	check(not map._detail.visible, "news of the whole land shuts the town's record")
+	check_eq(_open_sheets(), 0, "and the sheet over it")
+	map._on_overlay(0)
+	_shell.reveal({"tab": "map", "settlement": first})
+	await _wait(0.3)
 
 
 func _leaving_is_asked_about() -> void:
