@@ -100,15 +100,14 @@ func organizations_of_kind(kind: Organization.OrgKind, only_active := true) -> A
 		# is kept, and handed out as a copy so nobody can reorder it for others.
 		_settle_kind_index()
 		return (_kind_index[kind] as Array[Organization]).duplicate()
-	var out: Array[Organization] = []
-	for id in organizations:
-		var o: Organization = organizations[id]
-		if o.kind == kind and (not only_active or o.is_active()):
-			out.append(o)
-	return out
+	_settle_kind_index()
+	return (_every_of_kind[kind] as Array[Organization]).duplicate()
 
 
 var _kind_index: Dictionary = {}
+## The same with those that have ended: history judges founders every season, and
+## most of what an old world ever founded is gone.
+var _every_of_kind: Dictionary = {}
 ## Every active organization, in the order of `organizations`.
 var _active_index: Array[Organization] = []
 var _body_index: Array[Organization] = []
@@ -126,8 +125,10 @@ func _settle_kind_index() -> void:
 	_kind_index_dissolutions = Organization.endings
 	_kind_index_world = world
 	_kind_index = {}
+	_every_of_kind = {}
 	for kind: Organization.OrgKind in Organization.OrgKind.values():
 		_kind_index[kind] = [] as Array[Organization]
+		_every_of_kind[kind] = [] as Array[Organization]
 	_active_index = []
 	_body_index = []
 	_house_turns = []
@@ -135,6 +136,7 @@ func _settle_kind_index() -> void:
 		_house_turns.append([] as Array[Organization])
 	for id in organizations:
 		var o: Organization = organizations[id]
+		(_every_of_kind[o.kind] as Array[Organization]).append(o)
 		if not o.is_active():
 			continue
 		_active_index.append(o)
@@ -225,6 +227,17 @@ func forget_indexes() -> void:
 	_members_stale = true
 	_all_members_key = []
 	_kind_index_size = -1
+	# Emptied as well as marked: another world may have taken this one's place, and
+	# nobody asks for some of these lists for a century.
+	_ordinals = {}
+	_living = []
+	_with_roles = []
+	_with_office = []
+	_role_holders = {}
+	_last_dead = {}
+	_tenures = {}
+	_members_index = {}
+	_all_members_index = {}
 
 
 func _people_settled() -> bool:

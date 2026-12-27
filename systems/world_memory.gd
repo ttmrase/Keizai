@@ -43,6 +43,9 @@ static func forget() -> void:
 	ChronicleText._accession_events = [] as Array[HistoryEvent]
 	ChronicleText._accessions_read = 0
 	ChronicleText._accessions_of = null
+	ChronicleText._lost_lands = {}
+	ChronicleText._losses_read = 0
+	ChronicleText._losses_of = null
 	EventNames._world = null
 	EventNames._seen = 0
 	EventNames._last = &""

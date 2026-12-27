@@ -1,12 +1,24 @@
 extends Node
 
-## Persistence, split so load time does not grow with how long the world has run.
+## Persistence: the world as it stands, and beside it the chronicle of how it came
+## to be.
 ##
-## snapshot.bin holds the current projection and loads in time proportional to
-## how many entities exist, not how many ticks have elapsed. The chronicle lives
-## beside it in compressed segment files. A full segment never changes again, so
-## the next save copies it instead of writing it out anew: an autosave costs the
-## snapshot and the last few hundred events, however old the world is.
+## snapshot.bin holds the current projection — everybody who ever lived, not only
+## the living, so it grows with the age of the world, and so does the time it takes
+## to save and to load. The chronicle lives beside it in compressed segment files. A
+## full segment never changes again, so the next save copies it instead of writing
+## it out anew: of the chronicle, a save costs only the last few hundred events.
+##
+## A save has two halves. _capture() copies out of the running world everything the
+## save will say; _write() puts that on disk and touches nothing of the world. A save
+## somebody waits for (leaving, changing worlds) does one after the other. The one
+## that falls due while the world is being watched does the second half on another
+## thread, with the seasons going on meanwhile, and _put_in_place() is again done here.
+## Copying the world out still takes longer than a frame has, and longer the older the
+## world is, so that save waits for the clock to stand still (a pause, a card, a
+## sheet), when nothing is seen to move, but not for long (AUTOSAVE_HOLD_TICKS).
+## Only one is ever under way: whatever would read or change the shelf waits for it
+## first (_finish_writing).
 ##
 ## Save data is hand-rolled dictionaries rather than ResourceSaver: native
 ## resource files embed script paths, so renaming a script would silently break
@@ -46,6 +58,11 @@ const SHELF_SLOTS := 6
 const NO_SLOT := -1
 ## How far a world runs before it is saved without being asked: fifty years.
 const AUTOSAVE_TICKS := 200
+## How much further it may run waiting for the clock to stand still: twenty-five years.
+const AUTOSAVE_HOLD_TICKS := 100
+## How long the clock must have stood before that counts: by then whatever stopped it
+## (a button, a card, a sheet) has been drawn and has come to rest.
+const STANDSTILL_MSEC := 500
 
 ## Godot's own compressed container (deflate), not a standard gzip file — it must
 ## be read back through FileAccess.open_compressed with the same mode.
@@ -71,6 +88,8 @@ var current_slot := AUTOSAVE_SLOT
 var last_load: LoadResult = LoadResult.OK
 
 var _last_saved_tick := 0
+## When autosave_if_due() last found the clock going.
+var _moving_at := -STANDSTILL_MSEC
 ## Slots that turned out unreadable when they were opened, for the shelf to say.
 var _unreadable := {}
 ## Slots whose newest copy turned out damaged while the one before it could be
@@ -81,6 +100,37 @@ var _broken := {}
 ## again. Holding the objects themselves is what makes the check safe — event ids
 ## repeat from one world to another.
 var _segments_on_disk := {}
+## The save being written on another thread, if one is.
+var _writing: Pending = null
+var _writing_task := -1
+## One of those failed and nobody has been told yet.
+var _untold := false
+
+
+## A save between its two halves. While it is being written on another thread nobody
+## else touches it, and nothing in it is shared with the running world.
+class Pending:
+	var slot := NO_SLOT
+	var tick := 0
+	## Emptied once written: letting go of a whole world takes a while too.
+	var snapshot := {}
+	var manifest := {}
+	## [{record, events, from}]: what each segment holds, or the file on disk that is
+	## the same (or both, where the events may be read as they are).
+	var segments: Array[Dictionary] = []
+	## What _segments_on_disk will be once this is in place. Not for the writer: these
+	## are the live events.
+	var on_disk: Array = []
+	var written := false
+	## A segment that was to be copied could not be, and its events are not here.
+	var lost_segment := false
+
+
+func _notification(what: int) -> void:
+	# The last moments there are to finish anything.
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST \
+			or what == NOTIFICATION_EXIT_TREE:
+		_finish_writing()
 
 
 func slot_dir(slot: int) -> String:
@@ -99,15 +149,35 @@ func autosave() -> bool:
 	return save_game(current_slot)
 
 
-## Called between seasons; saves once the world has gone far enough since the
-## last time. False only if it was due and could not be done.
+## Called every frame, between seasons; saves once the world has gone far enough since
+## the last time and stands still (or has not for too long), and puts the save in place
+## some frames later, when it is written. False only if one could not be done.
 func autosave_if_due() -> bool:
-	if current_slot == NO_SLOT or _seeking() \
-			or absi(SimClock.current_tick - _last_saved_tick) < AUTOSAVE_TICKS:
+	if _writing != null and WorkerThreadPool.is_task_completed(_writing_task):
+		_finish_writing()
+	if _untold:
+		_untold = false
+		return false
+	if SimClock.time_scale > 0.0 or _seeking():
+		_moving_at = Time.get_ticks_msec()
+	var gone := absi(SimClock.current_tick - _last_saved_tick)
+	if current_slot == NO_SLOT or _seeking() or _writing != null or gone < AUTOSAVE_TICKS:
+		return true
+	if gone < AUTOSAVE_TICKS + AUTOSAVE_HOLD_TICKS \
+			and Time.get_ticks_msec() - _moving_at < STANDSTILL_MSEC:
 		return true
 	# Whether or not it works: a full disk is not helped by trying every frame.
 	_last_saved_tick = SimClock.current_tick
-	return autosave()
+	if (_segments_on_disk.get(current_slot, []) as Array).is_empty() \
+			and HistoryLog.buffer.size() > 2 * SimConfig.HISTORY_SEGMENT_EVENT_CAP:
+		# The whole chronicle has to be written out, once. That is too much to hold in
+		# memory twice over.
+		return autosave()
+	if not _put_in_place(current_slot):
+		return false
+	_writing = _capture(current_slot, true)
+	_writing_task = WorkerThreadPool.add_task(_write.bind(_writing), false, "saving the world")
+	return true
 
 
 func _seeking() -> bool:
@@ -116,42 +186,89 @@ func _seeking() -> bool:
 
 # ------------------------------------------------------------------- saving
 
+## Saves the running world, whole, before returning.
 func save_game(slot: int) -> bool:
+	_finish_writing()
 	if not _put_in_place(slot):
 		# What waits there is newer than the slot; it is not to be written over.
 		return false
-	var fresh := slot_dir(slot) + ".tmp"
+	var save := _capture(slot, false)
+	_write(save)
+	if not _settle(save):
+		return false
+	_untold = false
+	return true
+
+
+## Waits for the save on the other thread, if there is one, and puts it in place.
+## Whether it worked is left for autosave_if_due() to say.
+func _finish_writing() -> void:
+	if _writing == null:
+		return
+	WorkerThreadPool.wait_for_task_completion(_writing_task)
+	var save := _writing
+	_writing = null
+	_writing_task = -1
+	if _settle(save):
+		return
+	_untold = true
+	if save.lost_segment:
+		# Not to be copied from again. This once, all of it is written out.
+		_segments_on_disk.erase(save.slot)
+		if save.slot == current_slot:
+			save_game(save.slot)
+
+
+## The first half: everything the save will say, as the world stands now. When
+## `apart`, nothing in it is shared with the running world, which may go on.
+func _capture(slot: int, apart: bool) -> Pending:
+	var save := Pending.new()
+	save.slot = slot
+	save.tick = SimClock.current_tick
+	_capture_history(save, apart)
+	# Every to_dict() here gives out copies, all the way down: tests/specs/
+	# test_autosave.gd empties the world behind a save's back to see that it does.
+	save.snapshot = {
+		"schema_version": SCHEMA_VERSION,
+		"tick": SimClock.current_tick,
+		"game_state": GameState.to_dict(),
+		"rng": RngService.to_dict(),
+		"oracle": Oracle.to_dict(),
+		"watching": Watchlist.to_dict(),
+	}
+	save.manifest = _manifest(slot, save.segments.map(
+		func(segment: Dictionary) -> Dictionary: return segment["record"]))
+	return save
+
+
+## The second half: the save made whole in `slot_N.tmp`. May run on another thread:
+## it reads only what it was given and its own files, and keeps nothing here.
+func _write(save: Pending) -> void:
+	var fresh := slot_dir(save.slot) + ".tmp"
 	_remove_tree(fresh)
 	var history_dir := fresh.path_join("history")
 	var err := DirAccess.make_dir_recursive_absolute(history_dir)
 	if err != OK:
 		push_error("SaveManager: cannot create %s (%d)" % [fresh, err])
-		return false
-
-	var written := _write_history_segments(history_dir, slot)
+		return
 	# The manifest goes last: a directory that has one is a finished save.
-	var done := not written.has("error") \
-		and _write_snapshot(fresh.path_join("snapshot.bin"), {
-			"schema_version": SCHEMA_VERSION,
-			"tick": SimClock.current_tick,
-			"game_state": GameState.to_dict(),
-			"rng": RngService.to_dict(),
-			"oracle": Oracle.to_dict(),
-			"watching": Watchlist.to_dict(),
-		}) \
-		and _write_json(fresh.path_join("manifest.json"), _manifest(slot, written["segments"]))
-	if not done:
+	save.written = _write_history_segments(history_dir, save) \
+		and _write_snapshot(fresh.path_join("snapshot.bin"), save.snapshot) \
+		and _write_json(fresh.path_join("manifest.json"), save.manifest)
+	save.snapshot = {}
+	if not save.written:
 		_remove_tree(fresh)
-		return false
 
-	if not _put_in_place(slot):
-		return false
 
-	_segments_on_disk[slot] = written["on_disk"]
-	_unreadable.erase(slot)
-	if slot == current_slot:
-		_last_saved_tick = SimClock.current_tick
-	EventBus.save_completed.emit(slot)
+## Puts a written save in place. False if it was not written, or cannot be.
+func _settle(save: Pending) -> bool:
+	if not save.written or not _put_in_place(save.slot):
+		return false
+	_segments_on_disk[save.slot] = save.on_disk
+	_unreadable.erase(save.slot)
+	if save.slot == current_slot:
+		_last_saved_tick = save.tick
+	EventBus.save_completed.emit(save.slot)
 	return true
 
 
@@ -224,6 +341,7 @@ func _next_turn(slot: int) -> int:
 ## says what happened.
 func load_game(slot: int) -> bool:
 	last_load = LoadResult.NOTHING_THERE
+	_finish_writing()
 	_put_in_place(slot)
 	var copies := _copies(slot)
 	if copies.is_empty():
@@ -280,6 +398,7 @@ func open_world(slot: int) -> bool:
 ## From now on the running world belongs to this place on the shelf (or, with
 ## NO_SLOT, to none).
 func keep_in(slot: int) -> void:
+	_finish_writing()
 	current_slot = slot
 	_last_saved_tick = SimClock.current_tick
 
@@ -359,6 +478,7 @@ func _read_copy(dir: String, strict: bool) -> Dictionary:
 
 ## The directories a slot can be read from, newest first.
 func _copies(slot: int) -> Array[String]:
+	_finish_writing()
 	var dir := slot_dir(slot)
 	var out: Array[String] = []
 	if _is_whole(dir + ".tmp"):
@@ -473,11 +593,13 @@ func _relabel(slot: int, key: String, value: Variant) -> bool:
 ## Folds old ordinary chronicle entries into epoch summaries. Lineage-critical
 ## events are excluded, so every parent/origin pointer still resolves after this.
 func compact_history() -> int:
+	_finish_writing()
 	_segments_on_disk.clear()
 	return HistoryLog.compact(SimClock.current_tick)
 
 
 func delete_save(slot: int) -> void:
+	_finish_writing()
 	for copy: String in [slot_dir(slot), slot_dir(slot) + ".old", slot_dir(slot) + ".tmp"]:
 		_remove_tree(copy)
 	_unreadable.erase(slot)
@@ -487,12 +609,10 @@ func delete_save(slot: int) -> void:
 
 # ------------------------------------------------------------------ internals
 
-## Writes the chronicle into a new save: {segments, on_disk}, or {error}.
-func _write_history_segments(history_dir: String, slot: int) -> Dictionary:
-	var known: Array = _segments_on_disk.get(slot, [])
-	var old_dir := slot_dir(slot).path_join("history")
-	var segments: Array = []
-	var on_disk: Array = []
+## Cuts the chronicle into segments, and finds which are on disk already.
+func _capture_history(save: Pending, apart: bool) -> void:
+	var known: Array = _segments_on_disk.get(save.slot, [])
+	var old_dir := slot_dir(save.slot).path_join("history")
 	var index := 0
 	var i := 0
 	while i < HistoryLog.buffer.size():
@@ -508,31 +628,57 @@ func _write_history_segments(history_dir: String, slot: int) -> Dictionary:
 				count = length
 		var chunk := HistoryLog.buffer.slice(i, i + count)
 		index += 1
-		var file_name := "history_%05d%s" % [index, SEGMENT_EXT]
-		var path := history_dir.path_join(file_name)
-		if reusable:
-			reusable = _copy_segment(old_dir.path_join(String(kept["record"].get("file", ""))), path,
-				int(kept["record"].get("bytes", -1)))
-		if not reusable and not _write_events(path, chunk):
-			return {"error": true}
+		var from := old_dir.path_join(String(kept["record"].get("file", ""))) if reusable else ""
+		if reusable and not _is_as_written(from, int(kept["record"].get("bytes", -1))):
+			from = ""
 		var record := {
-			"file": file_name,
+			"file": "history_%05d%s" % [index, SEGMENT_EXT],
 			"count": chunk.size(),
 			"first_tick": chunk[0].tick,
 			"last_tick": chunk[chunk.size() - 1].tick,
-			"bytes": _size_of(path),
 		}
-		segments.append(record)
-		on_disk.append({"record": record, "first": chunk[0], "last": chunk[chunk.size() - 1]})
+		var segment := {"record": record, "from": from}
+		if not apart:
+			segment["events"] = chunk
+		elif from.is_empty():
+			segment["events"] = chunk.map(_event_apart)
+		save.segments.append(segment)
+		save.on_disk.append({"record": record, "first": chunk[0], "last": chunk[chunk.size() - 1]})
 		i += count
-	return {"segments": segments, "on_disk": on_disk}
 
 
-## Copies a segment already on disk, unless it is no longer the size it was
-## written at.
-func _copy_segment(from: String, to: String, bytes: int) -> bool:
-	if not FileAccess.file_exists(from) or (bytes >= 0 and _size_of(from) != bytes):
-		return false
+## An event as it will be written, holding nothing of the event itself: a line can
+## still be taken back after it was recorded (see Doctrines), and its payload is the
+## one the systems go on reading.
+static func _event_apart(e: HistoryEvent) -> Dictionary:
+	var d := e.to_dict()
+	if d.has("payload"):
+		d["payload"] = e.payload.duplicate(true)
+	return d
+
+
+## Writes the chronicle into a new save.
+func _write_history_segments(history_dir: String, save: Pending) -> bool:
+	for segment in save.segments:
+		var record: Dictionary = segment["record"]
+		var path := history_dir.path_join(String(record["file"]))
+		var from: String = segment["from"]
+		if from.is_empty() or not _copy_segment(from, path):
+			if not segment.has("events"):
+				save.lost_segment = true
+				return false
+			if not _write_events(path, segment["events"]):
+				return false
+		record["bytes"] = _size_of(path)
+	return true
+
+
+## Whether a segment on disk is still there and still the size it was written at.
+func _is_as_written(path: String, bytes: int) -> bool:
+	return FileAccess.file_exists(path) and (bytes < 0 or _size_of(path) == bytes)
+
+
+func _copy_segment(from: String, to: String) -> bool:
 	return DirAccess.copy_absolute(from, to) == OK and _size_of(to) == _size_of(from)
 
 
@@ -552,10 +698,11 @@ func _segment_files(history_dir: String) -> Array:
 	return names.map(func(file_name: String) -> Dictionary: return {"file": file_name})
 
 
+## Takes events, or what _event_apart() made of them.
 func _write_events(path: String, events: Array) -> bool:
 	var lines := PackedStringArray()
-	for e: HistoryEvent in events:
-		lines.append(JSON.stringify(e.to_dict()))
+	for e: Variant in events:
+		lines.append(JSON.stringify((e as HistoryEvent).to_dict() if e is HistoryEvent else e))
 	lines.append("")
 	return _store(path, "\n".join(lines).to_utf8_buffer(), FileAccess.COMPRESSION_GZIP)
 

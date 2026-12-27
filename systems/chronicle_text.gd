@@ -891,16 +891,37 @@ static func _named_why(grudge: Dictionary) -> String:
 
 ## When a family last lost this county, or -1 if it never held it.
 static func _last_lost(house_id: StringName, settlement_id: StringName) -> int:
-	for i in range(HistoryLog.backbone.size() - 1, -1, -1):
+	return int((_losses().get(house_id, {}) as Dictionary).get(settlement_id, -1))
+
+
+## Every family's lost lands, house -> {county -> the season it last lost it},
+## read on from where the record was last read: most families asked about never
+## held the place, and to find that out the whole of it had to be gone through.
+static func _losses() -> Dictionary:
+	if _losses_of != GameState.world or _losses_read > HistoryLog.backbone.size():
+		_lost_lands = {}
+		_losses_read = 0
+		_losses_of = GameState.world
+	for i in range(_losses_read, HistoryLog.backbone.size()):
 		var e: HistoryEvent = HistoryLog.backbone[i]
-		if e.event_type != HistoryEvent.EventType.POWER_TRANSFER \
-				or StringName(e.payload.get("from_house_id", "")) != house_id:
+		if e.event_type != HistoryEvent.EventType.POWER_TRANSFER:
 			continue
-		var lands: Array = e.payload.get("settlement_ids", e.payload.get("lost_settlements", []))
-		if StringName(e.payload.get("seized_settlement", "")) == settlement_id \
-				or lands.has(String(settlement_id)):
-			return e.tick
-	return -1
+		var loser := StringName(e.payload.get("from_house_id", ""))
+		if loser == &"":
+			continue
+		var lost: Dictionary = _lost_lands.get_or_add(loser, {})
+		for land: Variant in e.payload.get("settlement_ids", e.payload.get("lost_settlements", [])):
+			lost[StringName(land)] = e.tick
+		var seized := StringName(e.payload.get("seized_settlement", ""))
+		if seized != &"":
+			lost[seized] = e.tick
+	_losses_read = HistoryLog.backbone.size()
+	return _lost_lands
+
+
+static var _lost_lands: Dictionary = {}
+static var _losses_read := 0
+static var _losses_of: WorldState = null
 
 
 ## A lord's house that has become its servants' by marriage, generation upon

@@ -81,7 +81,15 @@ func _check_after_a_load() -> void:
 ## Nothing of the last world may be left in the next one.
 func _check_another_world() -> void:
 	var before := GameState.living_people()
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
+		GameState.house_members(house.org_id, false)
+	var left: Array[WeakRef] = []
+	for id in GameState.people:
+		left.append(weakref(GameState.people[id]))
 	SimTestHarness.fresh_world(516)
+	# Before anything is asked of the new world, and with only these still held here.
+	check_eq(left.filter(func(p: WeakRef) -> bool: return p.get_ref() != null).size(), before.size(),
+		"a world that was left is let go of")
 	_compare_all("the next world")
 	for p in GameState.living_people():
 		check(not before.has(p), "nobody of the last world lives in the next")
@@ -96,6 +104,7 @@ func _check_handed_out_as_copies() -> void:
 	GameState.people_with_roles().reverse()
 	GameState.people_with_office().reverse()
 	GameState.active_organizations().reverse()
+	GameState.organizations_of_kind(Organization.OrgKind.HOUSE, false).reverse()
 	for id in GameState.organizations:
 		GameState.tenures_of(id).clear()
 		GameState.house_members(id).clear()
@@ -180,8 +189,12 @@ func _compare_all(when: String) -> void:
 
 	var active: Array[Organization] = []
 	var archetypes := {}
+	var every := {}
 	for id in GameState.organizations:
 		var org: Organization = GameState.organizations[id]
+		if not every.has(org.kind):
+			every[org.kind] = [] as Array[Organization]
+		(every[org.kind] as Array[Organization]).append(org)
 		if org.is_active():
 			active.append(org)
 			archetypes[org.archetype_id] = int(archetypes.get(org.archetype_id, 0)) + 1
@@ -199,6 +212,9 @@ func _compare_all(when: String) -> void:
 		check(HistoryLog.find_event(org.origin_event_id) == _event_by_walking(org.origin_event_id),
 			"%s: the event that made %s" % [when, org.display_name])
 	check(GameState.active_organizations() == active, "%s: the active bodies" % when)
+	for kind: Organization.OrgKind in Organization.OrgKind.values():
+		check(GameState.organizations_of_kind(kind, false) == every.get(kind, [] as Array[Organization]),
+			"%s: every body of kind %d there ever was" % [when, kind])
 	var counted := RulesEngine._count_archetypes()
 	check_eq(counted.size(), archetypes.size(), "%s: the kinds of body" % when)
 	for archetype: StringName in archetypes:

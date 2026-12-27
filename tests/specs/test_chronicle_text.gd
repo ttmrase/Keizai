@@ -13,6 +13,7 @@ func run() -> void:
 	_summaries()
 	_a_history()
 	_words_change_nothing()
+	_lands_lost()
 	_creed_that_outlives_its_state()
 	_news()
 	finish()
@@ -337,6 +338,45 @@ func _stream_states() -> Dictionary:
 	for name: StringName in RngService._streams:
 		out[name] = RngService._streams[name].state
 	return out
+
+
+## When a family last lost a place is read off the record once and added to. Asked all
+## through a long world, and after another has taken its place, it must be what going
+## back through the whole record finds.
+func _lands_lost() -> void:
+	SimTestHarness.fresh_world(42)
+	var lost := 0
+	for stage in 8:
+		SimTestHarness.advance(300)
+		lost = _compare_losses("tick %d" % SimClock.current_tick)
+	check_gt(float(lost), 5.0, "families lose land in six hundred years")
+	SimTestHarness.fresh_world(43)
+	SimTestHarness.advance(400)
+	_compare_losses("the next world")
+
+
+func _compare_losses(when: String) -> int:
+	var found := 0
+	for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE, false):
+		for place: StringName in GameState.world.settlements:
+			var walked := _lost_by_walking(house.org_id, place)
+			found += 1 if walked >= 0 else 0
+			if ChronicleText._last_lost(house.org_id, place) != walked:
+				check(false, "%s: when %s last lost %s" % [when, house.org_id, place])
+	check_eq(ChronicleText._last_lost(&"org_none", &"stl_01"), -1, "%s: nobody lost nothing" % when)
+	return found
+
+
+func _lost_by_walking(house_id: StringName, place: StringName) -> int:
+	for i in range(HistoryLog.backbone.size() - 1, -1, -1):
+		var e: HistoryEvent = HistoryLog.backbone[i]
+		if e.event_type != HistoryEvent.EventType.POWER_TRANSFER \
+				or StringName(e.payload.get("from_house_id", "")) != house_id:
+			continue
+		var lands: Array = e.payload.get("settlement_ids", e.payload.get("lost_settlements", []))
+		if StringName(e.payload.get("seized_settlement", "")) == place or lands.has(String(place)):
+			return e.tick
+	return -1
 
 
 ## A creed the fallen state held and the new one takes up in the same season.

@@ -292,7 +292,7 @@ func to_dict() -> Dictionary:
 	if not is_zero_approx(fortune):
 		d["fortune"] = fortune
 	if not reign_marks.is_empty():
-		d["reign_marks"] = reign_marks.duplicate()
+		d["reign_marks"] = reign_marks.duplicate(true)
 	if not offices.is_empty():
 		d["offices"] = offices.duplicate(true)
 	if not hereditary_offices.is_empty():
