@@ -17,8 +17,9 @@
 #   steer      every offer that names a lever: hands off, dials only, dials and
 #              calls, calls on the place only. Behind Levers.reach and
 #              ProphecyBook.FORCED_BY_DIALS, and the prices of what only the god brings.
-#   steer_hunt the same of 討伐, with monsters held at 多い. "One in two; about seven in
-#              ten by a call on the place."
+#   steer_hunt the same of 討伐, with monsters held at 多い. "About one in two, hands off
+#              or with a call on the place: the call adds nothing that can be told
+#              from chance" (68% of 22 hands off, 64% of 22 called, in the last count).
 #   steer_build the same of 普請, every ten years over more seeds. "A town short of
 #              stone and timber never builds of itself; with ore and wood raised about
 #              seven in ten do in the years given" (`build by hand`).

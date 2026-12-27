@@ -441,8 +441,9 @@ vertically, because side by side they do not fit a portrait screen.
 
 **Save history is buffered in memory and written in segments on save**, rather
 than appended continuously. The guarantees are the same — segmented, compressed,
-with an uncompactable lineage backbone — and compaction keeps the buffer bounded,
-so the simpler scheme costs nothing. Note the segment files use Godot's own
+with an uncompactable lineage backbone — but nothing in the game runs the
+compaction, so the buffer is not bounded: everybody who ever lived and every
+event stay in memory and in the save. Note the segment files use Godot's own
 compressed container (deflate), so they are not readable by `gunzip`; the
 extension is `.jsonl.z` rather than the plan's `.jsonl.gz` to avoid implying
 otherwise.
@@ -1562,8 +1563,9 @@ takes an id or a focus (`tab, org, person, doctrine, settlement, event, war`);
 a screen may implement `focus_on`, `current_focus` and `go_back(keep_record)`.
 「次の転機」 runs the clock to the next change of ruler, new doctrine or faith,
 split, great person, major event or prophecy news, at most a century, and leaves
-the world paused on a whole season; turning points come at a median of seven to
-eight years. Ticks have a 12 ms budget per frame. `Palette` gained four text
+the world paused on a whole season; turning points come every 7.1 years on
+average in a quiet world and every 6.0 in an eventful one (measured at the end
+of the fourth wave). Ticks have a 12 ms budget per frame. `Palette` gained four text
 sizes (16, 18, 22, 26 units), a 64-unit touch minimum and `style_action`.
 
 **The chronicle says who and why.** Every sentence now lives in
@@ -1750,3 +1752,332 @@ with the dials up. And land left by a house that dies out still passes to the
 strongest noble house without an event, which three readers (the land's
 story, the chapters, the tombstone) had each guessed at differently —
 `test_farewells` fails four checks on it, 48 of 49 specs pass.
+
+### Fourth wave: one world out of fifteen packages
+
+The third wave ended with two things nobody had seen until the packages met: an
+untouched world told no deeds at all, and land left by a dead house passed
+without a word on the record. Reading the merged game showed more of the same
+kind. Each package had been tuned and looked at alone; the fourth wave is the
+one that treats them as a single game.
+
+**A hardship passes.** The stock world the screenshots are made from — 260 years
+of heavy monsters, 160 of famine, then plenty — stood at 3,015 people in year
+650, where an untouched world had about 40,000. It was not hard times but a
+trap: raids took 0.42% of the people a season against 0.2% natural growth, so
+any threat above about 0.48 shrank the country, which raised the threat, and
+after the fall nothing refilled the land faster than 0.8% a year. Raids now cost
+a little less than growth gives; emptied land fills again, counted only on store
+above what feeds everybody (the first version let a town short of bread raise
+children on the last of its store, and a harvest held at 0.75 became a famine
+that never ebbed: 20 of 48 towns starving at year 600 against 7); a town that
+buys its bread regains people by the room there is. The same world now stands at
+45,000. A young country struck down still stayed down; that waited for the
+settling. The monsters are read from one place (`systems/wilds.gd`): the status
+bar, the dial card, a town's sheet, the five-yearly record under the 年表 and the
+roads say the same, where the bar used to read 0% over a sheet that named a
+beast abroad. From 多い beasts come down on towns, from 跋扈 the long and frontier
+roads shut even in a grown country, and a town behind a front that buys its
+bread goes hungry in about six years instead of twenty. An untouched world now
+tells 22 to 43 deeds in 600 years — mostly a bridge, a tower or a levee under a
+name of its own, now and then a beast strayed out of quiet wilds — and building
+never stops: a town keeps six named works, and past that the oldest is raised
+anew once it is three centuries old. At a harvest of 0.6 or more a calamity laid
+on one place can no longer make it rise by the hunger and fear it brings,
+whether the god pays might for it or plays with that limit off (0 uprisings in
+the wave's 72 runs each, none of them under 0.6; the review below found a way
+round, and at 0.45 and below a call can still decide a rising); what the town
+would suffer anyway still can.
+
+**History without a metronome.** Everything political was reckoned in the same
+season every two and a half years. Read as a chronicle that is a grid: 38% of a
+quiet world's news fell on years divisible by five and one season of the year
+held half of it. Each house, town, state, seat, court and war now reckons in a
+season of its own, told from its id (`systems/phase.gd`), so nothing is saved
+and a replay is the same. The first version's rests were fixed, and those were
+clocks too: over half of all titles rose exactly thirty years after the last,
+and a hard world broke every thirty-one. The rests after a rupture, a rise, a
+change of character and an overturn are therefore spread by a hash. Now 20 to
+22% of the news falls on years divisible by five, and over all the worlds
+together no season of the year holds more than 28%. Quiet worlds had no ruptures
+at all in 600 years; they were given a cause rather than lower thresholds — a
+regime whose legitimacy has sunk makes its towns restless, and cannot alone
+bring one to rise — and about three in four now have 2 to 6, as three eventful
+ones in four have 6 to 15. Land and rank last by rule: no town is taken back
+within a generation except by war, and a title is held 40 years in the median.
+The sentence of a capital seized or a rising is written after asking
+`CivilWar.would_split`, as the split itself does, so it says what followed in
+that season: a country divided and at war, a country fallen whole, or a rising
+nobody speaks for (it was contradicted three times in four once nearly every
+overturn became a war). A season is no dearer for it: the houses due each
+season, the members of a house and the holders of offices are indexes written as
+people move, and the longest season fell from 37–50 ms to 14–25.
+
+**Prophecies about what people do, and a term that is a wager.** The oracle
+could speak only of thrones, houses and creeds, while the dials bear most on
+what the third wave added. Three kinds foretell what the people of one place do:
+a beast brought down (討伐), a work raised under a name (普請), what a lord does
+when the town goes hungry (飢饉). Their odds are computed from the deeds' own
+constants (`game/deed_odds.gd`), so card, price and rule cannot drift apart. A
+short term used to be a raise — a hands-off god earned 92 might a century
+speaking 常 and 144 speaking 急. Now 急 is two fifths of the years for 1.8 times
+the pay (it was three fifths for 1.6; the wave set 1.4, and the balance round
+below raised it), is offered only where the thing can come in time, and ends the
+run of kept prophecies if it fails; the run adds 10% a prophecy up to 40% (it
+was 15% up to 60%); an oath stakes 55% of the reward (it was 40%) for twice the
+pay, worth it only above those odds. A prophecy is settled in the season its
+years run out (a deed a season late used to fulfil it: 12 of 112 in real runs).
+A god who only foretells earns 98 might a century speaking 常, 92 speaking 急 and
+92 speaking 緩, and one who turns every dial that helps earns 1.7 times that,
+over 28 seeds; on seeds 41 to 46 alone it is 2.4 times.
+
+**Who held a place, on the record.** `RegionalStanding` used to write
+`ruling_house_id` itself when a house died out. It now records a
+`POWER_TRANSFER` with `escheat: true`, caused by the house's end and applied in
+`GameState.apply` like every other fact; the outcome did not change (the
+package's check: the same lord in every town in every season of sixteen
+worlds). One reader, `game/land_record.gd`, is the account of who held a place
+and how they came by it, and the region sheet, a house's sheet, the chapters,
+the tombstones and a new 地誌 chapter of the book all read it; on a save from
+before the event it works the silent changes out from what the record does
+hold.
+
+**Deeds, told again after the day.** A deed was news once and then a line in a
+life. Obituaries now say after which beast somebody went and what it had done
+before; a reign's card counts what was built, which beasts were killed or left
+abroad and which villages were lost; a tombstone names what a house left
+standing; a chapter has room for one story of people's answers and a quiet age
+can be named after a levee. Epithets had spread to one seat-holder in five; only
+a deed that earned one gives one now (ending a beast that had taken a life or a
+village, a work that stands, the first granary opened or shut in forty years,
+dying among the sick, abandoning a capital), and 12–17% hold one. At the fastest
+speed the clock no longer stops for the end of a ruler nobody is watching.
+
+**Every screen, once more, at phone size.** The map has one line of furniture
+under the colouring chips, and everything drawn on the land is placed by one
+layout so that no mark, name or sign covers another at the opening zoom (10, 18
+and 27 did in troubled worlds of 6, 8 and 12 towns); the ground under each town
+is drawn. The region sheet answers who, how it fares, what is happening, what
+happened, in that order. The guide is six cards drawn with the game's own
+widgets from the player's own world; the help is one page a screen with every
+number read from the constant that decides it — `test_first_steps` fails on a
+number written out and on any letter under 16 units, `test_reachable` on any
+button under 64.
+
+**What the merge found.** The test runner now fails a spec on any script error
+(an error inside an awaited helper used to let the spec pass): the first full
+run under it found a region sheet reading a key that old beast records do not
+have. Merged, the six packages passed 52 specs; the one 1,000-year run made
+cost 7% more a season than before the wave, past the budget of five, and went
+to the reviewers as a question. Seen only on the merged tree, and left to the
+settling: a mining town that buys its bread dwindled by 0.3% a year untouched,
+and the oracle priced hunts and works as they were before the world package.
+
+### Settling: what the merged game showed
+
+**A town remembers what it held.** Three packages took up what the merge left
+open. A town keeps the most people it ever had (`SettlementState.peak`, one
+saved number), a figure that grows with the towns that have not fallen, so a
+town struck in a growing country is drawn toward what it would have been; below
+70% of it the town resettles, and below all of it while the country as a whole
+holds no more than 84% of what its towns once held — no higher in ordinary
+times, because an ordinary war takes a farming town about that far down and that
+is left to the years. Emptied to a fiftieth in year 200, a town has 0.44 of its
+ground peopled sixty years on (0.30 before); half was the target, given up: left
+alone the same towns hold 0.60, and seven of sixteen are under half. Towns that
+buy their bread had dwindled because the realm stopped its wagons at three
+seasons in store where such a town needs four; the line now follows the need.
+
+**A calendar for each world.** Reckonings and waits were told from ids, the same
+in every world: one house was made 伯爵 in year 38 in nine worlds of twelve. A
+second world must not meet the first one's dates, so the world's seed is in
+every reckoning (`Phase.due`) and every hashed wait (`Phase.wait_of`), and
+anything added asks those two. The deeds, the last step to put a year's lines in
+one season, are asked of each place in its own: the fullest of an eventful world
+holds 31% at most, in the four measured.
+
+**An opening nobody announces.** The first rupture of a world was an
+assassination in years 17 to 38 in 33 worlds of 36, counted down on the 事件 page:
+an opening calm ran out and the nearest enmity killed. The calm was removed, not
+shortened; a killing now needs a wrong the killer's house has not forgiven, and
+the first rupture falls anywhere from year 13 to 185, in the median in year 58,
+with one world of 36 that had none in 600 years. It is still an assassination in
+all but one of the others, in years 17 to 38 in 14 of them. A rupture that lacks
+something which is either there or not reads at most 4割 and is no omen (the mark
+had stood lit for 199 years on a ban that could not come).
+
+**The oracle, after the world changed under it.** Read again from the merged
+rules: more monsters bring out no more hunters, only more who fall, and about
+one 討伐 in two comes true with hands off (68% of 22 in the last count and 44% of
+63 where the harvest was lean as well, 54% of 35 before them); a call on the
+place adds nothing that can be told from chance (64% of 22, beside the 68%). A
+town short only of stone and timber never builds of itself; its offer first ran
+twelve years, in which free dials brought it nine times in ten, so it runs five,
+and seven or eight in ten come. Only a town already starving counts as hunger of
+itself; any other 飢饉 is among the futures only the god brings, at most one offer
+in three. `tools/oracle_tables.sh` prints every table behind the cards.
+
+### Read by seven lenses
+
+Before release the whole was read once more by seven reviewers with one
+question each: do the rules of the record hold in all that was touched; do
+saves of four vintages load and carry on; can the god, with the new reach,
+choose who rules; what do a season, a frame, a save and an old world cost; what
+does a newcomer meet in the first hour; is a 600-year history true as a book
+and told alike on every screen; what breaks at the edges, the tests included.
+They ran and counted rather than read, and every finding went to a checker told
+to refute it: of 73, 71 stood, and nine groups took up seventy. All 52 specs
+had passed on the tree that was read, so what follows no spec had asked.
+
+**A split carried off the sitting head.** Walking two worlds by hand, the
+reviewer of the rules found six of 140 house splits taking a sitting head with
+them, that of the house they left or of another; over 33 worlds it was 121 of
+2,156, with 188 obituaries naming a head of a house not led and 227 dead moved
+into houses founded after their death. Every lineage invariant held all the
+while. The record had two facts where it needed one: a split moved a line, and
+only a succession closed a seat. A split now takes the living of its own house
+and never a head, and the event that moves somebody closes the seat they leave
+(`GameState._move_house`). One birth in eight came within three seasons of a
+sibling: no mother now bears within three seasons of her last child, and the
+birth rate went from 0.055 to 0.059 so that as many are born as before.
+Declined: a house of children only still stands without a head, since the
+alternative conjures one or leaves the living in a house that has ended.
+
+**A renaming moved a war, and a dial picked a town.** Renaming is the one thing
+a player does to the world outside `GodPowerAPI`, on the promise that it
+changes words only. It is also an entry in the record, and the fourth wave told
+the season of a war's campaigns from the id of the entry that declared it: one
+to three towns renamed in year 5 changed the length of eight first wars of 33
+and the outcome of two. The season is now told from the state that broke away,
+and `test_watchlist` holds twin worlds, one with twenty-six renamings, to the
+same record and dice. The settling cut a like door while the review ran: with
+each town asked about monsters in a season of its own, a dial turned up for one
+season picked out that season's towns (1.10 hunts in forty years at the chosen
+town and 0.80 at the others of its season, against 0.12 elsewhere, and a hunter
+can die). Towns now answer to the dial as it stood when the year turned. What
+is told from an id or a season must be something the reader can neither mint
+nor aim at.
+
+**A calamity reached the seat through a deed.** Since the third wave a deed done
+under a calamity called on one place kills nobody. It still weighed in rank and
+loyalty, and a lord's nature can be read off his sheet: sent a plague, a
+cautious lord fled in 67 worlds of 70, and his house lost its land to its own
+servants in 17 against 9 untouched. Such a deed is still told but carries
+`called` and weighs nothing; to the oracle it is neither the answer a 飢饉
+prophecy foretold nor the end of an oath on one. The cap on hardship had a way
+round too: empty a granary with a called drought and let the town's own troubles
+finish the work, two to five years early. A town now keeps count of what its
+granary would hold had nothing been called on single places, and while that
+lasts the ceiling holds: in 180 worlds with the harvest at 0.6, two aiming gods
+each, counted on the tree of that fix (b240a5a, 27 December), one rising came
+that the untouched world did not have and two that it had did not come (five and
+none before). Stated and not closed: a called hardship still lifts a country's
+average unrest up to the ceiling, which a killing and a challenger's claim both
+read; where a rising comes anyway, which town is worst, and so which lord falls,
+can differ; and only hunger was given a second answer: a hunt or a plague met
+under a call still uses up that person's one deed of the kind and the town's
+rest, so a harmless call can keep a chosen hunter from a later deadly hunt.
+
+**Specs that could not fail.** The reviewer of edges planted breaks in what ten
+specs guard, and eighteen of twenty-one went unnoticed: an old save was never
+asked to go on and have a deed, “two quiet worlds” were one seed. A kingmaker
+planted under `ui/` passed the boundary spec: its list named neither the
+ruptures' entry points nor the numbers a calamity moves, and knew a write only
+as a plain `=`; the runner matched names by substring, so a misspelt name
+passed with no spec run. All ten now fail on their breaks, but for one price
+check of the foretold deeds that cannot fail on this tree. The boundary spec
+names the entry points of the ruptures and catches a write to what the world
+keeps by `=`, `+=` or `set()`; its older needles are still plain text, so a
+reading like `x.ideology == null` under `ui/` still fails it. A name that is no
+spec's is a failure. Since every round moved history, specs that named one seed
+failed with nothing wrong; they now look for the world they need
+(`SimTestHarness.alike`).
+
+**A save stopped the world for a frame.** The save every fifty years fell whole
+into one frame: 334 and 340 ms at year 1,000, more each century. Now what must
+see the world stand still is copied out on the main thread, and turning it into
+bytes, writing and reading back is on another for the periodic save, which
+waits, twenty-five years at most, until the clock has stood half a second. One
+such save is still written whole on the main thread: the first to a place whose
+chronicle is already long. The wait has its price: an app killed without a pause
+notice can lose about 75 years where it lost 50, and more if it was running
+ahead. The copy is no cheaper: about 75 ms at year 1,000 and 220 to 280 at year
+3,000. Everybody who ever lived and every event stay in memory and in the save,
+so memory, the size of a save and the time it takes to load grow in a straight
+line with the age of the world: at year 3,000 a save is 7.9 MB, the world holds
+about 300 MB and loads in 2.5 to 3.7 s, against 2.7 MB, about 130 MB and 0.9 s
+at year 1,000 (seed 42 untouched, two runs). Nothing in the game calls
+`HistoryLog.compact`, and it would not bound them: three events in four are
+lineage-critical. A store apart for the dead would; it was put off a release.
+What a season costs does not grow with the world's age: the 7% did not recur in
+paired runs, and the two lookups that walked the whole record are now a table
+and an index.
+
+**True where it was written.** The reader's findings were the most of any lens,
+and the commonest kind among them was a sentence true where it was written and
+false where it is read. The endings of a war spoke for the whole country, and
+with a third state standing they were false. Won beside another state, a war
+now ends in words about the land fought over, a renewal is an annexation (併合, a
+new outcome of `CONFLICT_RESOLVED`) and not a reunification, and the victor of
+a long war is named 平定者, not 統一者. Two rules changed for what the same reader
+met: whoever comes to head one side of a war leaves any war office of the
+other, by an `OFFICE` entry, and the house of the ruler who won answers for
+nothing in the defeat, wherever its land lies. The findings were taken but for
+parts like those below, and the count of ruptures in quiet worlds went to the
+balance round.
+
+**What was declined.** Laying a chapter out by date (the largest thing first is
+a decision); rebuilding what an old save says of a dead person's house (it can
+guess wrong); reading the tabs' scripts on a thread so that no first tap waits
+(nothing has run on a phone, and that is the risky half).
+
+After the fixes: the suite is 53 specs and all pass, in about a quarter of an
+hour at three at a time; `tools/screenshots.sh` draws 266 pictures at phone size
+and fails on any script error. A season costs 4.25 ms quiet, 4.21 eventful and
+4.42 over 1,000 years, against 4.36, 4.23 and 4.34 for the tree before the
+fixes, run alternately the same morning; the third wave closed at 4.49, 4.57 and
+4.90 on another day, which is not a comparison. Runs of one tree differ by a
+tenth with the machine to themselves and by a quarter when it is shared, so the
+budget is held by counting instructions, 119.3 thousand million for the
+1,000-year run of quiet seed 42 against 128.5 before the wave's simulation
+packages. Nothing was run on an Android device: the back button, the pause
+notice that saves the world, a save written from a pool thread, how long the
+copy of an old world holds a frame, and whether one seed gives one history on
+another processor are unverified.
+
+**The balance, measured as one.** Three packages of the fourth wave retuned
+numbers apart — the ground and its deeds, the pace of politics, the oracle — and
+the settling and the fixes moved history again. A last round measured it whole
+(seeds 41–46, 7, 61 and 77, quiet and eventful, three sizes) against the briefs'
+targets: a turning point every 8 to 15 years and no forty without one; 2 to 6
+ruptures in 600 quiet years, 6 to 15 in eventful ones; 0.3 to 1 and 1 to 3 wars
+a century; a drought costing 5 to 15% of the people made good in thirty years;
+about 100 might a century for a god who only speaks, whichever term. It started
+from a turning point every 7.1 years quiet and 6.0 eventful (six worlds and
+four), under the 8 to 15 asked for, because rulers change 26 to 41 times a quiet
+world; one quiet world in six with one rupture; 0.58 and 0.92 wars a century;
+and 急 earning 80 to 常's 92 over fifteen seeds.
+
+It changed no constant of the simulation. A head of state reigns about 25 years
+and a divided country has two to lose; reaching eight years would take reigns of
+about thirty and move every succession, regency and house. So the targets moved,
+not the world: `Census --pace` now asks for a turning point every 6 to 10 years
+quiet and 5 to 7 eventful, no gap over forty in most worlds, 2 to 6 and 6 to 15
+ruptures in about three worlds of four, and 0.5 to 3 wars a century in an
+eventful run. Two prices of the oracle moved. 急 pays 1.8 times (it was 1.4), the
+most that keeps a god who farms the dials under twice one who does not over 28
+seeds, and 絶家 is priced at 1.3 over the members left (it was 1.6), since about
+two in five come and it was paid as if three did.
+
+Measured and left: a harvest held at 0.6 or 0.75 quiets history instead of
+stirring it, because the bodies that would challenge the state wither with the
+towns; a rising takes about 0.45 or less. Letting hunger anger a town sooner
+brought the risings back, but it shut four roads in five for as long as the dial
+was held and let a call on one place decide whether a world rose, and where. (At
+0.45 and below a call can decide that already, and `tools/aiming_god.gd` asks
+nothing under 0.6.) A foretold murder comes about two times in five and is
+priced with the ban at three in four; offering either only when its date was
+near made the ban a certainty and all but took the murder out of the oracle. A
+farming god still earns 2.4 times a hands-off one on seeds 41 to 46, and a sworn
+急 on the dearest kinds promises more than the vessel of 300 holds, which the
+card says.

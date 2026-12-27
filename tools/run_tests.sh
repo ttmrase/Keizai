@@ -3,7 +3,7 @@
 #
 #   tools/run_tests.sh                 # every spec, 3 at a time
 #   tools/run_tests.sh -j 4 war uji    # just these, 4 at a time
-#   tools/run_tests.sh --fast          # the specs that finish in about a minute
+#   tools/run_tests.sh --fast          # the 13 quick specs, about two minutes
 #
 # One process per spec is the point: a single process running all of them takes
 # hours and shares static state between worlds. Each spec also gets its own
