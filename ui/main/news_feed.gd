@@ -371,7 +371,8 @@ static func classify(e: HistoryEvent) -> Dictionary:
 			return _item(e, Weight.NOTABLE, "分派", Palette.ACCENT, &"tree", "lineage")
 		HistoryEvent.EventType.CONFLICT_DECLARED:
 			if e.payload.has("war"):
-				var renewal: bool = String(e.payload["war"].get("cause", "")) == "renewal"
+				var renewal: bool = String(e.payload["war"].get("cause", "")) == "renewal" \
+					and not Timeline.is_first_war(e)
 				return _item(e, Weight.MAJOR, "再戦" if renewal else "開戦", Palette.DANGER,
 					&"swords", "incidents")
 		HistoryEvent.EventType.CONFLICT_RESOLVED:

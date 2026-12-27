@@ -102,6 +102,7 @@ const OUTCOME_LABELS := {
 	"restoration": "復古",
 	"revolution": "革命の成就",
 	"reunification": "再統一",
+	"annexation": "併合",
 	"peace": "講和",
 }
 
@@ -125,6 +126,15 @@ static func war_of(polity_id: StringName) -> WarState:
 
 static func outcome_label(outcome: String) -> String:
 	return OUTCOME_LABELS.get(outcome, "終戦")
+
+
+## Whether any state but these two stands: a war between two of three neither parts
+## the whole country nor makes it one.
+static func others_stand(a: Organization, b: Organization) -> bool:
+	for polity in GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM):
+		if polity != a and polity != b:
+			return true
+	return false
 
 
 ## The state a family's cause lies with: whichever governs most of the land it
@@ -516,6 +526,8 @@ static func _region_list(ids: Array) -> String:
 static func step(tick: int) -> void:
 	if tick % SimConfig.POWER_RECALC_EPOCH_TICKS == 0:
 		_decay_fortunes()
+	for war in GameState.world.wars:
+		Offices.leave_the_other_side(war, tick)
 	# Each war has a season for its campaigns, its own (see Phase).
 	for war in GameState.world.wars.duplicate():
 		if Phase.due(war.war_id, tick, SimConfig.TICKS_PER_YEAR):
@@ -845,6 +857,8 @@ static func _check_end(war: WarState, tick: int) -> void:
 ## Ends a war: "a" or "b" won it outright, "" means both were too worn out to
 ## go on and the border holds where it is.
 static func _conclude(war: WarState, winner_side: String, tick: int) -> void:
+	# The last battle may have put somebody new at the head of a side.
+	Offices.leave_the_other_side(war, tick)
 	if winner_side == "":
 		_make_peace(war, tick)
 	else:
@@ -855,8 +869,9 @@ static func _conclude(war: WarState, winner_side: String, tick: int) -> void:
 static func _make_peace(war: WarState, tick: int) -> void:
 	var a := GameState.get_organization(war.side_a)
 	var b := GameState.get_organization(war.side_b)
-	var lines: Array[String] = ["国は%sと%sの二つに分かれたまま、境が定まった" % [
-		a.formal_name(), b.formal_name()]]
+	var others := others_stand(a, b)
+	var lines: Array[String] = [("%sと%sのあいだに境が定まった" if others
+		else "国は%sと%sの二つに分かれたまま、境が定まった") % [a.formal_name(), b.formal_name()]]
 	Offices.settle_war_command(war, "", tick)
 	for polity in [a, b]:
 		polity.legitimacy = maxf(0.1, polity.legitimacy - 0.05)
@@ -867,7 +882,7 @@ static func _make_peace(war: WarState, tick: int) -> void:
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.CONFLICT_RESOLVED,
 		tick,
-		ChronicleText.war_in_peace(a, b, war.years(tick), EventNames.of_id(war.war_id)),
+		ChronicleText.war_in_peace(a, b, war.years(tick), EventNames.of_id(war.war_id), others),
 		EventNames.stamped({
 			"war_id": String(war.war_id),
 			"outcome": "peace",
@@ -886,7 +901,8 @@ static func _make_peace(war: WarState, tick: int) -> void:
 static func _settle_victory(war: WarState, winner_side: String, tick: int) -> void:
 	var winner := GameState.get_organization(war.side_a if winner_side == "a" else war.side_b)
 	var loser := GameState.get_organization(war.side_b if winner_side == "a" else war.side_a)
-	var outcome := "reunification" if war.cause == "renewal" \
+	var others := others_stand(winner, loser)
+	var outcome := ("annexation" if others else "reunification") if war.cause == "renewal" \
 		else ("restoration" if winner_side == "a" else "revolution")
 	var rng := RngService.stream(&"war")
 
@@ -899,6 +915,10 @@ static func _settle_victory(war: WarState, winner_side: String, tick: int) -> vo
 		if house.standing != Organization.Standing.NOBLE:
 			continue
 		var realm := realm_of_house(house)
+		# The family at the head of the winning side answers for nothing, wherever its
+		# land lies.
+		if house == winner_house and realm == loser.org_id:
+			continue
 		if realm == loser.org_id and not war.defectors.has(house.org_id):
 			losers.append(house)
 		elif realm == winner.org_id:
@@ -941,13 +961,16 @@ static func _settle_victory(war: WarState, winner_side: String, tick: int) -> vo
 	var headline := ""
 	match outcome:
 		"restoration":
-			headline = "%sは%sを打ち破った。旧き秩序は国を取り戻した。" % [
+			headline = ("%sは%sを打ち破った。旧き秩序は、背いた地を取り戻した。" if others
+				else "%sは%sを打ち破った。旧き秩序は国を取り戻した。") % [
 				winner.formal_name(), loser.formal_name()]
 		"revolution":
-			headline = "%sは%sを打ち倒した。新しい秩序が国を手にした。" % [
+			headline = ("%sは%sを打ち倒した。新しい秩序が、その地を手にした。" if others
+				else "%sは%sを打ち倒した。新しい秩序が国を手にした。") % [
 				winner.formal_name(), loser.formal_name()]
 		_:
-			headline = "%sは%sを併せ、国はふたたび一つになった。" % [
+			headline = ("%sは%sを併せた。だが、国はなお一つではない。" if others
+				else "%sは%sを併せ、国はふたたび一つになった。") % [
 				winner.formal_name(), loser.formal_name()]
 	var attainted: Array = []
 	var reduced_ids: Array = []
@@ -966,7 +989,8 @@ static func _settle_victory(war: WarState, winner_side: String, tick: int) -> vo
 	var pardoned: Array[Organization] = []
 	for id in war.defectors:
 		var house := GameState.get_organization(id)
-		if house != null and house.is_active():
+		# Nor is it pardoned by itself for having come over to its own side.
+		if house != null and house.is_active() and house != winner_house:
 			pardoned.append(house)
 	if not pardoned.is_empty():
 		lines.append("寝返った%sは赦された" % _house_list(pardoned))
@@ -1276,7 +1300,8 @@ static func _declare_renewal(a: Organization, b: Organization, tick: int) -> voi
 	HistoryLog.emit_event(
 		HistoryEvent.EventType.CONFLICT_DECLARED,
 		tick,
-		"休戦は終わった。%sと%sは、ふたたび国を一つにしようと戦を構えた。" % [
+		("%sと%sは、分かれた国を一つにしようと戦を構えた。" if EventNames.wars_between(a, b).is_empty()
+			else "休戦は終わった。%sと%sは、ふたたび国を一つにしようと戦を構えた。") % [
 			a.formal_name(), b.formal_name()],
 		{
 			"war": {

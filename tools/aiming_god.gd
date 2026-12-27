@@ -168,7 +168,7 @@ func _fight(god: String, rep: int, tally: Array) -> String:
 		winner = "a"
 	elif _ended == "revolution":
 		winner = "b"
-	elif _ended == "reunification":
+	elif _ended in ["reunification", "annexation"]:
 		var a := GameState.get_organization(war.side_a)
 		winner = "a" if a != null and a.is_active() else "b"
 	tally[0] += 1

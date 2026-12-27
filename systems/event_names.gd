@@ -210,21 +210,36 @@ static func war(rebel: Array[StringName], winner: Organization, ground: String,
 
 ## The two halves at it again. They may both have been founded anew since.
 static func renewed_war(a: Organization, b: Organization) -> String:
-	var line_a := _line_of_states(a)
-	var line_b := _line_of_states(b)
-	for i in range(HistoryLog.backbone.size() - 1, -1, -1):
-		var e: HistoryEvent = HistoryLog.backbone[i]
-		if e.event_type != HistoryEvent.EventType.CONFLICT_DECLARED or not e.payload.has("war"):
-			continue
-		var sides: Dictionary = e.payload["war"]
-		var x := StringName(sides.get("side_a", ""))
-		var y := StringName(sides.get("side_b", ""))
-		if of_event(e) != "" and (line_a.has(x) and line_b.has(y) or line_a.has(y) and line_b.has(x)):
+	for e in wars_between(a, b):
+		if of_event(e) != "":
 			return again(of_event(e))
 	var here := _place(CivilWar.capital_of(a))
 	var there := _place(CivilWar.capital_of(b))
 	return coin(["%s・%s戦役" % [here, there] if here != "" and there != "" else "",
 		"%s戦役" % here if here != "" else ""])
+
+
+## The wars two states have fought, the latest first.
+static func wars_between(a: Organization, b: Organization) -> Array[HistoryEvent]:
+	var out: Array[HistoryEvent] = []
+	for i in range(HistoryLog.backbone.size() - 1, -1, -1):
+		var e: HistoryEvent = HistoryLog.backbone[i]
+		if e.event_type == HistoryEvent.EventType.CONFLICT_DECLARED and e.payload.has("war") \
+				and was_between(e, a, b):
+			out.append(e)
+	return out
+
+
+## Whether a war was between these two states: whether its sides were what stood in
+## the line of each of them when it began. A state that has since walked out of one
+## of them was not a side of its own then.
+static func was_between(declared: HistoryEvent, a: Organization, b: Organization) -> bool:
+	var sides: Dictionary = declared.payload["war"]
+	var x := StringName(sides.get("side_a", ""))
+	var y := StringName(sides.get("side_b", ""))
+	var then_a := _stood_at(_line_of_states(a), declared.tick)
+	var then_b := _stood_at(_line_of_states(b), declared.tick)
+	return then_a == x and then_b == y or then_a == y and then_b == x
 
 
 static func battle(field: SettlementState) -> String:
@@ -380,11 +395,19 @@ static func _house_behind(org: Organization) -> Organization:
 	return GameState.get_organization(head.house_org_id) if head != null else null
 
 
-## A state and every state it was founded out of.
-static func _line_of_states(polity: Organization) -> Dictionary:
-	var out := {}
+## A state and every state it was founded out of, itself first.
+static func _line_of_states(polity: Organization) -> Array[Organization]:
+	var out: Array[Organization] = []
 	var walk := polity
-	while walk != null and not out.has(walk.org_id):
-		out[walk.org_id] = true
+	while walk != null and not out.has(walk):
+		out.append(walk)
 		walk = GameState.get_organization(walk.parent_org_id)
 	return out
+
+
+## Which of a line of states stood in a given season.
+static func _stood_at(line: Array[Organization], tick: int) -> StringName:
+	for polity in line:
+		if polity.founding_tick <= tick:
+			return polity.org_id
+	return &""

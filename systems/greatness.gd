@@ -52,7 +52,7 @@ const FIELD_HINTS := {
 	"arms": "内戦を勝ち抜いて国を一つに戻す。劣勢の側を勝たせる。魔物の極まった時代を鎮める",
 	"faith": "興した信仰が世の半ばに広がる、あるいは二百年のあいだ三地方以上に根付く。信仰を大きく広げる",
 	"craft": "世で最初の商い・職人・魔術・討伐のギルドを興し、それが世で最も力ある組織になる",
-	"change": "体制を倒し、その新しい秩序を百三十年以上続かせる",
+	"change": "体制を倒すか、背いて国を立て、その新しい秩序を百三十年以上続かせる",
 	"house": "当主として家格を二段以上引き上げて公爵か王家に至らせ、五十年後もその家をそこに留める",
 	"thought": "興した思想が二つ以上の国の国是として長く続く、百五十年国是であり続ける、あるいは国是となって四つ以上の思想を生む",
 }
@@ -277,25 +277,43 @@ static func _watch_offices(tick: int) -> void:
 			polity.reign_marks[mk] = marks
 
 
+## How many years somebody was in a seat, for the grounds to give: what the record
+## of it says, as their life and the roll of reigns do. A watch sees a head come and
+## go only at its next round, so its own count can be a year out; what is judged is
+## still that count. `spans` are [start, end]; those over by `since` are not meant.
+static func _years_served(spans: Array, since: int, tick: int) -> int:
+	var years := 0
+	for span: Array in spans:
+		var end := int(span[1]) if int(span[1]) >= 0 else tick
+		if end > since:
+			years += int((end - int(span[0])) / SimConfig.TICKS_PER_YEAR)
+	return years
+
+
 static func _judge_office(polity: Organization, key: String, marks: Dictionary, tick: int) -> void:
 	var person := GameState.get_person(StringName(marks.get("person", "")))
 	if person == null or not polity.is_active():
 		return
 	var years := int((tick - int(marks.get("since", tick))) / SimConfig.TICKS_PER_YEAR)
+	var spans: Array = []
+	for record in person.office_history:
+		if String(record.get("office", "")) == key and String(record.get("polity", "")) == String(polity.org_id):
+			spans.append([record.get("start", 0), record.get("end", -1)])
+	var served := _years_served(spans, int(marks.get("since", tick)), tick)
 	if key == "regent":
 		var grew := _people_of(polity) / maxf(1.0, float(marks.get("people", 0.0)))
 		if years >= REGENT_YEARS and bool(marks.get("calm", false)) \
 				and float(marks.get("min", 0.0)) >= GOOD_REIGN_FLOOR and grew >= 1.2:
 			_recognise(person, "rule", "名摂政",
 				"%d年にわたり%sの摂政として国を執り、民は%d%%増え、乱は一度も起きなかった。" % [
-					years, polity.formal_name(), int((grew - 1.0) * 100.0)],
+					served, polity.formal_name(), int((grew - 1.0) * 100.0)],
 				[polity.origin_event_id], tick)
 	elif key == "treasurer":
 		var richer := _wealth_of_realm(polity) / maxf(1.0, float(marks.get("wealth", 0.0)))
 		if years >= TREASURER_YEARS and richer >= TREASURER_GROWTH \
 				and float(marks.get("min", 0.0)) >= 0.5:
 			_recognise(person, "craft", "名財務官",
-				"%d年にわたり%sの財務官を務め、国の富を%d%%増やした。" % [years,
+				"%d年にわたり%sの財務官を務め、国の富を%d%%増やした。" % [served,
 					polity.formal_name(), int((richer - 1.0) * 100.0)],
 				[polity.origin_event_id], tick)
 
@@ -334,6 +352,11 @@ static func _judge_reign(org: Organization, marks: Dictionary, tick: int) -> voi
 	if person == null:
 		return
 	var years := int((tick - int(marks.get("start", tick))) / SimConfig.TICKS_PER_YEAR)
+	var spans: Array = []
+	for t in person.role_history:
+		if t.org_id == org.org_id:
+			spans.append([t.start_tick, t.end_tick])
+	var served := _years_served(spans, int(marks.get("start", tick)), tick)
 	match org.kind:
 		Organization.OrgKind.POLITICAL_SYSTEM:
 			if not org.is_active():
@@ -342,7 +365,7 @@ static func _judge_reign(org: Organization, marks: Dictionary, tick: int) -> voi
 					and org.legitimacy >= RESTORER_HIGH:
 				_recognise(person, "rule", "中興の祖",
 					"傾いた%sの威信を立て直し、%d年にわたって国を保った。" % [
-						org.formal_name(), years], [org.origin_event_id], tick)
+						org.formal_name(), served], [org.origin_event_id], tick)
 				return
 			var grew := _people_of(org) / maxf(1.0, float(marks.get("people", 0.0)))
 			if years >= GOOD_REIGN_YEARS and bool(marks.get("calm", false)) \
@@ -350,7 +373,7 @@ static func _judge_reign(org: Organization, marks: Dictionary, tick: int) -> voi
 					and grew >= GOOD_REIGN_GROWTH:
 				_recognise(person, "rule", "名君",
 					"%d年の治世のあいだ%sの民は%d%%増え、乱は一度も起きなかった。" % [
-						years, org.formal_name(), int((grew - 1.0) * 100.0)],
+						served, org.formal_name(), int((grew - 1.0) * 100.0)],
 					[org.origin_event_id], tick)
 		Organization.OrgKind.RELIGION:
 			var now := Religion._regions_holding(org.org_id)
@@ -524,11 +547,25 @@ static func _judge_change(polity: Organization, age: int, tick: int) -> void:
 		return
 	var parent := GameState.get_organization(polity.parent_org_id)
 	var claimant := GameState.get_organization(StringName(origin.payload.get("claimant_org_id", "")))
+	var toppled := kind == "refounding" or _won_its_first_war(polity)
 	_recognise(leader, "change", "変革者",
-		"%sを率いて%sを倒し、その新しい秩序は%s。" % [
+		("%sを率いて%sを倒し、その新しい秩序は%s。" if toppled
+			else "%sを率いて%sに背き、国を立て、その新しい秩序は%s。") % [
 			claimant.formal_name() if claimant != null else "同志",
 			parent.formal_name() if parent != null else "旧き国", _lasted(polity, age)],
 		[origin.event_id], tick)
+
+
+## Whether a state that broke away beat the one it broke from in the war that
+## followed, rather than made peace with it.
+static func _won_its_first_war(polity: Organization) -> bool:
+	for e: HistoryEvent in HistoryLog.backbone:
+		if e.tick >= polity.founding_tick and e.event_type == HistoryEvent.EventType.CONFLICT_RESOLVED \
+				and e.payload.has("war_id") \
+				and String(polity.org_id) in [String(e.payload.get("side_a", "")), String(e.payload.get("side_b", ""))]:
+			return String(e.payload.get("winner", "")) == String(polity.org_id) \
+				and String(e.payload.get("loser", "")) == String(polity.parent_org_id)
+	return false
 
 
 ## A war won outright, by whoever ruled the winning side at its end. Called by
@@ -573,6 +610,10 @@ static func consider_war(ending: HistoryEvent, tick: int) -> void:
 		# Won from behind with no commander of its own: the ruler led it.
 		_recognise(person, "arms", "名将",
 			"劣勢から%sを打ち破り、%d年の戦を勝利に導いた。" % [loser_name, years],
+			[ending.event_id], tick)
+	elif years >= UNIFIER_YEARS and CivilWar.others_stand(GameState.get_organization(winner_id), loser):
+		_recognise(person, "arms", "平定者",
+			"%d年の戦の末に%sを破り、その地を併せた。" % [years, loser_name],
 			[ending.event_id], tick)
 	elif years >= UNIFIER_YEARS:
 		_recognise(person, "arms", "統一者",

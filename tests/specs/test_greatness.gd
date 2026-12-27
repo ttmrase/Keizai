@@ -8,6 +8,8 @@ const SLOT := 6
 func run() -> void:
 	_check_recognition_is_recorded()
 	_check_founder_of_a_lasting_state()
+	_check_years_are_the_records()
+	_check_who_toppled_what()
 	_check_rarity_and_determinism()
 	finish()
 
@@ -82,6 +84,72 @@ func _check_founder_of_a_lasting_state() -> void:
 			% Greatness.FOUNDER_YEARS)
 	else:
 		check(not named, "no founder is named for a state that did not last, or a reign too short")
+
+
+## The years the grounds give are those the record of the seat gives, whatever
+## season the watch came round in: a late watch counts one more, or one fewer.
+func _check_years_are_the_records() -> void:
+	SimTestHarness.fresh_world(7202)
+	SimTestHarness.advance(200 * SimConfig.TICKS_PER_YEAR)
+	var polity := HouseRank.dominant_realm()
+	for shift: Array in [[-1, 4], [3, 1]]:
+		var person: NotableIndividual = null
+		for p in GameState.living_people():
+			if p.role_history.is_empty() and p.office_history.is_empty() and p.is_adult(SimClock.current_tick) \
+					and not Greatness.is_great(p.person_id):
+				person = p
+				break
+		check(person != null, "somebody to have reigned")
+		if person == null:
+			return
+		var tick := SimClock.current_tick
+		var t := RoleTenure.new()
+		t.org_id = polity.org_id
+		# The watch counts thirty-five of either: the one is a year shorter, the other longer.
+		t.start_tick = tick - 36 * 4 - int(shift[0])
+		t.end_tick = tick - int(shift[1])
+		person.role_history.append(t)
+		person.office_history.append({"office": "treasurer", "polity": String(polity.org_id), "house": "",
+			"start": t.start_tick, "end": t.end_tick})
+		var served := int((t.end_tick - t.start_tick) / SimConfig.TICKS_PER_YEAR)
+		var marks := {"ruler": String(person.person_id), "person": String(person.person_id),
+			"start": tick - 35 * 4 - 3, "since": tick - 35 * 4 - 3, "low": 1.0, "min": 1.0, "calm": true,
+			"people": 1.0, "wealth": 1.0}
+		Greatness._judge_reign(polity, marks, tick)
+		Greatness._judge_office(polity, "treasurer", marks, tick)
+		var said := Greatness.entries_of(person.person_id)
+		check_eq(said.size(), 2, "a good reign and a good treasurer")
+		for entry in said:
+			check(String(entry["text"]).begins_with("%d年" % served),
+				"%d years in the seat: %s" % [served, entry["text"]])
+
+
+## A state that broke away and made peace with the one it left did not topple it.
+func _check_who_toppled_what() -> void:
+	for peace in [false, true]:
+		SimTestHarness.fresh_world(6203)
+		SimTestHarness.advance(100)
+		var old := HouseRank.dominant_realm()
+		var claimant: Organization = null
+		for body in GameState.organizations_of_kind(Organization.OrgKind.FACTION):
+			if claimant == null and body.leader_person_id != &"":
+				claimant = body
+		var ids := old.governs_settlement_ids.duplicate()
+		CivilWar.split_country(old, {"org": claimant, "ground": "議会"},
+			{"loyal": ids.slice(0, ids.size() / 2), "rebel": ids.slice(ids.size() / 2), "share": 0.5,
+				"forced": false}, PoliticalSystemAxes.LegitimacyBasis.ELECTED,
+			PoliticalSystemAxes.DecisionStructure.ASSEMBLY, {}, SimClock.current_tick)
+		var war: WarState = CivilWar.wars()[0]
+		var young := GameState.get_organization(war.side_b)
+		CivilWar._conclude(war, "" if peace else "b", SimClock.current_tick)
+		var leader := claimant.leader_person_id
+		Greatness._judge_change(young, 130, SimClock.current_tick)
+		var said := Greatness.entries_of(leader).filter(func(g: Dictionary) -> bool: return g["field"] == "change")
+		check_eq(said.size(), 1, "who led it is remembered either way")
+		if said.is_empty():
+			continue
+		check_eq(String(said[0]["text"]).contains("を倒し"), not peace, "for what they did: %s" % said[0]["text"])
+		check_eq(String(said[0]["text"]).contains("に背き"), peace, "and no more: %s" % said[0]["text"])
 
 
 ## Every state that somebody took and that then lasted the full span names

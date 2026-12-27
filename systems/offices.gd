@@ -781,10 +781,26 @@ static func appoint_war_command(war: WarState, tick: int) -> void:
 					{"war_id": String(war.war_id)})
 
 
+## Somebody who comes to the head of one side of a war commands nothing for the
+## other: whatever of its command they held falls vacant.
+static func leave_the_other_side(war: WarState, tick: int) -> void:
+	for pair: Array in [[war.side_a, war.side_b], [war.side_b, war.side_a]]:
+		var polity := GameState.get_organization(pair[0])
+		var enemy := GameState.get_organization(pair[1])
+		if polity == null or enemy == null or enemy.leader_person_id == &"" \
+				or enemy.leader_person_id == polity.leader_person_id:
+			continue
+		for key in WAR_SEATS:
+			if StringName(polity.offices.get(key, {}).get("person", "")) == enemy.leader_person_id:
+				_vacate(polity, key, "other_side", tick, {"war_id": String(war.war_id)})
+
+
 ## What the commanders won or lost, written to their families; then they stand
 ## down. Called by CivilWar as a war ends, before a losing state is dissolved.
 static func settle_war_command(war: WarState, winner_side: String, tick: int) -> Array[String]:
 	var lines: Array[String] = []
+	var victors := CivilWar.ruling_house_of(GameState.get_organization(
+		war.side_a if winner_side == "a" else war.side_b)) if winner_side != "" else null
 	for side in ["a", "b"]:
 		var polity := GameState.get_organization(war.side_a if side == "a" else war.side_b)
 		if polity == null:
@@ -802,7 +818,8 @@ static func settle_war_command(war: WarState, winner_side: String, tick: int) ->
 					"%sは%sの%sとして、%s。" % [ChronicleText.named(person, house.org_id)
 						if person != null else house.formal_name(), polity.formal_name(), label_of(key, polity),
 						ChronicleText.commanded(EventNames.of_id(war.war_id), result)], house.org_id)
-				if result == "defeat" and key == "general":
+				# A family that rules the winning side answers for no defeat.
+				if result == "defeat" and key == "general" and house != victors:
 					_emit(polity, "blemish", key, person.person_id if person != null else &"", tick,
 						{"kind": "defeat", "weight": 0.25, "war_id": String(war.war_id)},
 						"%s%sは、敗戦の責を負った。" % ["総大将を出した" if person != null else "",

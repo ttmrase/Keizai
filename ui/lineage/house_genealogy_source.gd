@@ -89,8 +89,30 @@ func earliest_shown() -> StringName:
 	return heads[mini(heads_shown, heads.size()) - 1] if heads_shown > 0 and not heads.is_empty() else &""
 
 
+## Whether going further back would show anybody: the heads not reached yet may all be
+## here already, as children or partners of later ones.
 func can_reach_back() -> bool:
-	return heads_shown > 0 and _all_heads().size() > heads_shown
+	if heads_shown <= 0:
+		return false
+	var heads := _all_heads().size()
+	if heads <= heads_shown:
+		return false
+	var now := heads_shown
+	var here := all_ids().size()
+	heads_shown = heads
+	var there := all_ids().size()
+	heads_shown = now
+	return there > here
+
+
+## Goes back as many heads as a press does, and on until that has shown somebody.
+func reach_back() -> void:
+	var here := all_ids().size()
+	var heads := _all_heads().size()
+	while heads_shown < heads:
+		heads_shown += HEADS_AT_ONCE
+		if all_ids().size() > here:
+			return
 
 
 func _all_heads() -> Array[StringName]:

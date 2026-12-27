@@ -11,6 +11,9 @@ func run() -> void:
 	_check_forced_wars()
 	_check_mid_war_round_trip()
 	_check_determinism()
+	_check_how_the_country_stood()
+	_check_first_war_is_no_renewal()
+	_check_nobody_commands_both_sides()
 	_check_long_run()
 	finish()
 
@@ -250,6 +253,148 @@ func _check_determinism() -> void:
 		var ending := _resolution_of(war_id)
 		endings.append("%d|%s" % [ending.tick, ending.description] if ending != null else "open")
 	check_eq(endings[1], endings[0], "the same world fights the same war to the same end")
+
+
+## A region of a state walks out of it, without a war, and is a state itself.
+func _secede(parent: Organization) -> Organization:
+	var child := Organization.new()
+	child.org_id = GameState.mint_org_id()
+	child.kind = Organization.OrgKind.POLITICAL_SYSTEM
+	child.archetype_id = parent.archetype_id
+	child.parent_org_id = parent.org_id
+	child.founding_tick = SimClock.current_tick
+	child.ideology = parent.ideology.clone()
+	child.ideology_baseline = child.ideology.clone()
+	child.leadership_title = parent.leadership_title
+	child.display_name = "離れ国"
+	child.governs_settlement_ids = [parent.governs_settlement_ids.back()] as Array[StringName]
+	HistoryLog.emit_event(HistoryEvent.EventType.SCHISM, SimClock.current_tick, "離れ国が分かれた。",
+		{"organization": child.to_dict(), "schism_kind": "secession",
+			"seceded_settlements": Organization._names_to_strings(child.governs_settlement_ids)},
+		child.org_id, &"", parent.origin_event_id)
+	return GameState.get_organization(child.org_id)
+
+
+func _voice() -> EraTale.Voice:
+	var v := EraTale._voice(0, EraBook._nothing_noted(), false)
+	v.now = SimClock.current_tick
+	v.at = SimClock.current_tick
+	return v
+
+
+## Two sides are the whole country only where no third state stands.
+func _check_how_the_country_stood() -> void:
+	for third in [false, true]:
+		for end: String in ["a", "b", "", "renewal"]:
+			var war := _start_war(6201)
+			if war == null:
+				continue
+			var a := GameState.get_organization(war.side_a)
+			var b := GameState.get_organization(war.side_b)
+			var context := "ending '%s' with%s a third state" % [end, "" if third else "out"]
+			if third:
+				var c := _secede(a)
+				var v := _voice()
+				v.index = 1
+				v.from = SimClock.current_tick + 1
+				var scene := EraTale._say_scene(v)
+				check(scene.contains("戦を続け") and not scene.contains("分かれて戦った"),
+					"a chapter opens with who is fighting and who is not: %s" % scene)
+				check(scene.find(c.display_name) > scene.find("戦を続け"), "the third apart: %s" % scene)
+			if end == "renewal":
+				war.cause = "renewal"
+			CivilWar._conclude(war, "a" if end == "renewal" else end, SimClock.current_tick)
+			var ending := _resolution_of(war.war_id)
+			var told := EraTale._war_ends(_voice(), ending)
+			for said: String in [ending.description, told, "、".join(ending.payload["aftermath"])]:
+				for claim: String in ["国を取り戻した", "国を手にした", "ふたたび一つに", "国は二つのまま", "国は%sと" % a.formal_name()]:
+					check(not third or not said.contains(claim), "%s: %s" % [context, said])
+			if not third:
+				var claim: String = {"a": "国を取り戻した", "b": "国を手にした", "": "国は二つのまま",
+					"renewal": "ふたたび一つに"}[end]
+				check(ending.description.contains(claim) and told.contains(claim), "%s: %s" % [context, told])
+			if end == "renewal":
+				check_eq(ending.payload["outcome"], "annexation" if third else "reunification", context)
+			check_eq((a if end == "b" else b).is_active(), end == "", "%s: whether the beaten side stands" % context)
+
+
+## 「ふたたび」 is for two that have fought: a state that walked out in peace has not
+## fought the one it left, whatever wars that one had before.
+func _check_first_war_is_no_renewal() -> void:
+	var war := _start_war(6202)
+	if war == null:
+		return
+	var a := GameState.get_organization(war.side_a)
+	var b := GameState.get_organization(war.side_b)
+	CivilWar._conclude(war, "", SimClock.current_tick)
+	SimTestHarness.advance(4)
+	var c := _secede(b)
+	SimTestHarness.advance(4)
+	var renewals: Array[Array] = []
+	for pair: Array in [[b, c, true], [a, b, false], [a, b, false]]:
+		CivilWar._declare_renewal(pair[0], pair[1], SimClock.current_tick)
+		var declared := HistoryLog.find_event(CivilWar.wars().back().war_id)
+		var first: bool = pair[2]
+		check_eq(Timeline.is_first_war(declared), first, "whether these two have fought before")
+		check_eq(EventNames.of_event(declared).contains("次"), not first, "and what the war is called")
+		var told := EraTale._war(_voice(), declared)
+		for said: String in [declared.description, told, EraTale.brief(declared)]:
+			check_eq(said.contains("休戦"), not first, "a truce ends only where there was one: %s" % said)
+		check_eq(NewsFeed.classify(declared)["label"], "開戦" if first else "再戦", "and the news says the same")
+		renewals.append([declared, first])
+		CivilWar._conclude(CivilWar.wars().back(), "", SimClock.current_tick)
+	# And what led to each is asked once all are on the record: the war before it
+	# between the same two, not their forebears' and not one fought since.
+	var last := war.war_id
+	for renewal: Array in renewals:
+		var declared: HistoryEvent = renewal[0]
+		var first: bool = renewal[1]
+		var led := CauseThread.of(declared)
+		var ends := led.filter(func(l: Dictionary) -> bool: return l["why"] == "先の戦の結末").map(
+			func(l: Dictionary) -> String: return String((l["event"] as HistoryEvent).payload["war_id"]))
+		check_eq(led.any(func(l: Dictionary) -> bool: return l["why"] == "この戦の始まり"), not first,
+			"a first war comes of no war before it")
+		check(ends.is_empty() if first else ends.has(String(last)), "the last war of the two led to this one: %s" % [ends])
+		if not first:
+			last = declared.event_id
+
+
+## The general of one side comes to the other side's throne: he puts the command
+## down, and neither he nor his family is among the beaten when his side wins.
+func _check_nobody_commands_both_sides() -> void:
+	var crossed := 0
+	for world_seed in [6201, 6203, 6204]:
+		var war := _start_war(world_seed)
+		if war == null:
+			continue
+		var a := GameState.get_organization(war.side_a)
+		var b := GameState.get_organization(war.side_b)
+		var held: Dictionary = a.offices.get("general", {})
+		if held.is_empty():
+			continue
+		crossed += 1
+		var general := GameState.get_person(StringName(held["person"]))
+		var house := GameState.get_organization(general.house_org_id)
+		var blemishes := house.blemishes.size()
+		HistoryLog.emit_event(HistoryEvent.EventType.SUCCESSION, SimClock.current_tick, "敵方の座を継いだ。",
+			{"title": b.leadership_title, "previous_leader_id": String(b.leader_person_id)}, b.org_id, general.person_id)
+		CivilWar.step(SimClock.current_tick)
+		check(StringName(a.offices.get("general", {}).get("person", "")) != general.person_id,
+			"seed %d: nobody commands the armies of one side from the throne of the other" % world_seed)
+		var record: Dictionary = general.office_history.back()
+		check_eq(record.get("why", ""), "other_side", "it is in the record why")
+		if not CivilWar.wars().has(war):
+			continue
+		CivilWar._conclude(war, "b", SimClock.current_tick)
+		var ending := _resolution_of(war.war_id)
+		check_eq(ending.payload["winner_ruler_id"], String(general.person_id), "he won it")
+		for list: String in ["attainted", "reduced"]:
+			check(not (ending.payload[list] as Array).has(String(house.org_id)),
+				"seed %d: the winner's own house is not %s" % [world_seed, list])
+		check_eq(house.blemishes.size(), blemishes, "seed %d: nor marked for the defeat" % world_seed)
+		check(not house.merits.any(func(m: Dictionary) -> bool:
+			return m.get("war_id", "") == String(war.war_id) and m.get("result", "") == "defeat"), "nor is he a beaten general")
+	check_gt(float(crossed), 0.0, "somebody crossed over")
 
 
 ## A long hard world: whatever wars it has, the map always adds up, the state

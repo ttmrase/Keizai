@@ -238,16 +238,9 @@ static func _before_a_war(out: Array[Dictionary], e: HistoryEvent) -> void:
 	var line_b := _line_of(StringName(war.get("side_b", "")))
 	var facts := Timeline.facts()
 	if String(war.get("cause", "")) == "renewal":
-		var order: Array = facts["war_order"]
-		for i in range(order.size() - 1, -1, -1):
-			var fought: Dictionary = facts["wars"][order[i]]
-			if String(order[i]) != String(e.event_id) \
-					and (line_a.has(fought["a"]) and line_b.has(fought["b"]) \
-					or line_a.has(fought["b"]) and line_b.has(fought["a"])):
-				for stage: HistoryEvent in facts["affairs"].get(order[i], []):
-					if stage.event_type == HistoryEvent.EventType.CONFLICT_RESOLVED:
-						_add(out, stage, "先の戦の結末")
-				break
+		for stage: HistoryEvent in facts["affairs"].get(Timeline.war_before(e), []):
+			if stage.event_type == HistoryEvent.EventType.CONFLICT_RESOLVED:
+				_add(out, stage, "先の戦の結末")
 	# Where the two lines part, the one that was not simply the old state under a
 	# new order is the one that broke away.
 	for lines: Array in [[line_b, line_a], [line_a, line_b]]:

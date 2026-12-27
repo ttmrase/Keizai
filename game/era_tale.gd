@@ -431,8 +431,15 @@ static func _say_scene(v: Voice) -> String:
 		return ""
 	if states.size() > 1:
 		var ids: Array = states.map(func(s: Organization) -> StringName: return s.org_id)
-		var at_war := _war_under_way(v.from)
-		if at_war != "":
+		var war := _war_under_way(v.from)
+		var at_war := ""
+		if not war.is_empty():
+			at_war = EventNames.of_id(StringName(war["id"]))
+			at_war = at_war if at_war != "" else "内戦"
+			var apart := ids.filter(func(id: StringName) -> bool: return id != war["a"] and id != war["b"])
+			if not apart.is_empty() and apart.size() == ids.size() - 2:
+				return "%sの決着はつかず、%sと%sは戦を続け、%sがその傍らに立ったまま、この時代を迎えた。" % [at_war,
+					_org(v, war["a"]), _org(v, war["b"]), _orgs(v, apart)]
 			return "%sの決着はつかず、国は%sに分かれて戦ったまま、この時代を迎えた。" % [at_war, _orgs(v, ids)]
 		return "国は%sに分かれたまま、この時代を迎えた。" % _orgs(v, ids)
 	var state := states[0]
@@ -464,15 +471,23 @@ static func _first_mention(v: Voice, person: NotableIndividual) -> String:
 	return person.given_name
 
 
-static func _war_under_way(tick: int) -> String:
+## The war being fought in a given season, as Timeline keeps it, with its "id"; or {}.
+static func _war_under_way(tick: int) -> Dictionary:
 	var facts := Timeline.facts()
 	for war_id: String in facts["war_order"]:
 		var war: Dictionary = facts["wars"][war_id]
 		if int(war["start"]) < tick and (int(war["end"]) > tick or int(war["end"]) < 0
 				and GameState.war_by_id(StringName(war_id)) != null):
-			var name := EventNames.of_id(StringName(war_id))
-			return name if name != "" else "内戦"
-	return ""
+			return {"id": war_id, "a": war["a"], "b": war["b"]}
+	return {}
+
+
+## Whether a state stood after a war besides the two that fought it.
+static func _others_stood(e: HistoryEvent) -> bool:
+	var fought := [String(e.payload.get("side_a", "")), String(e.payload.get("side_b", ""))]
+	return GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM, false).any(
+		func(s: Organization) -> bool: return s.founding_tick <= e.tick and not String(s.org_id) in fought \
+			and (s.dissolved_tick < 0 or s.dissolved_tick > e.tick))
 
 
 # =============================================================== falls and wars
@@ -718,7 +733,8 @@ static func _war(v: Voice, e: HistoryEvent) -> String:
 	var out := ""
 	v.broken[e.event_id] = true
 	if String(war.get("cause", "")) == "renewal":
-		out = "%s、休戦は破れ、%sと%sはふたたび戦になった%s。" % [_year(v, e.tick), _org(v, a), _org(v, b), _called(e)]
+		out = ("%s、%sと%sは分かれた国を一つにしようと争い、戦になった%s。" if Timeline.is_first_war(e)
+			else "%s、休戦は破れ、%sと%sはふたたび戦になった%s。") % [_year(v, e.tick), _org(v, a), _org(v, b), _called(e)]
 	else:
 		var split: HistoryEvent = HistoryLog.find_event(Timeline.facts()["founded"].get(b, &""))
 		var lands: Array = split.payload.get("seceded_settlements", []) if split != null else []
@@ -756,15 +772,20 @@ static func _war_ends(v: Voice, e: HistoryEvent) -> String:
 	words["win"] = _org(v, p.get("winner", "")) if p.has("winner") else ""
 	words["lose"] = _org(v, p.get("loser", "")) if p.has("loser") else ""
 	words["year"] = _year(v, e.tick)
+	var others := _others_stood(e)
 	match String(p.get("outcome", "")):
 		"restoration":
-			out += "、{year}、{win}が{lose}を打ち破った。旧き秩序が国を取り戻したのである。"
+			out += "、{year}、{win}が{lose}を打ち破った。旧き秩序が" \
+				+ ("、背いた地を取り戻したのである。" if others else "国を取り戻したのである。")
 		"revolution":
-			out += "、{year}、{win}が{lose}を打ち倒した。新しい秩序が国を手にしたのである。"
-		"reunification":
-			out += "、{year}、{win}が{lose}を併せて、国はふたたび一つになった。"
+			out += "、{year}、{win}が{lose}を打ち倒した。新しい秩序が" \
+				+ ("、その地を手にしたのである。" if others else "国を手にしたのである。")
+		"reunification", "annexation":
+			out += "、{year}、{win}が{lose}を併せた。だが、国はなお一つではなかった。" if others \
+				else "、{year}、{win}が{lose}を併せて、国はふたたび一つになった。"
 		_:
-			out += "、{year}、勝者のないまま矛が収められた。国は二つのまま残った。"
+			out += "、{year}、勝者のないまま矛が収められた。" \
+				+ ("どちらの国も残った。" if others else "国は二つのまま残った。")
 	var ruined: Array = p.get("attainted", [])
 	if not ruined.is_empty():
 		out += "敗れた側に立った%sは改易された。" % _orgs(v, ruined, 2)
@@ -1669,7 +1690,8 @@ static func brief(e: HistoryEvent) -> String:
 	match EraBook._sort_of(e):
 		"war":
 			return "国が割れ、%sが始まる" % (name if name != "" else "戦") if String(p["war"].get("cause", "")) != "renewal" \
-				else "休戦が破れ、%sが始まる" % (name if name != "" else "ふたたび戦")
+				else ("%sが始まる" % (name if name != "" else "国と国との戦") if Timeline.is_first_war(e)
+					else "休戦が破れ、%sが始まる" % (name if name != "" else "ふたたび戦"))
 		"peace_made":
 			return "%sが終わる（%s）" % [ChronicleText.war_span(int(p.get("years", 0)), name), CivilWar.outcome_label(String(p.get("outcome", "")))]
 		"battle":

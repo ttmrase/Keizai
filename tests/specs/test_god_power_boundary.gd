@@ -56,6 +56,7 @@ const FORBIDDEN := [
 	"Offices._appoint(",
 	"Offices.appoint_war_command(",
 	"Offices.settle_war_command(",
+	"Offices.leave_the_other_side(",
 	"Greatness.step(",
 	"Greatness._recognise(",
 	"Greatness.consider_war(",

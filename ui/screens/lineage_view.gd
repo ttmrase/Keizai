@@ -104,8 +104,7 @@ func _ready() -> void:
 		if _graph.is_focused():
 			_graph.reach_back()
 		else:
-			_graph.grow_above(_house_tree_source.earliest_shown(), func():
-				_house_tree_source.heads_shown += HouseGenealogySource.HEADS_AT_ONCE)
+			_graph.grow_above(_house_tree_source.earliest_shown(), _house_tree_source.reach_back)
 		_update_focus_note())
 	_clear_house_button.pressed.connect(_show_all_people)
 	_build_search()

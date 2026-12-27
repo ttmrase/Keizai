@@ -1100,6 +1100,8 @@ static func vacancy(polity: Organization, key: String, reason: String,
 		"intrigue":
 			return _tell(["{who}は{office}の席を明け渡した。", "これにより、{who}は{office}の職を去った。",
 				"政争に敗れた{who}は、{office}の座を降りた。"], words, tick, subject)
+		"other_side":
+			return "敵方の国の長となった{who}は、{polity}の{office}を解かれた。".format(words)
 		"war_end":
 			# The line on what the commander won or lost has just said it.
 			return ""
@@ -1348,8 +1350,11 @@ static func war_over(years: int, name: String) -> String:
 	return "%sが終わった。" % war_span(years, name)
 
 
-static func war_in_peace(a: Organization, b: Organization, years: int, name: String) -> String:
-	return "%sと%sは%sの末に矛を収めた。勝者はなく、国は二つのまま残った。" % [
+## `others` is whether a third state stands beside the two.
+static func war_in_peace(a: Organization, b: Organization, years: int, name: String,
+		others := false) -> String:
+	return ("%sと%sは%sの末に矛を収めた。勝者はなく、どちらの国も残った。" if others
+		else "%sと%sは%sの末に矛を収めた。勝者はなく、国は二つのまま残った。") % [
 		a.formal_name(), b.formal_name(), war_span(years, name)]
 
 

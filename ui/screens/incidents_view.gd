@@ -346,7 +346,8 @@ func _war_card(war: WarState) -> Control:
 	card.add_child(rows)
 
 	var kind := "%s年目の%s　%s" % [war.years(SimClock.current_tick) + 1,
-		"再戦" if war.cause == "renewal" else "内戦", Portents.fortune_of(war)]
+		("戦" if Timeline.is_first_war(HistoryLog.find_event(war.war_id)) else "再戦")
+			if war.cause == "renewal" else "内戦", Portents.fortune_of(war)]
 	var name := EventNames.of_id(war.war_id)
 	if name != "":
 		rows.add_child(_wrapped(name, Palette.FONT_HEAD, Palette.DANGER.lightened(0.3)))

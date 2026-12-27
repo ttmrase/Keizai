@@ -67,6 +67,27 @@ static func facts() -> Dictionary:
 	return _facts
 
 
+## Whether the war this event opens was the first between its two sides, though it
+## was fought to make one country of two (see EventNames.was_between).
+static func is_first_war(declared: HistoryEvent) -> bool:
+	return declared != null and declared.payload.get("war") is Dictionary and war_before(declared).is_empty()
+
+
+## The last war the two sides of this one fought before it, by its id; empty if
+## they never had.
+static func war_before(declared: HistoryEvent) -> String:
+	var sides: Dictionary = declared.payload["war"]
+	var a := GameState.get_organization(StringName(sides.get("side_a", "")))
+	var b := GameState.get_organization(StringName(sides.get("side_b", "")))
+	var last := ""
+	for war_id: String in facts()["war_order"]:
+		if war_id == String(declared.event_id):
+			break
+		if EventNames.was_between(HistoryLog.find_event(StringName(war_id)), a, b):
+			last = war_id
+	return last
+
+
 ## Reads on from where it was left; false if `until` (Time.get_ticks_usec) came
 ## before the end of the record.
 static func read_on(until := -1) -> bool:
