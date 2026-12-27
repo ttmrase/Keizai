@@ -369,12 +369,20 @@ func _one_lord_and_no_other() -> void:
 	p = _speak(_offer(ProphecyBook.HUNGER))
 	_town(3).starving = false
 	Deeds._hunger(_town(3), {"here": {&"drought": true}, "raid": 0.0, "from": {}, &"drought": 1.0}, tick)
-	while not DeedOdds.has_answered(pious):
+	while not Deeds.has_done(pious, "open"):
 		Deeds._hunger(_town(3), {"here": {&"drought": true}, "raid": 0.0, "from": {}, &"drought": 1.0}, tick)
 	check_eq(String(p["state"]), "active", "nor is an answer to a drought where nobody starves")
 	Oracle._judge_all(tick)
-	check_eq(String(p["state"]), "failed", "though it is the only one they will give")
-	check(String(p.get("end", "")).contains(pious.full_name), "which is said: %s" % p.get("end", ""))
+	check_eq(String(p["state"]), "active", "nor the end of it: what is done under a call is not their answer")
+	check(not DeedOdds.has_answered(pious), "which they have still to give")
+	check(ProphecyBook.clue(p).contains("数えられない"),
+		"and the reader is told a call will not bring it: %s" % ProphecyBook.clue(p))
+	# The town's own hunger, when it comes, is answered once more, and that is the one.
+	_starve(3)
+	while not DeedOdds.has_answered(pious):
+		Deeds._hunger(_town(3), _sky(), tick)
+	Oracle._judge_all(tick)
+	check_eq(String(p["state"]), "fulfilled", "the answer to the town's own hunger is the one foretold")
 
 
 func _a_beast_forgotten() -> void:

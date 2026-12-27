@@ -234,7 +234,7 @@ static func concerns_person(e: HistoryEvent, person_id: StringName) -> bool:
 	if e.subject_person_id == person_id or e.related_person_ids.has(person_id):
 		return true
 	var id := String(person_id)
-	for key: String in ["loser_id", "previous_leader_id", "person", "claimant_leader_id", "last_person",
+	for key: String in ["loser_id", "previous_leader_id", "person", "claimant_leader_id", "last_person", "left_person",
 			"instigator_person", "target_person", "victim_person_id", "winner_ruler_id", "avenged"]:
 		var named: Variant = e.payload.get(key, "")
 		if named is String and named == id:

@@ -15,6 +15,7 @@ func run() -> void:
 	_check_branch_depth_consistent()
 	_check_ancestry_terminates()
 	_check_parent_child_symmetry()
+	_check_open_seats()
 	_check_referential_integrity()
 	_check_power_bounds()
 	check_doctrine_lineage(self, "after %d ticks" % TICKS)
@@ -90,6 +91,19 @@ func _check_parent_child_symmetry() -> void:
 			if parent != null:
 				check(parent.children_ids.has(p.person_id),
 					"%s is not listed among %s's children" % [p.full_name, parent.full_name])
+
+
+## Nobody still holds, by their own record, a seat somebody else is in or nobody is.
+func _check_open_seats() -> void:
+	var open := 0
+	for p in GameState.living_people():
+		for t in p.open_tenures():
+			open += 1
+			var body := GameState.get_organization(t.org_id)
+			check(body != null and body.leader_person_id == p.person_id,
+				"%s's record has them at the head of %s, which they do not lead"
+					% [p.full_name, body.display_name if body != null else String(t.org_id)])
+	check_gt(float(open), 10.0, "somebody should be at the head of something")
 
 
 ## Compaction must never drop an event another record still points at.

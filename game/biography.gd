@@ -197,7 +197,8 @@ static func _note_founding(p: NotableIndividual, e: HistoryEvent, out: Array[Dic
 			"polity": StringName(founded.get("parent_org_id", "")),
 			"with": StringName(e.payload.get("claimant_org_id", "")),
 			"ground": String(e.payload.get("reason", ""))})
-	elif (e.payload.get("moved_person_ids", []) as Array).has(String(p.person_id)):
+	elif (e.payload.get("moved_person_ids", []) as Array).has(String(p.person_id)) \
+			and (p.is_alive() or e.tick <= p.death_tick):     # old records carry off the dead too
 		out.append({"kind": "moved", "tick": e.tick, "event": e, "org": body,
 			"leader": StringName(founded.get("leader_person_id", "")),
 			"parent": StringName(founded.get("parent_org_id", ""))})
@@ -1793,7 +1794,10 @@ static func _plain_life(p: NotableIndividual) -> String:
 		left_in = wed["theirs"]
 	var removal := {}
 	var elsewhere := false
-	if p.house_org_id != left_in and GameState.get_organization(p.house_org_id) != null and left_in != &"":
+	var last_house := GameState.get_organization(p.house_org_id)
+	# Old records put the dead into houses founded after them; nobody joined those.
+	if last_house != null and last_house.org_id != left_in and left_in != &"" \
+			and (p.is_alive() or last_house.founding_tick <= p.death_tick):
 		removal = _move_into(p.house_org_id, moments)
 		elsewhere = removal.is_empty()
 	var move_text := ""

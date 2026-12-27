@@ -696,7 +696,7 @@ static func _offer_hunger(rng: RandomNumberGenerator, tick: int) -> Dictionary:
 
 
 static func _hunger_hint(s: SettlementState, answer: String) -> String:
-	return "%s人である。%s。この地に干魃を下せば、飢える前に答えを出してしまうこともある" % [
+	return "%s人である。%s。この地に干魃を下しても、その下での振る舞いは告げた答えには数えられない" % [
 		"公正か、信心深い" if answer == "open" else "欲の深い",
 		"町はもう飢えており、あとは本人しだいである" if s.is_starving()
 		else "倉は減っているが、持ち直すことも多い。収穫の理を下げれば、飢えは早まる" if s.years_of_store() < INF
@@ -904,7 +904,8 @@ static func _is_the_deed(p: Dictionary, e: HistoryEvent) -> bool:
 			return kind == "build"
 		HUNGER:
 			# Hunger, and not a drought in a town that still eats: what a lord does
-			# under a call on their own place alone may come before it, and is spent.
+			# under a call on their own place alone may come before it, and is neither
+			# the answer foretold nor the end of it.
 			return target.size() == 3 and kind == target[2] and String(e.subject_person_id) == target[1] \
 				and String(e.payload.get("trouble", "")) == "famine"
 	return false

@@ -44,6 +44,7 @@ const FORBIDDEN := [
 	"PowerCalculator.end_the_empty(",
 	"take_thinned(",
 	"note_left(",
+	"_move_house(",
 	"HouseRank.refresh_all(",
 	"HouseRank._settle_rank(",
 	"HouseRank._move(",

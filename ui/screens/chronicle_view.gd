@@ -1024,7 +1024,7 @@ static func _named_in(e: HistoryEvent) -> Array[StringName]:
 	ids.append_array(e.related_person_ids)
 	for key: String in ["doctrine_id", "claimant_leader_id", "claimant_org_id", "loser_id", "previous_leader_id",
 			"instigator", "instigator_person", "target", "target_person", "from_house_id", "house", "polity",
-			"side_a", "side_b", "victim_person_id", "accused_house_id", "last_person"]:
+			"side_a", "side_b", "victim_person_id", "accused_house_id", "last_person", "left_person"]:
 		ids.append(e.payload.get(key, ""))
 	if e.payload.get("war") is Dictionary:
 		ids.append(e.payload["war"].get("side_a", ""))

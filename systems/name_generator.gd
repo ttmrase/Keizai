@@ -33,8 +33,8 @@ static func given_name(sex: String) -> String:
 	return respelt(name)
 
 
-static func family_stem() -> String:
-	var rng := RngService.stream(&"naming")
+static func family_stem(stream: StringName = &"naming") -> String:
+	var rng := RngService.stream(stream)
 	var stem: String = _HEAD[rng.randi_range(0, _HEAD.size() - 1)]
 	stem += _MID[rng.randi_range(0, _MID.size() - 1)]
 	if rng.randf() < 0.5:

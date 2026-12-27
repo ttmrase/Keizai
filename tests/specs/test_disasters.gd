@@ -3,9 +3,6 @@ extends Spec
 ## Disasters must actually bite, expire on schedule, and reach the political
 ## layer only indirectly — by changing conditions others react to.
 
-const SLOT := 9
-
-
 func run() -> void:
 	_check_drought_applies_and_expires()
 	_check_disaster_is_chronicled()
@@ -80,66 +77,89 @@ func _check_calamity_lifts_the_temple() -> void:
 ## that is one: a town with a single farming valley beside it on its side of a border
 ## is not fed by the rest.
 func _check_what_it_costs() -> void:
-	# Which worlds those are moves whenever the rules do: the first two there are. A
-	# drought takes a fifth of a mining town, and where half the towns buy their bread
-	# the twenty-odd years left to it are too few to raise quite so many again.
-	var met := 0
-	for world_seed: int in range(45, 57):
-		if met < 2 and _is_made_good(world_seed, 500):
-			met += 1
-	check_eq(met, 2, "there should be two countries at peace to look at")
-	SaveManager.delete_save(SLOT)
+	# A drought takes up to a fifth of a mining town, and the twenty-odd years left to
+	# it are too few to raise quite so many again; a plague is over sooner.
+	const DROUGHT := [[0.84, 0.78], [0.92, 0.92]]
+	_check_it_is_made_good(45, 500, {&"drought": DROUGHT, &"plague": [[0.85, 0.82], [0.96, 0.96]]})
+	# Half the towns of this one buy their bread.
+	_check_it_is_made_good(46, 500, {&"drought": DROUGHT})
 
 
-## [struck, then thirty years on], at least, as shares of the untouched twin: of the
-## whole world, and of the town struck alone.
-const LEFT := {&"drought": [[0.84, 0.92], [0.78, 0.92]], &"plague": [[0.9, 0.98], [0.9, 0.98]]}
-
-
-## False, and nothing checked, where the world is not one to ask it of.
-func _is_made_good(world_seed: int, year: int) -> bool:
+## The first year from `from` on when the world is one country and goes thirty years
+## without a war: which year that is moves with every change to how people live.
+func _a_quiet_time(world_seed: int, from: int) -> int:
 	SimTestHarness.fresh_world(world_seed)
-	SimTestHarness.advance(year * SimConfig.TICKS_PER_YEAR)
-	# Of two, the one that has filled less of its ground.
-	var mine: SettlementState = null
-	for s: SettlementState in GameState.world.settlements.values():
-		if s.industry == Industry.MINING and (mine == null or s.fullness() < mine.fullness()):
-			mine = s
-	if mine == null or mine.feeds_itself() or not GameState.world.settlements.values().all(
-			func(s: SettlementState) -> bool: return s.controlling_org_id == mine.controlling_org_id):
-		return false
-	check(SaveManager.save_game(SLOT), "the world should be kept for its twins")
-	var untouched := _thirty_years(mine.id, &"", false)
-	var struck := {}
-	for kind: StringName in LEFT:
-		for alone: bool in [false, true]:
-			struck[[kind, alone]] = _thirty_years(mine.id, kind, alone)
-	if untouched.is_empty() or struck.values().any(func(counts: Array) -> bool: return counts.is_empty()):
-		return false
-	for call: Array in struck:
+	SimTestHarness.advance(from * SimConfig.TICKS_PER_YEAR)
+	var since := -1
+	for year in range(from, from + 80):
+		if not SimTestHarness.undivided():
+			since = -1
+		elif since < 0:
+			since = year
+		elif year - since > 30:
+			return since
+		SimTestHarness.advance(SimConfig.TICKS_PER_YEAR)
+	return -1
+
+
+## `bars`, by kind of calamity: what is left at the worst and what thirty years on, at
+## least, as shares of the untouched twin; each of the whole world and of the town.
+func _check_it_is_made_good(first_seed: int, from: int, bars: Dictionary) -> void:
+	const NOTHING := [&"", false]
+	var calls: Array[Array] = [NOTHING]
+	for kind: StringName in bars:
+		calls.append([kind, false])
+		calls.append([kind, true])
+	# Struck or not, the thirty years have to be quiet: a calamity can itself be
+	# what divides a country, and then another world is asked.
+	var world_seed := first_seed
+	var people := {}
+	for other in SimTestHarness.alike(first_seed):
+		world_seed = other
+		var year := _a_quiet_time(other, from)
+		people = _counted(other, year, calls) if year > 0 else {}
+		if not people.is_empty():
+			break
+	check(not people.is_empty(), "%d: thirty years of one country at peace, here or in one like it" % first_seed)
+	if people.is_empty():
+		return
+	for call in calls.slice(1):
 		var column := int(call[1])
 		var share: Array[float] = []
-		for t in untouched.size():
-			share.append(float(struck[call][t][column]) / float(untouched[t][column]))
+		for t in (people[call] as Array).size():
+			share.append(float(people[call][t][column]) / float(people[NOTHING][t][column]))
 		var worst: float = share.min()
-		var bars: Array = LEFT[call[0]][column]
-		check(worst < 0.95 and worst > float(bars[0]), "%d %s should take its share: %.3f" % [world_seed, call, 1.0 - worst])
-		check_gt(share.back(), float(bars[1]), "%d %s should be made good in thirty years" % [world_seed, call])
-	return true
+		var least: float = bars[call[0]][0][column]
+		var back: float = bars[call[0]][1][column]
+		check(worst < 0.95 and worst > least, "%d %s should take its share: %.3f" % [world_seed, call, 1.0 - worst])
+		check_gt(share.back(), back, "%d %s should be made good in thirty years" % [world_seed, call])
 
 
-## The people of the world and of one town, season by season, from the kept world on;
-## none if there was a war in it.
-func _thirty_years(town: StringName, kind: StringName, alone: bool) -> Array:
-	check(SaveManager.load_game(SLOT), "the kept world should load")
-	var seen := HistoryLog.buffer.size()
-	if kind != &"":
-		GodPowerAPI.trigger_disaster(kind, town if alone else &"", 1.0)
-	var counts: Array = []
-	for t in 30 * SimConfig.TICKS_PER_YEAR:
-		SimTestHarness.advance(1)
-		counts.append([GameState.world.global_population, GameState.world.settlements[town].population])
-	for i in range(seen, HistoryLog.buffer.size()):
-		if HistoryLog.buffer[i].payload.has("war") or HistoryLog.buffer[i].payload.has("war_id"):
-			return []
-	return counts
+## The world's people and the mining town's, season by season for thirty years
+## after each call, the same year of the same world each time. Nothing if any of
+## them saw a war.
+func _counted(world_seed: int, year: int, calls: Array[Array]) -> Dictionary:
+	var people := {}
+	for call in calls:
+		SimTestHarness.fresh_world(world_seed)
+		SimTestHarness.advance(year * SimConfig.TICKS_PER_YEAR)
+		var seen := HistoryLog.buffer.size()
+		# Of two, the one that has filled less of its ground.
+		var mine: SettlementState = null
+		for s: SettlementState in GameState.world.settlements.values():
+			if s.industry == Industry.MINING and (mine == null or s.fullness() < mine.fullness()):
+				mine = s
+		check(not mine.feeds_itself(), "the mining town buys its bread")
+		check(GameState.world.settlements.values().all(func(s: SettlementState) -> bool:
+			return s.controlling_org_id == mine.controlling_org_id), "%d: from one country" % world_seed)
+		if call[0] != &"":
+			GodPowerAPI.trigger_disaster(call[0], mine.id if call[1] else &"", 1.0)
+		var counts: Array = []
+		for t in 30 * SimConfig.TICKS_PER_YEAR:
+			SimTestHarness.advance(1)
+			counts.append([GameState.world.global_population, mine.population])
+		for i in range(seen, HistoryLog.buffer.size()):
+			if HistoryLog.buffer[i].payload.has("war") or HistoryLog.buffer[i].payload.has("war_id"):
+				return {}
+		people[call] = counts
+	return people

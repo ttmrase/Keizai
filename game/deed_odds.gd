@@ -138,11 +138,12 @@ static func of_building(s: SettlementState, tick: int, years: float, pushed := f
 # ------------------------------------------------------------------ 飢えと領主
 
 ## What the lord of a place will do when hunger comes: "open", "hoard", or "" for
-## one whose nature has no answer, or who has given it already.
+## one whose nature has no answer, or who has given it already. What was done under
+## a hunger called down is not that answer (see Deeds._hunger): the town's own
+## hunger is still answered once.
 static func answer_of(s: SettlementState, tick: int) -> String:
 	var lord := Deeds._lord_of(s, tick)
-	if lord == null or Deeds.has_done(lord, "open") or Deeds.has_done(lord, "hoard") \
-			or not Deeds._is_rested(s, "hunger", tick):
+	if lord == null or has_answered(lord) or not Deeds._is_rested(s, "hunger", tick, true):
 		return ""
 	return Deeds._by_trait(lord, Deeds.BY_TRAIT_IN_HUNGER)
 
@@ -168,9 +169,10 @@ static func of_hunger(s: SettlementState, tick: int, years: float) -> float:
 	return _in_years(Deeds.HUNGER_CHANCE, left - wait)
 
 
-## Whether it has already happened, or can never happen again, to this one.
+## Whether it has already happened, or can never happen again, to this one: of
+## itself, for what a lord does under a call is not the last of it.
 static func has_answered(p: NotableIndividual) -> bool:
-	return Deeds.has_done(p, "open") or Deeds.has_done(p, "hoard")
+	return Deeds.has_done(p, "open", true) or Deeds.has_done(p, "hoard", true)
 
 
 ## About how long somebody of this age still sits where they sit.

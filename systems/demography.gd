@@ -11,6 +11,8 @@ extends RefCounted
 ## own dead — nobody is ever created from nothing to make up the shortfall.
 const CROWDING_SOFT_CAP := 165
 const MAX_CHILDREN := 6
+## A mother bears no child within this many seasons of her last.
+const SEASONS_BETWEEN_BIRTHS := 3
 
 ## The number of named figures the houses tend toward. Below it, families push
 ## urgently for heirs; above it, they stop. Without the lower half of this the
@@ -252,6 +254,10 @@ static func _step_births(tick: int) -> void:
 			continue
 		if mother.spouse_ids.is_empty():
 			continue
+		if not mother.children_ids.is_empty():
+			var youngest := GameState.get_person(mother.children_ids.back())
+			if youngest != null and tick - youngest.birth_tick <= SEASONS_BETWEEN_BIRTHS:
+				continue
 		# The current husband, not the first one she ever had.
 		var father := living_spouse(mother)
 		if father == null:

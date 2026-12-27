@@ -74,12 +74,12 @@ func _check_a_world(world_seed: int) -> void:
 			check_eq(segment["start"], at, "the forms of a state should follow without a gap")
 			at = int(segment["end"])
 		check_eq(at, state["end"], "to the end of it")
-		# It is called by its form for short; one that fell within a year or two of its
-		# founding never came to have one, and goes by the name it had.
+		# It is called by its form for short; one that fell before its first reckoning
+		# never came to have one, and goes by the name it had.
 		var had_form: bool = (state["segments"] as Array).any(func(segment: Dictionary) -> bool: return segment["form"] != &"")
 		check(not String(state["short"]).is_empty() and (String(state["short"]).length() <= 6 or not had_form),
 			"a state should have a short name: %s" % state["short"])
-		check(had_form or (int(state["end"]) >= 0 and int(state["end"]) - int(state["start"]) <= 8),
+		check(had_form or (int(state["end"]) >= 0 and int(state["end"]) - int(state["start"]) <= SimConfig.POWER_RECALC_EPOCH_TICKS),
 			"and any that lasted a form: %s" % state["label"])
 	var last_ruler := GameState.root_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)
 	check(last_ruler != null and not _of(read, &"rule").is_empty(), "somebody should have reigned")

@@ -137,8 +137,14 @@ static func try_elopement(a: NotableIndividual, b: NotableIndividual, tick: int)
 		return false
 	if tick - int(noble_house.last_fired_tick.get(&"elopement", -999999)) < ELOPEMENT_COOLDOWN:
 		return false
-	# The head of a house is not disowned by it; anyone else is fair game.
-	if noble_house.leader_person_id == noble_partner.person_id:
+	# The head of a house is not disowned by it, nor the only one who can be its
+	# next. Nor does the one they marry leave a house of their own to follow them:
+	# that match is an ordinary one, and the noble partner marries in.
+	if GameState._heads_house(noble_partner) or GameState._heads_house(lesser_partner):
+		return false
+	# And a family with nobody else of its blood has nobody to do the disowning,
+	# even when the one who is left may not have the seat.
+	if _is_last_of_the_blood(noble_partner, noble_house):
 		return false
 	# A family with nowhere else to look made this match on purpose and keeps the
 	# couple. A family with options made no such decision, and disowns them.
@@ -160,6 +166,13 @@ static func try_elopement(a: NotableIndividual, b: NotableIndividual, tick: int)
 	branch.rank_tier = 0
 	branch.held_settlement_ids.clear()
 	HouseNaming.adopt_into_house(lesser_partner, branch.org_id)
+	return true
+
+
+static func _is_last_of_the_blood(person: NotableIndividual, house: Organization) -> bool:
+	for other in GameState.house_members(house.org_id):
+		if other != person and HouseNaming.is_of_the_blood(other, house):
+			return false
 	return true
 
 

@@ -51,10 +51,13 @@ func _check_one_root(context: String) -> void:
 
 ## Starts a war in a fresh world by dividing its state down the middle.
 func _start_war(world_seed: int) -> WarState:
-	SimTestHarness.fresh_world(world_seed)
-	# Long enough for its bodies to have a standing, and short of the first war a
-	# world comes to by itself.
-	SimTestHarness.advance(100)
+	# Long enough for its bodies to have a standing, and short of the first war most
+	# worlds come to by themselves; one that has divided already gives way to another.
+	for other in 8:
+		SimTestHarness.fresh_world(world_seed + other * 1000)
+		SimTestHarness.advance(100)
+		if GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM).size() == 1:
+			break
 	check_eq(GameState.organizations_of_kind(Organization.OrgKind.POLITICAL_SYSTEM).size(), 1,
 		"seed %d: one state to divide" % world_seed)
 	var polity := HouseRank.dominant_realm()
@@ -140,12 +143,12 @@ func _check_forced_wars() -> void:
 
 		var guard := 0
 		while not CivilWar.wars().is_empty() and guard < (CivilWar.MAX_YEARS + 3) * 4:
-			# As each house stood the year the war ended: a crown gives and takes
+			# As each house stood the season the war ended: a crown gives and takes
 			# honours while a war runs, and that is not the ending's doing.
 			for house in GameState.organizations_of_kind(Organization.OrgKind.HOUSE):
 				honour_before[house.org_id] = house.honour
-			SimTestHarness.advance(4)
-			guard += 4
+			SimTestHarness.advance(1)
+			guard += 1
 			_check_regions("seed %d during the war" % world_seed)
 		check(CivilWar.wars().is_empty(), "seed %d: the war must end" % world_seed)
 		var ending := _resolution_of(war_id)

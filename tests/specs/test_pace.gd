@@ -189,6 +189,34 @@ func _check_a_house_ends_with_its_last() -> void:
 		check_eq(house.dissolved_tick, SimClock.current_tick, "a house ends the season its last member is gone")
 		check(GenealogyValidator.traces_to_root(house.org_id), "and still traces to its root")
 
+	# Two where the head dies and only the widow is left, who marries again some
+	# seasons later; the second is saved and taken up again on the way.
+	for i in 2:
+		SimTestHarness.fresh_world(612)
+		var house := _houses(false)[5]
+		var head := GameState.get_current_leader(house.org_id)
+		var widow := Demography.living_spouse(head)
+		widow.birth_house_org_id = _houses().filter(func(one: Organization) -> bool:
+			return not one.is_root() and one.org_id != house.liege_house_id)[0].org_id
+		for p in GameState.house_members(house.org_id):
+			if p != widow:
+				HistoryLog.emit_event(HistoryEvent.EventType.DEATH, 0, "", {}, house.org_id, p.person_id)
+		SimClock.current_tick = 5
+		PowerCalculator.end_the_empty(5)
+		check(house.is_active(), "a house with somebody in it stands")
+		HistoryLog.emit_event(HistoryEvent.EventType.MARRIAGE, 5, "", {}, &"", &"", &"",
+			[widow.person_id, GameState.get_current_leader(widow.birth_house_org_id).person_id] as Array[StringName])
+		if i == 1:
+			GameState.from_dict(JSON.parse_string(JSON.stringify(GameState.to_dict())))
+		PowerCalculator.end_the_empty(5)
+		var e: HistoryEvent = HistoryLog.buffer.filter(func(one: HistoryEvent) -> bool:
+			return one.event_type == HistoryEvent.EventType.DISSOLVED)[-1]
+		check_eq(e.subject_org_id, house.org_id, "it ends when she goes")
+		check_eq(String(e.payload.get("left_person", "")), String(widow.person_id), "by her going")
+		check(String(e.payload.get("last_person", "")) != "", "and its own having died before")
+		check(e.description.contains(widow.given_name) and e.description.contains(
+			GameState.get_person(StringName(e.payload["last_person"])).given_name), "and says both: %s" % e.description)
+
 
 func _check_a_title_stands() -> void:
 	SimTestHarness.fresh_world(613)
@@ -484,6 +512,11 @@ func _check_an_age_has_two_doctrines() -> void:
 ## the whole world.
 func _check_the_year_has_no_day_of_reckoning() -> void:
 	SimTestHarness.eventful_world(630, 400 * Y)
+	# How many of each a world has seen by now is its own affair.
+	while SimClock.current_tick < 800 * Y and [HistoryEvent.EventType.DOCTRINE, HistoryEvent.EventType.GREATNESS].any(
+			func(type: int) -> bool: return HistoryLog.backbone.filter(
+				func(e: HistoryEvent) -> bool: return e.event_type == type).size() <= 7):
+		SimTestHarness.advance(20 * Y)
 	var by_season := {HistoryEvent.EventType.DOCTRINE: [0, 0, 0, 0], HistoryEvent.EventType.GREATNESS: [0, 0, 0, 0]}
 	for e in HistoryLog.backbone:
 		if by_season.has(e.event_type):

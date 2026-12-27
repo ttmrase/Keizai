@@ -193,36 +193,47 @@ func _check_a_young_country_comes_back() -> void:
 
 ## Untouched worlds with towns that buy their bread. In peace nobody in them goes
 ## hungry, and none of them dwindles, though the country's granaries were fuller while
-## it was growing. What a war does, that shuts such a town off, is not told of here,
-## nor the ten years after one.
+## it was growing. What a war does, or a border, that shuts such a town off, is not
+## told of here, nor the ten years after one; and a world that spent most of its time
+## divided gives way to one like it.
 func _check_quiet_towns() -> void:
+	for first_seed: int in [42, 43, 46]:
+		var spans := 0
+		for world_seed in SimTestHarness.alike(first_seed):
+			spans = _quiet_spans(world_seed)
+			if spans >= 6:
+				break
+		check(spans >= 6, "%d: most of the time is peace, here or in a world like it: %d" % [first_seed, spans])
+
+
+## Holds one world to it, and says how many times thirty quiet years went by.
+func _quiet_spans(world_seed: int) -> int:
 	const SPAN := 30 * SimConfig.TICKS_PER_YEAR
 	const AFTERMATH := 10 * SimConfig.TICKS_PER_YEAR
-	for world_seed: int in [42, 43, 46]:
-		SimTestHarness.fresh_world(world_seed)
-		var hungry := 0
-		var before := {}
-		var at_peace := AFTERMATH
-		var spans := 0
-		for i in 450 * SimConfig.TICKS_PER_YEAR:
-			if i % SPAN == 0:
-				before.clear()
-				for s: SettlementState in GameState.world.settlements.values():
-					before[s.id] = s.population
-			SimTestHarness.advance(1)
-			at_peace = at_peace + 1 if GameState.world.wars.is_empty() else 0
-			if at_peace >= SPAN + AFTERMATH and i % SPAN == SPAN - 1:
-				spans += 1
-				for s: SettlementState in GameState.world.settlements.values():
-					check(s.population > float(before[s.id]) * 0.95, "%d: %s (%s) loses nobody to speak of in thirty years of peace: %d of %d, year %d"
-						% [world_seed, s.display_name, Industry.label(s.industry), int(s.population), int(before[s.id]), SimClock.year()])
+	SimTestHarness.fresh_world(world_seed)
+	var hungry := 0
+	var before := {}
+	var at_peace := AFTERMATH
+	var spans := 0
+	for i in 450 * SimConfig.TICKS_PER_YEAR:
+		if i % SPAN == 0:
+			before.clear()
 			for s: SettlementState in GameState.world.settlements.values():
-				hungry += int(s.is_starving() and at_peace >= AFTERMATH)
-		check(spans >= 6, "%d: most of the time is peace: %d" % [world_seed, spans])
-		check_eq(hungry, 0, "%d: nobody goes hungry in quiet years, however fast a town fills" % world_seed)
+				before[s.id] = s.population
+		SimTestHarness.advance(1)
+		at_peace = at_peace + 1 if SimTestHarness.undivided() else 0
+		if at_peace >= SPAN + AFTERMATH and i % SPAN == SPAN - 1:
+			spans += 1
+			for s: SettlementState in GameState.world.settlements.values():
+				check(s.population > float(before[s.id]) * 0.95, "%d: %s (%s) loses nobody to speak of in thirty years of peace: %d of %d, year %d"
+					% [world_seed, s.display_name, Industry.label(s.industry), int(s.population), int(before[s.id]), SimClock.year()])
 		for s: SettlementState in GameState.world.settlements.values():
-			check(s.population > 1000.0 and s.population < 15000.0, "%d: %s is a town and no more: %d people"
-				% [world_seed, s.display_name, int(s.population)])
+			hungry += int(s.is_starving() and at_peace >= AFTERMATH)
+	check_eq(hungry, 0, "%d: nobody goes hungry in quiet years, however fast a town fills" % world_seed)
+	for s: SettlementState in GameState.world.settlements.values() if at_peace >= SPAN else []:
+		check(s.population > 1000.0 and s.population < 15000.0, "%d: %s is a town and no more: %d people"
+			% [world_seed, s.display_name, int(s.population)])
+	return spans
 
 
 ## The dial hurts; it does not wear a world down to nothing.

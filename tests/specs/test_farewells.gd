@@ -15,6 +15,7 @@ func run() -> void:
 	ContentRegistry.ensure_loaded()
 	SimTestHarness.eventful_world(42, 2400)
 	_every_ending_that_matters()
+	_how_a_house_ended()
 	_they_read()
 	_the_land_adds_up()
 	_a_family_comes_back()
@@ -70,9 +71,43 @@ func _every_ending_that_matters() -> void:
 		if farewell["kind"] == Farewells.REIGN:
 			check(farewell["pauses"], "a ruler's end stops the clock as a rupture does")
 	for farewell in all:
+		# A ruler put out of the seat who is still alive has no sheet of the dead yet;
+		# the reign's card is read from the news and the record until they die.
+		var whose := GameState.get_person(farewell["subject"])
+		if whose != null and whose.is_alive():
+			check_eq(farewell["kind"], Farewells.REIGN, "only a reign is mourned while its ruler lives")
+			continue
 		check(not Farewells.of_subject(farewell["subject"]).is_empty(), "each can be read from their own record")
 	for p in GameState.living_people().slice(0, 20):
 		check(Farewells.of_subject(p.person_id).is_empty(), "the living have no farewell")
+
+
+## A house's end names a last person where a death left it without its own, and
+## says who went out of it where nobody died that season: never a death of years
+## ago by itself, and never one where its own blood walked out alive.
+func _how_a_house_ended() -> void:
+	var died := 0
+	var left := 0
+	for e in HistoryLog.buffer:
+		var house := GameState.get_organization(e.subject_org_id)
+		if e.event_type != HistoryEvent.EventType.DISSOLVED or house.kind != Organization.OrgKind.HOUSE:
+			continue
+		var last := GameState.get_person(StringName(e.payload.get("last_person", "")))
+		var went := GameState.get_person(StringName(e.payload.get("left_person", "")))
+		check(last != null or went != null, "somebody was the last of it: %s" % e.description)
+		if last != null:
+			died += 1
+			check(last.death_tick == e.tick or went != null, "a death that did not end it is not all that is said: %s" % e.description)
+		if went != null:
+			left += 1
+			check(went.is_alive() or went.death_tick >= e.tick, "who left was living")
+			check(last == null or not HouseNaming.is_of_the_blood(went, house),
+				"where one of its own went out alive no death ended it: %s" % e.description)
+			var brief := GameState.organizations.has(house.org_id) and e.tick - house.founding_tick < SimConfig.TICKS_PER_YEAR
+			check(brief or HouseNaming.founded_uji(house) and last == null
+				or e.description.contains(went.given_name), "and is named: %s" % e.description)
+	check_gt(float(died), 10.0, "houses died out")
+	print("    %d houses ended by a death, %d with somebody going out of them" % [died, left])
 
 
 func _they_read() -> void:

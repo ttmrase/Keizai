@@ -16,8 +16,7 @@ var _host: Node
 func run() -> void:
 	Oracle.set_free_mode(false)
 	_the_world_never_knows()
-	SimTestHarness.fresh_world(808)
-	SimTestHarness.advance(400)
+	_grown(808, 400)
 	_terms()
 	_swearing()
 	_what_may_not_be_sworn()
@@ -39,6 +38,15 @@ func run_in_tree(host: Node) -> void:
 	SaveManager.delete_save(SLOT)
 	SaveManager.keep_in(SaveManager.AUTOSAVE_SLOT)
 	finish()
+
+
+## A world so many seasons old, or a little older: one where the people have not
+## just risen, or nothing could be foretold of their rising.
+func _grown(world_seed: int, ticks: int) -> void:
+	SimTestHarness.fresh_world(world_seed)
+	SimTestHarness.advance(ticks)
+	while Incidents.open_again(Incidents.KIND_UPRISING) > SimClock.current_tick:
+		SimTestHarness.advance(4)
 
 
 func _clear() -> void:
@@ -81,8 +89,7 @@ func _rise() -> void:
 func _the_world_never_knows() -> void:
 	var worlds: Array[String] = []
 	for how: String in ["silent", "plain", "sworn"]:
-		SimTestHarness.fresh_world(4711)
-		SimTestHarness.advance(240)
+		_grown(4711, 240)
 		_clear()
 		if how != "silent":
 			check(not _speak(ProphecyBook.INCIDENT, 60, how == "sworn", "uprising", 0.0, 30).is_empty(),

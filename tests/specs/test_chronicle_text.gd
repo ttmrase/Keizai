@@ -297,7 +297,9 @@ func _check_refounding(e: HistoryEvent) -> void:
 		"and on what ground: %s" % e.description)
 	var roll := GameState.leader_roll(old.org_id)
 	var last: NotableIndividual = roll.back()["person"]
-	check(e.description.contains(last.given_name), "and who lost the seat")
+	check(e.description.contains(last.given_name)
+		or (last.death_tick == e.tick and e.description.contains("長のいない国")),
+		"and who lost the seat, or that its last had just died")
 
 
 func _check_elopement(e: HistoryEvent) -> void:

@@ -97,7 +97,7 @@ static func _settle_membership(houses: Array[Organization], bodies: Array[Organi
 		end_the_empty(tick)
 
 
-## A house ends when the last of its blood does, in that season — even the first
+## A house ends when the last of its people dies or leaves, in that season — even the first
 ## house in the world, which is why this is the one dissolution a root is not
 ## spared. Its record stays in the lineage tree; it simply has no more members.
 static func end_the_empty(tick: int) -> void:

@@ -9,6 +9,8 @@ func run() -> void:
 	_check_axes_compose_into_a_name()
 	_check_branch_ideology_is_independent()
 	_check_names_stay_distinct()
+	_check_a_taken_name_finds_another()
+	_check_parents_are_grown()
 	_check_names_avoid_unfortunate_words()
 	_check_ideology_drifts_with_the_world()
 	finish()
@@ -82,6 +84,54 @@ func _check_names_stay_distinct() -> void:
 		check(not seen.has(org.display_name),
 			"two organizations are both called '%s'" % org.display_name)
 		seen[org.display_name] = true
+
+
+## The same state risen again and again, and houses all drawing one name.
+func _check_a_taken_name_finds_another() -> void:
+	SimTestHarness.fresh_world(559)
+	var naming := RngService.stream(&"naming").state
+	var state := GameState.root_of_kind(Organization.OrgKind.POLITICAL_SYSTEM)
+	var house := GameState.root_of_kind(Organization.OrgKind.HOUSE)
+	for pair: Array in [[state, "世俗の実力主義評議制"], [house, "ナド家"]]:
+		var kind: Organization = pair[0]
+		var seen := {}
+		for i in 16:
+			var next := Organization.new()
+			next.org_id = StringName("spare_%d_%d" % [kind.kind, i])
+			next.kind = kind.kind
+			next.leader_person_id = kind.leader_person_id
+			next.display_name = PoliticalSystemGenerator._ensure_unique(pair[1], next, {"place": "ホレ野"})
+			GameState.organizations[next.org_id] = next
+			check(not seen.has(next.display_name), "no two are called %s" % next.display_name)
+			seen[next.display_name] = true
+			check(not next.display_name.contains("(") and next.display_name.ends_with(
+				"家" if kind == house else pair[1]), "%s reads as a name" % next.display_name)
+			check(kind != house or not next.display_name.contains("の"),
+				"a surname has no place in it (%s)" % next.display_name)
+	check_eq(RngService.stream(&"naming").state, naming, "and nothing named afterwards is changed by it")
+
+
+## Nobody was a parent before they were grown, nor bore a child in the seasons
+## after the last.
+func _check_parents_are_grown() -> void:
+	for world_seed: int in [41, 42, 43, 44]:
+		SimTestHarness.fresh_world(world_seed)
+		var founders := GameState.people.size()
+		if world_seed == 42:
+			SimTestHarness.advance(400)
+		var births := {}
+		for id: StringName in GameState.people:
+			var p: NotableIndividual = GameState.people[id]
+			for parent_id: StringName in [p.father_id, p.mother_id]:
+				var parent := GameState.get_person(parent_id)
+				check(parent == null or parent.age_years(p.birth_tick) >= SimConfig.ADULT_AGE_YEARS,
+					"seed %d: %s had a parent of an age to be one" % [world_seed, p.full_name])
+			if p.birth_tick <= 0 or p.mother_id == &"":
+				continue
+			check(p.birth_tick - int(births.get(p.mother_id, -99)) > Demography.SEASONS_BETWEEN_BIRTHS,
+				"seed %d: %s came some while after the one before" % [world_seed, p.full_name])
+			births[p.mother_id] = p.birth_tick
+		check(world_seed != 42 or GameState.people.size() > founders + 100, "and there were births to look at")
 
 
 func _check_ideology_drifts_with_the_world() -> void:

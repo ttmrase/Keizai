@@ -469,6 +469,9 @@ static func dissolution(org: Organization, facts: Dictionary, tick: int) -> Stri
 			"加わる者のなくなった{org}は、{years}年の歩みを終えた。"], words, tick, org.org_id)
 
 	var last := GameState.get_person(StringName(facts.get("last_person", "")))
+	# Whoever closed the door behind them, when the house did not end by a death.
+	var left := GameState.get_person(StringName(facts.get("left_person", "")))
+	words["left"] = given(left) if left != null else ""
 	var tail := ""
 	if bool(facts.get("once_ruled", false)):
 		tail = "かつて国の長を出した家であった。"
@@ -476,8 +479,17 @@ static func dissolution(org: Organization, facts: Dictionary, tick: int) -> Stri
 		words["last"] = last.full_name if last != null else ""
 		if last == null:
 			return "建国以来の{org}が、{years}年の歴史を閉じた。残った者はみな他家に移っていた。".format(words) + tail
+		if left != null:
+			return _tell(["建国以来の{org}が絶えた。{last}を見送ったのち、残された{left}も家を離れ、{years}年の歴史を閉じた。",
+				"{last}が没したのち{left}も去り、建国の日から続いた{org}はここに絶えた。{years}年の家であった。"],
+				words, tick, org.org_id) + tail
 		return _tell(["建国以来の{org}が絶えた。{last}の死で最後の一人を失い、{years}年の歴史を閉じた。",
 			"{last}が没し、建国の日から続いた{org}はここに絶えた。{years}年の家であった。"],
+			words, tick, org.org_id) + tail
+	if last == null and left != null:
+		return _tell(["{left}を最後に{org}の者は家を離れ、{years}年続いた家は絶えた。",
+			"{left}が去って{org}には誰もいなくなり、{years}年続いた家は絶えた。",
+			"{org}は{left}を他家に送り出し、{years}年でその名を失った。"],
 			words, tick, org.org_id) + tail
 	if last == null:
 		return _tell(["{org}の者はみな他家に移り、{years}年続いた家は絶えた。",
@@ -485,6 +497,11 @@ static func dissolution(org: Organization, facts: Dictionary, tick: int) -> Stri
 			words, tick, org.org_id) + tail
 	var parent := GameState.get_organization(org.parent_org_id)
 	words["last"] = given(last)
+	if left != null:
+		return _tell(["{last}を見送ったのち、残された{left}も家を離れ、{years}年続いた{org}は絶えた。",
+			"{last}が没したのち{left}も{org}を去り、{years}年続いた家は絶えた。",
+			"{last}亡きあとの{org}からは{left}も去り、{years}年の歴史が閉じた。"],
+			words, tick, org.org_id) + tail
 	words["age"] = last.age_years(tick)
 	var shapes: Array[String] = ["{org}は{last}の死で人が絶え、{years}年の歴史を閉じた。",
 		"{last}が{age}歳で世を去り、跡を継ぐ者のない{org}は{years}年で絶えた。",
@@ -499,14 +516,33 @@ static func dissolution(org: Organization, facts: Dictionary, tick: int) -> Stri
 ## What is worth knowing about a family at its end, worked out once as it ends
 ## and kept on the event: the last of it, whether it was there at the founding,
 ## and whether it ever gave a state its head.
+##
+## `last_person` is whoever's death left the house without its own; `left_person`
+## is whoever then went out of it alive, a widow marrying again more often than
+## not. Where one of the blood went out alive, no death ended the house and only
+## they are named.
 static func house_end_facts(org: Organization, tick: int) -> Dictionary:
 	if org.kind != Organization.OrgKind.HOUSE:
 		return {}
 	var last := GameState.last_dead_of(org.org_id)
 	var out := {"founding_house": HouseNaming.founded_uji(org),
 		"once_ruled": _ever_ruled(org.org_id)}
-	# Counted at intervals, so the last death can be a couple of years back; one
-	# further back than that is not what emptied the house.
+	var went: NotableIndividual = null
+	var blood_went := false
+	for id: StringName in GameState.left_house(org.org_id):
+		var p := GameState.get_person(id)
+		if p == null or not p.is_alive() or p.house_org_id == org.org_id:
+			continue
+		var of_the_blood := HouseNaming.is_of_the_blood(p, org)
+		if of_the_blood or not blood_went:
+			went = p
+		blood_went = blood_went or of_the_blood
+	if went != null:
+		out["left_person"] = String(went.person_id)
+	if blood_went:
+		return out
+	# A household can linger a year or two after the last of its own; one that has
+	# lingered longer was not ended by that death.
 	if last != null and tick - last.death_tick <= 3 * SimConfig.TICKS_PER_YEAR:
 		out["last_person"] = String(last.person_id)
 	return out

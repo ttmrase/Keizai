@@ -165,10 +165,15 @@ func _shut(road: Dictionary, zoom: float) -> void:
 	var from: Vector2 = (road["a"] as Vector2) * zoom
 	var to: Vector2 = (road["b"] as Vector2) * zoom
 	var at := (from + to) * 0.5
-	for t in ALONG:
-		if is_free(Rect2(from.lerp(to, t), Vector2.ZERO).grow(SIGN)):
-			at = from.lerp(to, t)
-			break
+	# On the road if there is room anywhere along it; beside it where the names of
+	# the towns at its ends leave none (the road is drawn to wherever the sign stands).
+	var aside := (to - from).orthogonal().normalized() * (SIGN * 2.0 + 2.0)
+	var found := false
+	for off: Vector2 in [Vector2.ZERO, aside, -aside, aside * 2.0, -aside * 2.0]:
+		for t in ALONG:
+			if not found and is_free(Rect2(from.lerp(to, t) + off, Vector2.ZERO).grow(SIGN)):
+				at = from.lerp(to, t) + off
+				found = true
 	var stood := {"at": at, "cut": road["cut"], "words": "", "tab": Rect2()}
 	_claim(Rect2(at, Vector2.ZERO).grow(SIGN), &"", &"sign")
 	if road["words"] != "":

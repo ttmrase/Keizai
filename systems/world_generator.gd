@@ -212,9 +212,11 @@ static func _create_houses() -> Array[Organization]:
 
 		# Heirs, so the first succession already has something to argue about,
 		# and spare children who can be spared for a guild or a faction.
+		var children: Array[NotableIndividual] = []
 		for c in rng.randi_range(2, 3):
 			var heir := _make_founder(surname, "f" if c % 2 == 1 else "m",
-				rng.randi_range(10, 22), house_id, rng)
+				_child_age(rng.randi_range(10, 22), [patriarch, matriarch], children), house_id, rng)
+			children.append(heir)
 			heir.is_founder_generation = false
 			heir.father_id = patriarch.person_id
 			heir.mother_id = matriarch.person_id
@@ -280,9 +282,11 @@ static func _create_retainers(nobles: Array[Organization]) -> void:
 			# Two children rather than one: a three-person household whose only
 			# child marries out is finished in a generation, and the whole rank
 			# would be gone before it had a chance at anything.
+			var children: Array[NotableIndividual] = []
 			for c in 2:
 				var child := _make_founder(surname, "f" if (i + c) % 2 == 0 else "m",
-					rng.randi_range(8, 19), house.org_id, rng)
+					_child_age(rng.randi_range(8, 19), [head, consort], children), house.org_id, rng)
+				children.append(child)
 				child.is_founder_generation = false
 				child.father_id = head.person_id
 				child.mother_id = consort.person_id
@@ -401,6 +405,21 @@ static func _spare_child(houses: Array[Organization], preferred_index: int) -> N
 		if p.current_tenure() == null and p.age_years(0) >= SimConfig.ADULT_AGE_YEARS:
 			return p
 	return null
+
+
+## The age drawn for a child of the first day, no more than lets both parents have
+## been grown when it was born. One lowered onto a brother's or sister's age goes
+## below them, a year apart.
+static func _child_age(drawn: int, parents: Array[NotableIndividual],
+		siblings: Array[NotableIndividual]) -> int:
+	var age := drawn
+	for parent in parents:
+		age = mini(age, parent.age_years(0) - SimConfig.ADULT_AGE_YEARS)
+	if age == drawn:
+		return age
+	while siblings.any(func(s: NotableIndividual) -> bool: return s.age_years(0) == age):
+		age -= 1
+	return age
 
 
 static func _make_founder(surname: String, sex: String, age_years: int,

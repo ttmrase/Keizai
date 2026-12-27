@@ -457,6 +457,34 @@ func _check_an_old_record_can_be_read() -> void:
 			if part["text"] == "" or _has_leftovers(part["text"]) or String(part["text"]).contains("他家に"):
 				bad.append(part["text"])
 	check_eq(bad.slice(0, 3), [], "an old record should read whole, and claim nothing it does not say")
+	_check_the_dead_joined_nothing()
+
+
+## Such a world's splits renamed the dead with the living, into houses founded
+## after them.
+func _check_the_dead_joined_nothing() -> void:
+	var seen := 0
+	for e in HistoryLog.backbone.duplicate():
+		var founded: Dictionary = e.payload.get("organization", {})
+		if e.event_type != HistoryEvent.EventType.SCHISM or String(founded.get("kind", "")) != "HOUSE":
+			continue
+		var house := GameState.get_organization(StringName(founded["org_id"]))
+		for p in GameState.house_members(house.parent_org_id, false):
+			if p.is_alive() or p.death_tick >= house.founding_tick or p.birth_house_org_id != p.house_org_id \
+					or not p.role_history.is_empty() or not p.spouse_ids.is_empty() or p.father_id == &"":
+				continue
+			(e.payload["moved_person_ids"] as Array).append(String(p.person_id))
+			p.house_org_id = house.org_id
+			seen += 1
+			LifeIndex.forget()
+			Biography.forget()
+			var life := Biography.life_of(p.person_id)
+			check(not life.contains("の者となった") and not life.contains("に従って") and not life.contains("に移った"),
+				"somebody dead joined no house: %s" % life)
+			break
+		if seen >= 5:
+			break
+	check_gt(seen, 0, "a house should have branched after one of its own had died")
 
 
 func _check_a_new_name_is_used() -> void:

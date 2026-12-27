@@ -437,16 +437,31 @@ func take_thinned() -> Array[StringName]:
 		out.sort_custom(func(x: StringName, y: StringName) -> bool: return String(x) < String(y))
 	_thinned = {}
 	_thinned_unknown = false
+	_left = _leaving
+	_leaving = {}
 	return out
 
 
-## Somebody has died in this house or left it.
-func note_left(house_id: StringName) -> void:
-	if house_id != &"":
-		_thinned[house_id] = true
+## Somebody has died in this house, or `who` has left it.
+func note_left(house_id: StringName, who: NotableIndividual = null) -> void:
+	if house_id == &"":
+		return
+	_thinned[house_id] = true
+	if who != null:
+		(_leaving.get_or_add(house_id, []) as Array).append(who.person_id)
+
+
+## Who left a house, in order, in the season that end_the_empty is looking back on.
+func left_house(house_id: StringName) -> Array:
+	return _left.get(house_id, [])
 
 
 var _thinned: Dictionary[StringName, bool] = {}
+## house_id -> the ids of who has left it since take_thinned was last asked, and
+## what that was when it was. A quarrel over a seat can send somebody away after
+## the season's houses have been ended, so the first is saved with the world.
+var _leaving: Dictionary[StringName, Array] = {}
+var _left: Dictionary[StringName, Array] = {}
 var _thinned_unknown := true
 
 
@@ -621,7 +636,7 @@ func _apply_org_created(e: HistoryEvent) -> void:
 	for raw_id in e.payload.get("moved_person_ids", []):
 		var person: NotableIndividual = people.get(StringName(raw_id))
 		if person != null:
-			HouseNaming.adopt_into_house(person, org.org_id)
+			_move_house(person, org.org_id, e)
 
 	var leader: NotableIndividual = people.get(org.leader_person_id)
 	if leader != null:
@@ -666,15 +681,35 @@ func _apply_marriage(e: HistoryEvent) -> void:
 	if husband.sex != "m" or wife.sex != "f":
 		return
 	if _heads_house(wife) and not _heads_house(husband):
-		HouseNaming.adopt_into_house(husband, wife.house_org_id)
+		_move_house(husband, wife.house_org_id, e)
 	elif husband.house_org_id != &"" and wife.house_org_id != husband.house_org_id \
 			and not _heads_house(wife):
-		HouseNaming.adopt_into_house(wife, husband.house_org_id)
+		_move_house(wife, husband.house_org_id, e)
 
 
+## Somebody changing house by a recorded event. If they headed the one they leave,
+## the event that took them out of it is what ended their time in its seat.
+func _move_house(person: NotableIndividual, house_id: StringName, e: HistoryEvent) -> void:
+	var left: Organization = organizations.get(person.house_org_id)
+	if left != null and left.org_id != house_id and left.leader_person_id == person.person_id:
+		var seat := person.tenure_in(left.org_id)
+		if seat != null:
+			seat.end_tick = e.tick
+			seat.end_event_id = e.event_id
+	HouseNaming.adopt_into_house(person, house_id)
+
+
+## Whether somebody heads their house, or is about to: the only one who can take an
+## empty seat, which is filled at the end of the season, after the season's
+## marriages. A house down to one heir would otherwise lose them the season they
+## came of age, and end.
 func _heads_house(person: NotableIndividual) -> bool:
 	var house: Organization = organizations.get(person.house_org_id)
-	return house != null and house.is_active() and house.leader_person_id == person.person_id
+	if house == null or not house.is_active():
+		return false
+	if house.leader_person_id == &"":
+		return SuccessionResolver.only_heir(house, SimClock.current_tick) == person
+	return house.leader_person_id == person.person_id
 
 
 func _apply_death(e: HistoryEvent) -> void:
@@ -735,8 +770,7 @@ func _apply_succession(e: HistoryEvent) -> void:
 		loser.retired_from.append(retire_from)
 	if bool(e.payload.get("disinherit", false)):
 		loser.disinherited_tick = e.tick
-		var seat := loser.current_tenure()
-		if seat != null:
+		for seat in loser.open_tenures():
 			seat.end_tick = e.tick
 			seat.end_event_id = e.event_id
 		for id in organizations:
@@ -1756,6 +1790,8 @@ func reset() -> void:
 	_next_org_seq = 0
 	_next_person_seq = 0
 	_next_disaster_seq = 0
+	_leaving = {}
+	_left = {}
 	forget_indexes()
 
 
@@ -1766,7 +1802,7 @@ func to_dict() -> Dictionary:
 	var folks := {}
 	for id in people:
 		folks[String(id)] = people[id].to_dict()
-	return {
+	var out := {
 		"world": world.to_dict(),
 		"organizations": orgs,
 		"people": folks,
@@ -1778,6 +1814,12 @@ func to_dict() -> Dictionary:
 		"next_person_seq": _next_person_seq,
 		"next_disaster_seq": _next_disaster_seq,
 	}
+	if not _leaving.is_empty():
+		var leaving := {}
+		for id in _leaving:
+			leaving[String(id)] = (_leaving[id] as Array).map(func(who: StringName) -> String: return String(who))
+		out["leaving"] = leaving
+	return out
 
 
 func from_dict(d: Dictionary) -> void:
@@ -1809,4 +1851,9 @@ func from_dict(d: Dictionary) -> void:
 	for id in d.get("doctrines", {}):
 		doctrines[StringName(id)] = Doctrine.from_dict(d["doctrines"][id])
 	_next_doctrine_seq = int(d.get("next_doctrine_seq", doctrines.size()))
+	_left = {}
+	_leaving = {}
+	for id: String in d.get("leaving", {}):
+		_leaving[StringName(id)] = (d["leaving"][id] as Array).map(
+			func(who: String) -> StringName: return StringName(who))
 	forget_indexes()

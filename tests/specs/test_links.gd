@@ -745,6 +745,7 @@ func _from_the_strip_and_the_legend() -> void:
 	var map: Control = _shell._screens["map"]
 	map._close_detail()
 	var strip: PortentStrip = map._portents
+	strip.refresh()    # the quarrel this walk begins came after it was last read
 	for i in strip._items.size() + 1:
 		_shell._on_dock("map")
 		await _frames(3)

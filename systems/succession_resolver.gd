@@ -273,12 +273,18 @@ static func _patron_house_candidates(org: Organization, tick: int) -> Array[Nota
 ## letting them stand puts an outsider at the head of a family, and — when they
 ## lose — sends them off to found a cadet line that renames the partner whose
 ## family it actually was.
+##
+## Whoever stood down from this seat or was cut off is left out here, before the
+## children are chosen over the rest: an only child who may not have it is no
+## reason to pass over a nephew who may.
 static func _house_candidates(org: Organization, tick: int) -> Array[NotableIndividual]:
 	var previous := GameState.get_person(_previous_leader_id(org))
 	var direct: Array[NotableIndividual] = []
 	var kin: Array[NotableIndividual] = []
 	for member in GameState.house_members(org.org_id):
 		if not member.is_adult(tick) or member.current_tenure() != null:
+			continue
+		if member.is_disinherited() or member.has_retired_from(org.org_id):
 			continue
 		if not HouseNaming.is_of_the_blood(member, org):
 			continue
@@ -287,6 +293,13 @@ static func _house_candidates(org: Organization, tick: int) -> Array[NotableIndi
 		else:
 			kin.append(member)
 	return direct if not direct.is_empty() else kin
+
+
+## Who will have a house's empty seat at the end of this season, when there is
+## only one person who can.
+static func only_heir(house: Organization, tick: int) -> NotableIndividual:
+	var heirs := _house_candidates(house, tick)
+	return heirs[0] if heirs.size() == 1 else null
 
 
 static func _bloodline_heirs(org: Organization, tick: int) -> Array[NotableIndividual]:

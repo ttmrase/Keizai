@@ -182,6 +182,8 @@ static func _ensure_unique(name: String, org: Organization, tokens: Dictionary) 
 		name = "無名の集団"
 	if not _name_taken(name, org):
 		return name
+	if org.kind == Organization.OrgKind.HOUSE:
+		return _another_house_name(name, org)
 	var by_place := "%sの%s" % [tokens.get("place", ""), name]
 	if tokens.get("place", "") != "" and not _name_taken(by_place, org):
 		return by_place
@@ -190,8 +192,36 @@ static func _ensure_unique(name: String, org: Organization, tokens: Dictionary) 
 		var by_family := "%s系%s" % [leader.family_name, name]
 		if not _name_taken(by_family, org):
 			return by_family
-	var rng := RngService.stream(&"naming")
-	return "%s(%s)" % [name, NameGenerator.family_stem()]
+	# The same body risen again and again: it is counted.
+	for word: String in ["新たな", "ふたたびの"]:
+		if not _name_taken(word + name, org):
+			return word + name
+	var n := 3
+	while _name_taken("第%sの%s" % [_numeral(n), name], org):
+		n += 1
+	return "第%sの%s" % [_numeral(n), name]
+
+
+## A house's name is its people's surname, so one that is taken is not told apart
+## by its place: another is drawn, from a stream of its own so that nothing else
+## named afterwards changes.
+static func _another_house_name(name: String, org: Organization) -> String:
+	for attempt in 40:
+		var other := NameGenerator.family_stem(&"spare_names") + HouseNaming.HOUSE_SUFFIX
+		if not _name_taken(other, org):
+			return other
+	var longer := name
+	while _name_taken(longer, org):
+		longer = NameGenerator.family_stem(&"spare_names") + longer
+	return longer
+
+
+static func _numeral(n: int) -> String:
+	const DIGITS := "〇一二三四五六七八九"
+	if n < 10:
+		return DIGITS[n]
+	var tens := n / 10
+	return (_numeral(tens) if tens > 1 else "") + "十" + (DIGITS[n % 10] if n % 10 > 0 else "")
 
 
 static func _name_taken(name: String, org: Organization) -> bool:

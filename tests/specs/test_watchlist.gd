@@ -282,35 +282,53 @@ func _the_world_does_not_know() -> void:
 ## of every later one, so nothing may be decided by those, nor by what anything is
 ## called. Long enough for the country to go to war.
 func _nor_what_it_is_called() -> void:
-	var told: Array = []
-	var spoken := 0
-	for reading: bool in [false, true]:
-		SimTestHarness.fresh_world(41)
-		for turn in 13:
-			SimTestHarness.advance(50)
-			if not reading:
-				continue
-			var houses := _nobles()
-			check(NamingService.rename_settlement(GameState.world.settlements.keys()[turn % 8], "ヨミ%d谷" % turn), "a town is renamed")
-			check(NamingService.rename_organization(houses[turn % houses.size()].org_id, "ヨミ%d" % turn), "and a house")
-			if turn % 4 == 1:
-				# Two families of one surname are two families.
-				NamingService.rename_organization(houses[0].org_id, houses[1].display_name)
-			Watchlist.watch(houses[turn % houses.size()].org_id)
-			Oracle.might = 100.0
-			if not Oracle.current_offers().is_empty():
-				spoken += int(Oracle.declare(0))
-			if turn == 9:
-				HistoryLog.compact(SimClock.current_tick)
-		told.append(_all_but_the_names())
-	check_gt(float(spoken), 2.0, "there should have been something to foretell")
-	check(HistoryLog.backbone.any(func(e: HistoryEvent) -> bool: return e.payload.has("war")), "and a war to be told of")
+	# Which world goes to war in its first 160 years moves whenever the rules do: the
+	# first there is from here on.
+	var untouched := {}
+	var world_seed := 40
+	while untouched.is_empty() and world_seed < 60:
+		world_seed += 1
+		var lived := _lived(world_seed, false)
+		if lived["war"]:
+			untouched = lived
+	check(not untouched.is_empty(), "there should be a world that goes to war, to be told of")
+	if untouched.is_empty():
+		return
+	var read := _lived(world_seed, true)
+	check_gt(float(read["spoken"]), 2.0, "there should have been something to foretell")
+	check(read["war"], "and the war comes all the same")
+	var told: Array = [untouched["told"], read["told"]]
 	check_eq((told[1]["record"] as Array).size(), (told[0]["record"] as Array).size(), "as much should have happened")
 	for i in mini(told[0]["record"].size(), told[1]["record"].size()):
 		if told[0]["record"][i] != told[1]["record"][i]:
 			check(false, "what the reader calls things changed the record: %s instead of %s" % [told[1]["record"][i], told[0]["record"][i]])
 			break
 	check(told[0]["world"] == told[1]["world"], "and the world should stand where it would have")
+
+
+## 162 years of a world, left alone or with a reader renaming, watching and
+## foretelling all the while: {told, spoken, war}.
+func _lived(world_seed: int, reading: bool) -> Dictionary:
+	var spoken := 0
+	SimTestHarness.fresh_world(world_seed)
+	for turn in 13:
+		SimTestHarness.advance(50)
+		if not reading:
+			continue
+		var houses := _nobles()
+		check(NamingService.rename_settlement(GameState.world.settlements.keys()[turn % 8], "ヨミ%d谷" % turn), "a town is renamed")
+		check(NamingService.rename_organization(houses[turn % houses.size()].org_id, "ヨミ%d" % turn), "and a house")
+		if turn % 4 == 1:
+			# Two families of one surname are two families.
+			NamingService.rename_organization(houses[0].org_id, houses[1].display_name)
+		Watchlist.watch(houses[turn % houses.size()].org_id)
+		Oracle.might = 100.0
+		if not Oracle.current_offers().is_empty():
+			spoken += int(Oracle.declare(0))
+		if turn == 9:
+			HistoryLog.compact(SimClock.current_tick)
+	return {"told": _all_but_the_names(), "spoken": spoken,
+		"war": HistoryLog.backbone.any(func(e: HistoryEvent) -> bool: return e.payload.has("war"))}
 
 
 ## Every entry of the backbone but what it is told in, and the whole world with its

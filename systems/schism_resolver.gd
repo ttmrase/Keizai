@@ -101,7 +101,7 @@ static func create_branch(parent: Organization, rule: TriggerRule, tick: int,
 	# new house's name — which is what makes a 分家 legible in the family tree.
 	var moved: Array[StringName] = []
 	if parent.kind == Organization.OrgKind.HOUSE:
-		moved = _line_of(leader)
+		moved = _line_of(leader, parent)
 
 	var named := PoliticalSystemGenerator.name_and_describe(branch, true, parent)
 	branch.display_name = named["display_name"]
@@ -223,24 +223,55 @@ static func _find_leader(parent: Organization, tick: int,
 ## The leader, everyone descended from them, and the people those descendants
 ## married — the household that leaves with a cadet branch.
 ##
+## Only who is of the house at the split: a daughter married into another family
+## is of that family now, and the dead stay in the house they died in. Whoever
+## heads a house does not leave it, so where the sitting head is of the leader's
+## own line, the head stays with whoever they are married to and their children.
+##
 ## Taking the descendants without their spouses splits married couples between
 ## two houses, which is visible in the family tree as a pair with two different
 ## surnames and no reason for it. Whoever married into this line goes where the
 ## line goes. The line is always anchored on somebody born to the house, so this
 ## never runs the other way and renames the partner whose name it was.
-static func _line_of(leader: NotableIndividual) -> Array[StringName]:
+static func _line_of(leader: NotableIndividual, parent: Organization) -> Array[StringName]:
 	var out: Array[StringName] = [leader.person_id]
-	_take_spouses(leader, out)
-	for descendant in GenealogyValidator.descendants(leader.person_id, 6):
-		if not out.has(descendant.person_id):
-			out.append(descendant.person_id)
-		_take_spouses(descendant, out)
+	_take_spouse(leader, parent, out)
+	var seen := {leader.person_id: true}
+	var line: Array[NotableIndividual] = [leader]
+	for generation in 6:
+		var next: Array[NotableIndividual] = []
+		for person in line:
+			for child in GameState.children_of(person.person_id, false):
+				if seen.has(child.person_id) or _stays(child, parent):
+					continue
+				seen[child.person_id] = true
+				next.append(child)
+				if child.is_alive() and child.house_org_id == parent.org_id \
+						and not out.has(child.person_id):
+					out.append(child.person_id)
+				_take_spouse(child, parent, out)
+		line = next
 	return out
 
 
-static func _take_spouses(person: NotableIndividual, out: Array[StringName]) -> void:
+## Whether somebody of the line belongs with a house they or theirs already head.
+static func _stays(person: NotableIndividual, parent: Organization) -> bool:
+	if parent.leader_person_id != &"" \
+			and parent.leader_person_id in [person.father_id, person.mother_id]:
+		return true
+	if not person.is_alive():
+		return false
+	var spouse := Demography.living_spouse(person)
+	return GameState._heads_house(person) or (spouse != null and GameState._heads_house(spouse))
+
+
+## Whoever is married to this person, or was until they died and is alone since.
+static func _take_spouse(person: NotableIndividual, parent: Organization, out: Array[StringName]) -> void:
 	for spouse_id in person.spouse_ids:
 		var spouse := GameState.get_person(spouse_id)
-		if spouse == null or not spouse.is_alive() or out.has(spouse_id):
+		if spouse == null or not spouse.is_alive() or out.has(spouse_id) \
+				or spouse.house_org_id != parent.org_id or GameState._heads_house(spouse):
 			continue
-		out.append(spouse_id)
+		var theirs := Demography.living_spouse(spouse)
+		if theirs == null or theirs == person:
+			out.append(spouse_id)
